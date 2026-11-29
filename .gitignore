@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+.env
+data/
+.data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+app/static/css/app.css

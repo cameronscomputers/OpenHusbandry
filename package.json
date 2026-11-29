@@ -1,0 +1,17 @@
+{
+  "name": "reptile-keeper-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tailwindcss -i src/css/input.css -o app/static/css/app.css --minify",
+    "watch": "tailwindcss -i src/css/input.css -o app/static/css/app.css --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.13"
+  },
+  "dependencies": {
+    "chart.js": "^4.4.7",
+    "htmx.org": "^2.0.1",
+    "alpinejs": "^3.14.8"
+  }
+}
