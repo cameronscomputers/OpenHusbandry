@@ -1,0 +1,459 @@
+"""SQLAlchemy models mirroring schema.sql (the reference design).
+
+All timestamps are stored as UTC text in ``YYYY-MM-DDTHH:MM:SS.mmmZ`` format,
+matching the schema.sql ``strftime`` server defaults exactly.
+"""
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Float,
+    column,
+    ForeignKey,
+    Index,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.sqlite import INTEGER
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .database import Base
+
+UTC_NOW = text("(strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+UTC_DATE_NOW = text("(strftime('%Y-%m-%dT%H:%M:%F','now'))")
+
+
+def utcnow() -> str:
+    """Python-side default matching the schema.sql server default format."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%fZ")
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    email: Mapped[str] = mapped_column(Text(collation="NOCASE"), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    display_name: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(Text, default="keeper", server_default=text("'keeper'"))
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+    last_login_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("role IN ('admin','keeper','viewer')"),
+    )
+
+    feedings: Mapped[list["Feeding"]] = relationship(back_populates="user")
+    weights: Mapped[list["Weight"]] = relationship(back_populates="user")
+    events: Mapped[list["Event"]] = relationship(back_populates="user")
+    stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="user")
+
+
+class Enclosure(Base):
+    __tablename__ = "enclosures"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, unique=True)
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    reptiles: Mapped[list["Reptile"]] = relationship(back_populates="enclosure")
+    ha_mappings: Mapped[list["HAEntityMapping"]] = relationship(
+        back_populates="enclosure", cascade="all, delete-orphan"
+    )
+
+
+class Reptile(Base):
+    __tablename__ = "reptiles"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, unique=True)
+    species: Mapped[str] = mapped_column(Text)
+    morph: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sex: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hatch_date: Mapped[str | None] = mapped_column(Text, nullable=True)
+    acquired_date: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enclosure_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("enclosures.id", ondelete="SET NULL"), nullable=True
+    )
+    photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        Text, default="active", server_default=text("'active'")
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # NOTE: schema.sql intentionally uses %F (date only) here — preserved verbatim.
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_DATE_NOW, insert_default=UTC_DATE_NOW
+    )
+
+    __table_args__ = (
+        CheckConstraint("sex IN ('male','female','unknown')"),
+        CheckConstraint("status IN ('active','deceased')"),
+        Index("idx_reptiles_enclosure", "enclosure_id", sqlite_where=text("status = 'active'")),
+    )
+
+    enclosure: Mapped["Enclosure | None"] = relationship(back_populates="reptiles")
+    feedings: Mapped[list["Feeding"]] = relationship(
+        back_populates="reptile", cascade="all, delete-orphan"
+    )
+    weights: Mapped[list["Weight"]] = relationship(
+        back_populates="reptile", cascade="all, delete-orphan"
+    )
+    events: Mapped[list["Event"]] = relationship(
+        back_populates="reptile", cascade="all, delete-orphan"
+    )
+
+
+class FeederItem(Base):
+    __tablename__ = "feeder_items"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, unique=True)
+    category: Mapped[str] = mapped_column(
+        Text, default="other", server_default=text("'other'")
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("1")
+    )
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (
+        CheckConstraint("category IN ('rodent','roach','insect','worm','other')"),
+    )
+
+    sizes: Mapped[list["FeederSize"]] = relationship(
+        back_populates="item", cascade="all, delete-orphan"
+    )
+
+
+class FeederSize(Base):
+    __tablename__ = "feeder_sizes"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    feeder_item_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("feeder_items.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(Text)
+    sort_order: Mapped[int] = mapped_column(INTEGER, default=0, server_default=text("0"))
+
+    __table_args__ = (UniqueConstraint("feeder_item_id", "name"),)
+
+    item: Mapped["FeederItem"] = relationship(back_populates="sizes")
+    stock: Mapped["FeederStock | None"] = relationship(
+        back_populates="size", uselist=False, cascade="all, delete-orphan"
+    )
+    movements: Mapped[list["StockMovement"]] = relationship(
+        back_populates="size", cascade="all, delete-orphan"
+    )
+    feedings: Mapped[list["Feeding"]] = relationship(back_populates="feeder_size")
+    schedules: Mapped[list["Schedule"]] = relationship(back_populates="feeder_size")
+
+
+class FeederStock(Base):
+    __tablename__ = "feeder_stock"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    feeder_size_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="CASCADE"), unique=True
+    )
+    quantity: Mapped[int] = mapped_column(INTEGER, default=0, server_default=text("0"))
+    low_stock_at: Mapped[int] = mapped_column(INTEGER, default=5, server_default=text("5"))
+    updated_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (CheckConstraint("quantity >= 0"),)
+
+    size: Mapped["FeederSize"] = relationship(back_populates="stock")
+
+
+class Feeding(Base):
+    __tablename__ = "feedings"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    reptile_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("reptiles.id", ondelete="CASCADE")
+    )
+    feeder_size_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="SET NULL"), nullable=True
+    )
+    count: Mapped[int] = mapped_column(INTEGER, default=1, server_default=text("1"))
+    accepted: Mapped[str] = mapped_column(
+        Text, default="accepted", server_default=text("'accepted'")
+    )
+    feed_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assisted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("users.id"), nullable=True
+    )
+    fed_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (
+        CheckConstraint("count > 0"),
+        CheckConstraint("accepted IN ('accepted','refused')"),
+        CheckConstraint("feed_type IN ('frozen_thawed','live','other')"),
+        Index("idx_feedings_reptile_time", column("reptile_id"), column("fed_at").desc()),
+        Index("idx_feedings_time", column("fed_at").desc()),
+    )
+
+    reptile: Mapped["Reptile"] = relationship(back_populates="feedings")
+    feeder_size: Mapped["FeederSize | None"] = relationship(back_populates="feedings")
+    user: Mapped["User | None"] = relationship(back_populates="feedings")
+    stock_movement: Mapped["StockMovement | None"] = relationship(
+        back_populates="feeding", uselist=False
+    )
+    schedule_runs: Mapped[list["ScheduleRun"]] = relationship(back_populates="feeding")
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    feeder_size_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="CASCADE")
+    )
+    delta: Mapped[int] = mapped_column(INTEGER)
+    reason: Mapped[str] = mapped_column(Text)
+    feeding_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("feedings.id", ondelete="SET NULL"), nullable=True
+    )
+    user_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("users.id"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (
+        CheckConstraint("reason IN ('restock','feeding','waste','correction')"),
+        Index(
+            "idx_stock_movements_size_time",
+            column("feeder_size_id"),
+            column("created_at").desc(),
+        ),
+    )
+
+    size: Mapped["FeederSize"] = relationship(back_populates="movements")
+    feeding: Mapped["Feeding | None"] = relationship(back_populates="stock_movement")
+    user: Mapped["User | None"] = relationship(back_populates="stock_movements")
+
+
+class Weight(Base):
+    __tablename__ = "weights"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    reptile_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("reptiles.id", ondelete="CASCADE")
+    )
+    grams: Mapped[float] = mapped_column(Float)
+    weighed_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("users.id"), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("grams > 0"),
+        UniqueConstraint("reptile_id", "weighed_at"),
+        Index("idx_weights_reptile_time", column("reptile_id"), column("weighed_at").desc()),
+    )
+
+    reptile: Mapped["Reptile"] = relationship(back_populates="weights")
+    user: Mapped["User | None"] = relationship(back_populates="weights")
+
+
+class Event(Base):
+    __tablename__ = "events"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    reptile_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("reptiles.id", ondelete="CASCADE")
+    )
+    event_type: Mapped[str] = mapped_column(Text)
+    occurred_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("users.id"), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('shed_pre','shed_complete','shed_incomplete',"
+            "'substrate_change','fecal','vet','health_note')"
+        ),
+        Index("idx_events_reptile_time", column("reptile_id"), column("occurred_at").desc()),
+    )
+
+    reptile: Mapped["Reptile"] = relationship(back_populates="events")
+    user: Mapped["User | None"] = relationship(back_populates="events")
+    shed: Mapped["Shed | None"] = relationship(
+        back_populates="event", uselist=False, cascade="all, delete-orphan"
+    )
+    schedule_runs: Mapped[list["ScheduleRun"]] = relationship(back_populates="event")
+
+
+class Shed(Base):
+    __tablename__ = "sheds"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    event_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("events.id", ondelete="CASCADE"), unique=True
+    )
+    quality: Mapped[str] = mapped_column(
+        Text, default="complete", server_default=text("'complete'")
+    )
+    duration_days: Mapped[int | None] = mapped_column(INTEGER, nullable=True)
+    difficulty: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("quality IN ('complete','incomplete')"),
+        CheckConstraint("difficulty IN ('easy','moderate','hard')"),
+    )
+
+    event: Mapped["Event"] = relationship(back_populates="shed")
+
+
+class Schedule(Base):
+    __tablename__ = "schedules"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    target_type: Mapped[str] = mapped_column(Text)
+    target_id: Mapped[int] = mapped_column(INTEGER)
+    name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    period: Mapped[int] = mapped_column(INTEGER)
+    unit: Mapped[str] = mapped_column(Text)
+    anchor_date: Mapped[str] = mapped_column(Text)
+    next_due_at: Mapped[str] = mapped_column(Text)
+    feeder_size_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="SET NULL"), nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (
+        CheckConstraint("target_type IN ('reptile','enclosure')"),
+        CheckConstraint("kind IN ('feeding','substrate','health_check','other')"),
+        CheckConstraint("unit IN ('day','week','month')"),
+        Index(
+            "idx_schedules_due",
+            "next_due_at",
+            sqlite_where=text("is_active = 1"),
+        ),
+    )
+
+    feeder_size: Mapped["FeederSize | None"] = relationship(back_populates="schedules")
+    runs: Mapped[list["ScheduleRun"]] = relationship(
+        back_populates="schedule", cascade="all, delete-orphan"
+    )
+
+
+class ScheduleRun(Base):
+    __tablename__ = "schedule_runs"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    schedule_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("schedules.id", ondelete="CASCADE")
+    )
+    due_date: Mapped[str] = mapped_column(Text)
+    feeding_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("feedings.id", ondelete="SET NULL"), nullable=True
+    )
+    event_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("events.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (UniqueConstraint("schedule_id", "due_date"),)
+
+    schedule: Mapped["Schedule"] = relationship(back_populates="runs")
+    feeding: Mapped["Feeding | None"] = relationship(back_populates="schedule_runs")
+    event: Mapped["Event | None"] = relationship(back_populates="schedule_runs")
+
+
+class HASettings(Base):
+    __tablename__ = "ha_settings"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    base_url: Mapped[str] = mapped_column(Text)
+    token_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    poll_interval_seconds: Mapped[int] = mapped_column(
+        INTEGER, default=120, server_default=text("120")
+    )
+    notify_service: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_sync_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (CheckConstraint("id = 1"),)
+
+
+class HAEntityMapping(Base):
+    __tablename__ = "ha_entity_mappings"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    entity_id: Mapped[str] = mapped_column(Text, unique=True)
+    enclosure_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("enclosures.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (CheckConstraint("kind IN ('temperature','humidity')"),)
+
+    enclosure: Mapped["Enclosure"] = relationship(back_populates="ha_mappings")
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    reference_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reference_id: Mapped[int | None] = mapped_column(INTEGER, nullable=True)
+    message: Mapped[str] = mapped_column(Text)
+    dedupe_key: Mapped[str | None] = mapped_column(Text, unique=True, nullable=True)
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+    resolved_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('low_stock','missed_feeding','missed_task','ha_offline')"
+        ),
+        Index(
+            "idx_alerts_open",
+            column("created_at").desc(),
+            sqlite_where=text("resolved_at IS NULL"),
+        ),
+    )

@@ -1,0 +1,76 @@
+"""Reptile Keeper — FastAPI application entry point."""
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from .auth import FLASH_COOKIE, bootstrap_admin_session, get_current_user, get_flash
+from .config import get_settings
+from .database import engine, get_db
+from .models import Alert, Base, Reptile, User
+from .routers import auth as auth_router
+
+settings = get_settings()
+Base.metadata.create_all(engine)  # safety net; alembic upgrade head runs at boot
+
+templates = Jinja2Templates(directory="app/templates")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    admin = bootstrap_admin_session()
+    if admin is not None:
+        print(f"[boot] created initial admin {admin.email}", flush=True)
+    yield
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.include_router(auth_router.router)
+
+
+def home_redirect() -> RedirectResponse:
+    return RedirectResponse("/login", status_code=303)
+
+
+@app.get("/", include_in_schema=False)
+def home(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    if user is None:
+        return home_redirect()
+    open_alerts = db.scalars(
+        select(Alert).where(Alert.resolved_at.is_(None)).order_by(Alert.created_at.desc())
+    ).all()
+    reptile_count = db.scalar(select(func.count()).select_from(Reptile))
+    flash = get_flash(request)
+    response = templates.TemplateResponse(
+        request,
+        "dashboard.html",
+        {
+            "user": user,
+            "settings": settings,
+            "flash": flash,
+            "open_alerts": open_alerts,
+            "reptile_count": reptile_count or 0,
+        },
+    )
+    if request.cookies.get(FLASH_COOKIE):
+        response.delete_cookie(FLASH_COOKIE)
+    return response
+
+
+@app.get("/healthz")
+def healthz():
+    return JSONResponse({"status": "ok", "app": settings.app_name})
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return Response(status_code=204)

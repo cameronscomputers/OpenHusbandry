@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ settings.app_name }}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/js/htmx.min.js" defer></script>
+  <script src="/static/js/alpine.min.js" defer></script>
+</head>
+<body class="min-h-full">
+  <div class="mx-auto flex min-h-full max-w-5xl flex-col px-4 py-4 sm:px-6">
+    <header class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="flex items-center gap-3">
+        <a href="/" class="text-lg font-bold text-scale-800">{{ settings.app_name }}</a>
+        {% if user %}
+        <span class="badge bg-stone-200 text-stone-700">{{ user.role }}</span>
+        {% endif %}
+      </div>
+      {% if user %}
+      <nav class="flex flex-wrap items-center gap-1">
+        <a href="/" class="nav-link">Dashboard</a>
+        <a href="/profile" class="nav-link">Profile</a>
+        {% if user.role == 'admin' %}
+        <a href="/admin/users" class="nav-link">Users</a>
+        {% endif %}
+        <form method="post" action="/logout" class="inline">
+          <button type="submit" class="nav-link">Log out</button>
+        </form>
+      </nav>
+      {% endif %}
+    </header>
+
+    {% if flash %}
+    <div class="mb-4 rounded-lg bg-scale-50 px-4 py-3 text-sm font-medium text-scale-800 ring-1 ring-scale-200">
+      {{ flash }}
+    </div>
+    {% endif %}
+
+    <main class="flex-1">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="mt-8 border-t border-stone-200 pt-4 text-center text-xs text-stone-400">
+      Reptile Keeper — self-hosted husbandry tracker
+    </footer>
+  </div>
+</body>
+</html>

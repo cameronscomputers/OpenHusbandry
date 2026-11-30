@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Profile · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto w-full max-w-md space-y-6">
+  <h1 class="text-xl font-semibold text-stone-900">Profile</h1>
+
+  <div class="card p-5">
+    <dl class="space-y-2 text-sm">
+      <div class="flex justify-between">
+        <dt class="text-stone-500">Email</dt>
+        <dd class="font-medium text-stone-900">{{ user.email }}</dd>
+      </div>
+      <div class="flex justify-between">
+        <dt class="text-stone-500">Role</dt>
+        <dd class="badge bg-stone-200 capitalize text-stone-700">{{ user.role }}</dd>
+      </div>
+      <div class="flex justify-between">
+        <dt class="text-stone-500">Member since</dt>
+        <dd class="text-stone-700">{{ user.created_at[:10] if user.created_at else '—' }}</dd>
+      </div>
+    </dl>
+  </div>
+
+  <div class="card p-5">
+    <h2 class="text-sm font-semibold text-stone-700">Update profile</h2>
+    {% if error %}
+    <div class="mt-3 rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-200">
+      {{ error }}
+    </div>
+    {% endif %}
+    <form method="post" action="/profile" class="mt-3 space-y-4">
+      <div>
+        <label for="display_name" class="label">Display name</label>
+        <input type="text" id="display_name" name="display_name" class="input" value="{{ user.display_name }}" required autocomplete="name">
+      </div>
+      <fieldset class="rounded-lg bg-stone-50 p-4">
+        <legend class="px-1 text-sm font-medium text-stone-700">Change password</legend>
+        <div class="space-y-3">
+          <div>
+            <label for="current_password" class="label">Current password</label>
+            <input type="password" id="current_password" name="current_password" class="input" autocomplete="current-password">
+          </div>
+          <div>
+            <label for="new_password" class="label">New password</label>
+            <input type="password" id="new_password" name="new_password" class="input" minlength="8" autocomplete="new-password">
+          </div>
+          <p class="text-xs text-stone-500">Leave blank to keep your current password.</p>
+        </div>
+      </fieldset>
+      <button type="submit" class="btn-primary">Save</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <div class="flex items-baseline justify-between">
+    <h1 class="text-xl font-semibold text-stone-900">Welcome back, {{ user.display_name }}</h1>
+    <span class="text-sm text-stone-500">{{ reptile_count }} active reptile{{ '' if reptile_count == 1 else 's' }}</span>
+  </div>
+
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+    <div class="card p-4">
+      <p class="text-sm text-stone-500">Reptiles</p>
+      <p class="mt-1 text-3xl font-semibold text-stone-900">{{ reptile_count }}</p>
+    </div>
+    <div class="card p-4">
+      <p class="text-sm text-stone-500">Open alerts</p>
+      <p class="mt-1 text-3xl font-semibold text-stone-900">{{ open_alerts|length }}</p>
+    </div>
+    <div class="card p-4">
+      <p class="text-sm text-stone-500">Role</p>
+      <p class="mt-1 text-3xl font-semibold capitalize text-stone-900">{{ user.role }}</p>
+    </div>
+  </div>
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Open alerts</h2>
+    {% if open_alerts %}
+    <ul class="mt-3 space-y-2">
+      {% for alert in open_alerts %}
+      <li class="flex items-center gap-2 text-sm">
+        <span class="badge bg-amber-100 text-amber-800">{{ alert.kind }}</span>
+        <span class="text-stone-700">{{ alert.message }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="mt-3 text-sm text-stone-500">All clear — nothing needs attention.</p>
+    {% endif %}
+  </div>
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Getting started</h2>
+    <p class="mt-2 text-sm text-stone-600">
+      Enclosures, reptiles, feedings, weights, and schedules arrive in the next milestones.
+      Manage your account under <a href="/profile" class="font-medium text-scale-700 hover:text-scale-900">Profile</a>
+      {% if user.role == 'admin' %}and team members under <a href="/admin/users" class="font-medium text-scale-700 hover:text-scale-900">Users</a>{% endif %}.
+    </p>
+  </div>
+</div>
+{% endblock %}
