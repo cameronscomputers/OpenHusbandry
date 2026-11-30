@@ -2,6 +2,7 @@
 export default {
   content: [
     "./app/templates/**/*.html",
+    "./app/**/*.py",
     "./app/static/js/**/*.js",
   ],
   darkMode: "class",
