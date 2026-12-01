@@ -57,16 +57,24 @@ def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
     if stock.quantity > stock.low_stock_at:
         return
     key = f"low_stock:feeder_size:{size.id}"
+    # One row per key (dedupe_key is UNIQUE): an already-open alert is left
+    # alone; a resolved one is re-opened — message/timestamp refreshed — when
+    # stock drops back to/below the threshold.
     existing = db.scalar(select(Alert).where(Alert.dedupe_key == key))
+    message = f"{size.item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})"
     if existing is not None:
+        if existing.resolved_at is None:
+            return
+        existing.resolved_at = None
+        existing.message = message
+        existing.created_at = utcnow()
         return
-    item = size.item
     db.add(
         Alert(
             kind="low_stock",
             reference_type="feeder_size",
             reference_id=size.id,
-            message=f"{item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})",
+            message=message,
             dedupe_key=key,
         )
     )

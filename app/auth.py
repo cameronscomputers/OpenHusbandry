@@ -3,8 +3,6 @@
 Sessions are an itsdangerous-signed cookie (no server-side session store):
 the payload is the user id, so the DB stays the single source of truth.
 """
-from datetime import datetime, timezone
-
 from fastapi import Depends, Request, Response
 from fastapi.responses import RedirectResponse
 from itsdangerous import BadSignature, URLSafeTimedSerializer
@@ -15,7 +13,7 @@ from argon2.exceptions import Argon2Error
 
 from .config import get_settings
 from .database import get_db, SessionLocal
-from .models import User
+from .models import User, utcnow
 
 COOKIE_NAME = "session"
 FLASH_COOKIE = "flash"
@@ -137,7 +135,7 @@ def get_flash(request: Request) -> str | None:
 
 
 def touch_last_login(db: Session, user: User) -> None:
-    user.last_login_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%fZ")
+    user.last_login_at = utcnow()
     db.commit()
 
 

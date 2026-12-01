@@ -64,7 +64,54 @@
     </nav>
     <div class="p-5">
       <template x-if="tab === 'feedings'">
-        <p class="text-sm text-stone-500">Feeding log coming soon (M4).</p>
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-stone-900">Feeding history</h2>
+            {% if user.role != 'viewer' %}
+            <div class="flex gap-2">
+              <a href="/feedings/new?reptile_id={{ reptile.id }}" class="btn-secondary">Log feeding</a>
+              <a href="/reptiles/{{ reptile.id }}/feed-again" class="btn-primary">Feed again</a>
+            </div>
+            {% endif %}
+          </div>
+          <div class="divide-y divide-stone-100">
+            {% set feedings = reptile.feedings | sort(attribute='fed_at', reverse=True) %}
+            {% for f in feedings %}
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                {% if f.feeder_size %}
+                <span class="text-sm font-medium text-stone-900">{{ f.count }}× {{ f.feeder_size.item.name }} — {{ f.feeder_size.name }}</span>
+                {% else %}
+                <span class="text-sm font-medium text-stone-900">{{ f.count }}× (feeder deleted)</span>
+                {% endif %}
+                {% if f.accepted == 'accepted' %}
+                <span class="badge bg-scale-100 text-scale-800">accepted</span>
+                {% elif f.accepted == 'refused' %}
+                <span class="badge bg-amber-100 text-amber-800">refused</span>
+                {% elif f.accepted == 'regurgitated' %}
+                <span class="badge bg-red-100 text-red-800">regurgitated</span>
+                {% else %}
+                <span class="badge bg-stone-200 text-stone-600">{{ f.accepted }}</span>
+                {% endif %}
+                {% if f.feed_type %}
+                <span class="badge bg-stone-100 text-stone-600">{{ f.feed_type | replace('_', ' ') }}</span>
+                {% endif %}
+                {% if f.assisted %}
+                <span class="badge bg-stone-200 text-stone-600">assisted</span>
+                {% endif %}
+                {% if f.notes %}
+                <span class="w-full text-xs text-stone-500">{{ f.notes }}</span>
+                {% endif %}
+              </div>
+              <span class="text-xs text-stone-400">
+                {{ f.fed_at[:16].replace('T', ' ') }} UTC{% if f.user %} · {{ f.user.display_name }}{% endif %}
+              </span>
+            </div>
+            {% else %}
+            <p class="py-4 text-center text-sm text-stone-500">No feedings logged yet.</p>
+            {% endfor %}
+          </div>
+        </div>
       </template>
       <template x-if="tab === 'weights'">
         <p class="text-sm text-stone-500">Weight tracking coming soon (M4).</p>

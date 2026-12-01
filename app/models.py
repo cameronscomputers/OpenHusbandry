@@ -28,8 +28,12 @@ UTC_DATE_NOW = text("(strftime('%Y-%m-%dT%H:%M:%F','now'))")
 
 
 def utcnow() -> str:
-    """Python-side default matching the schema.sql server default format."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%fZ")
+    """Python-side default matching the schema.sql server default format.
+
+    Note: in Python ``%f`` is 6-digit microseconds (no dot), while in SQLite
+    it means ``SS.SSS``. Truncate to milliseconds to keep the two identical.
+    """
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 class User(Base):
