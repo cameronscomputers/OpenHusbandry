@@ -302,7 +302,8 @@ class Event(Base):
     __table_args__ = (
         CheckConstraint(
             "event_type IN ('shed_pre','shed_complete','shed_incomplete',"
-            "'substrate_change','fecal','vet','health_note')"
+            "'substrate_change','fecal','vet','health_note','medication',"
+            "'cleaning','handling')"
         ),
         Index("idx_events_reptile_time", column("reptile_id"), column("occurred_at").desc()),
     )
@@ -327,6 +328,7 @@ class Shed(Base):
     )
     duration_days: Mapped[int | None] = mapped_column(INTEGER, nullable=True)
     difficulty: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assisted: Mapped[bool] = mapped_column(Boolean, server_default=text("0"))
 
     __table_args__ = (
         CheckConstraint("quality IN ('complete','incomplete')"),

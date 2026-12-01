@@ -114,14 +114,327 @@
         </div>
       </template>
       <template x-if="tab === 'weights'">
-        <p class="text-sm text-stone-500">Weight tracking coming soon (M4).</p>
+        <div class="space-y-4">
+          <h2 class="text-sm font-semibold text-stone-900">Weight history</h2>
+
+          {% if user.role != 'viewer' %}
+          <form method="post" action="/reptiles/{{ reptile.id }}/weights" class="card flex flex-wrap items-end gap-3 p-4">
+            <div>
+              <label for="weight-date" class="label">Date</label>
+              <input type="date" id="weight-date" name="weighed_at" class="input" required>
+            </div>
+            <div>
+              <label for="weight-grams" class="label">Grams</label>
+              <input type="number" id="weight-grams" name="grams" class="input" min="0.1" step="0.1" required>
+            </div>
+            <div class="min-w-0 flex-1 basis-48">
+              <label for="weight-notes" class="label">Notes</label>
+              <input type="text" id="weight-notes" name="notes" class="input" placeholder="optional">
+            </div>
+            <button type="submit" class="btn-primary">Log weight</button>
+          </form>
+          {% endif %}
+
+          {% set weights = reptile.weights | sort(attribute='weighed_at') %}
+          {% if weights | length >= 2 %}
+          <div class="card p-4">
+            <div class="grid grid-cols-3 gap-3 text-center">
+              <div>
+                <div class="text-xs uppercase tracking-wide text-stone-500">Latest</div>
+                <div id="weight-stat-latest" class="mt-1 text-lg font-semibold text-stone-900">—</div>
+              </div>
+              <div>
+                <div class="text-xs uppercase tracking-wide text-stone-500">Since first</div>
+                <div id="weight-stat-delta" class="mt-1 text-lg font-semibold text-scale-700">—</div>
+              </div>
+              <div>
+                <div class="text-xs uppercase tracking-wide text-stone-500">Growth</div>
+                <div id="weight-stat-rate" class="mt-1 text-lg font-semibold text-stone-900">—</div>
+              </div>
+            </div>
+            <div class="mt-4 h-72">
+              <canvas id="weight-chart"></canvas>
+            </div>
+          </div>
+          {% endif %}
+
+          <div class="card divide-y divide-stone-100 px-4">
+            {% for w in weights | reverse %}
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <span class="text-sm font-medium text-stone-900">{{ w.grams }} g</span>
+                {% if w.notes %}
+                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ w.notes }}</span>
+                {% endif %}
+              </div>
+              <div class="flex items-center gap-3">
+                <span class="text-xs text-stone-400">{{ w.weighed_at[:10] }}{% if w.user %} · {{ w.user.display_name }}{% endif %}</span>
+                {% if user.role != 'viewer' %}
+                <form method="post" action="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/delete" onsubmit="return confirm('Delete this weight entry?');">
+                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                </form>
+                {% endif %}
+              </div>
+            </div>
+            {% else %}
+            <p class="py-4 text-center text-sm text-stone-500">No weights logged yet.</p>
+            {% endfor %}
+          </div>
+        </div>
       </template>
       <template x-if="tab === 'sheds'">
-        <p class="text-sm text-stone-500">Shed history coming soon (M4).</p>
+        <div class="space-y-4">
+          <h2 class="text-sm font-semibold text-stone-900">Shed history</h2>
+
+          {% if user.role != 'viewer' %}
+          <form method="post" action="/reptiles/{{ reptile.id }}/sheds" class="card space-y-4 p-4">
+            <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <div>
+                <label for="shed-date" class="label">Date</label>
+                <input type="date" id="shed-date" name="occurred_at" class="input" required>
+              </div>
+              <div>
+                <label for="shed-quality" class="label">Outcome</label>
+                <select id="shed-quality" name="quality" class="input">
+                  <option value="complete" selected>Complete</option>
+                  <option value="incomplete">Incomplete</option>
+                </select>
+              </div>
+              <div>
+                <label for="shed-duration" class="label">Duration (days)</label>
+                <input type="number" id="shed-duration" name="duration_days" class="input" min="0" step="1" placeholder="—">
+              </div>
+              <div>
+                <label for="shed-difficulty" class="label">Difficulty</label>
+                <select id="shed-difficulty" name="difficulty" class="input">
+                  <option value="" selected>—</option>
+                  <option value="easy">Easy</option>
+                  <option value="moderate">Moderate</option>
+                  <option value="hard">Hard</option>
+                </select>
+              </div>
+            </div>
+            <label class="flex items-center gap-2 text-sm text-stone-700">
+              <input type="hidden" name="assisted" value="off">
+              <input type="checkbox" name="assisted" value="on">
+              Assisted (helped along)
+            </label>
+            <div>
+              <label for="shed-notes" class="label">Notes</label>
+              <textarea id="shed-notes" name="notes" class="input" rows="2" placeholder="optional"></textarea>
+            </div>
+            <div class="flex justify-end">
+              <button type="submit" class="btn-primary">Log shed</button>
+            </div>
+          </form>
+          {% endif %}
+
+          <div class="card divide-y divide-stone-100 px-4">
+            {% set sheds = reptile.events | selectattr('shed') | sort(attribute='occurred_at', reverse=True) | list %}
+            {% for e in sheds %}
+            {% set s = e.shed %}
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <span class="text-sm font-medium text-stone-900">Shed — {{ s.quality }}</span>
+                {% if s.quality == 'incomplete' %}
+                <span class="badge bg-amber-100 text-amber-800">incomplete</span>
+                {% endif %}
+                {% if s.difficulty %}
+                <span class="badge bg-stone-100 text-stone-600">{{ s.difficulty }}</span>
+                {% endif %}
+                {% if s.assisted %}
+                <span class="badge bg-stone-200 text-stone-600">assisted</span>
+                {% endif %}
+                {% if s.duration_days is not none %}
+                <span class="badge bg-stone-100 text-stone-600">{{ s.duration_days }} days</span>
+                {% endif %}
+                {% if e.notes %}
+                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ e.notes }}</span>
+                {% endif %}
+              </div>
+              <div class="flex items-center gap-3">
+                <span class="text-xs text-stone-400">{{ e.occurred_at[:10] }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
+                {% if user.role != 'viewer' %}
+                <form method="post" action="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/delete" onsubmit="return confirm('Delete this shed record?');">
+                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                </form>
+                {% endif %}
+              </div>
+            </div>
+            {% else %}
+            <p class="py-4 text-center text-sm text-stone-500">No sheds logged yet.</p>
+            {% endfor %}
+          </div>
+        </div>
       </template>
       <template x-if="tab === 'health'">
-        <p class="text-sm text-stone-500">Health records coming soon (M5).</p>
+        <div class="space-y-4">
+          <h2 class="text-sm font-semibold text-stone-900">Health &amp; care timeline</h2>
+
+          {% if user.role != 'viewer' %}
+          <form method="post" action="/reptiles/{{ reptile.id }}/events" class="card flex flex-wrap items-end gap-3 p-4">
+            <div>
+              <label for="event-type" class="label">Type</label>
+              <select id="event-type" name="event_type" class="input">
+                <option value="vet_visit">Vet visit</option>
+                <option value="medication">Medication</option>
+                <option value="fecal_exam">Fecal exam</option>
+                <option value="cleaning">Cleaning</option>
+                <option value="handling">Handling</option>
+                <option value="note" selected>Note</option>
+              </select>
+            </div>
+            <div>
+              <label for="event-date" class="label">Date</label>
+              <input type="date" id="event-date" name="occurred_at" class="input" required>
+            </div>
+            <div class="min-w-0 flex-1 basis-48">
+              <label for="event-notes" class="label">Notes</label>
+              <input type="text" id="event-notes" name="notes" class="input" placeholder="optional">
+            </div>
+            <button type="submit" class="btn-primary">Log event</button>
+          </form>
+          {% endif %}
+
+          <div class="card divide-y divide-stone-100 px-4">
+            {% set events = reptile.events | sort(attribute='occurred_at', reverse=True) %}
+            {% for e in events %}
+            {% set e_type = e.event_type %}
+            <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                {% if e_type == 'shed_complete' %}
+                <span class="badge bg-scale-100 text-scale-800">shed complete</span>
+                {% elif e_type == 'shed_incomplete' %}
+                <span class="badge bg-amber-100 text-amber-800">shed incomplete</span>
+                {% elif e_type == 'shed_pre' %}
+                <span class="badge bg-stone-100 text-stone-600">pre-shed</span>
+                {% elif e_type == 'vet' %}
+                <span class="badge bg-red-100 text-red-800">vet visit</span>
+                {% elif e_type == 'medication' %}
+                <span class="badge bg-purple-100 text-purple-800">medication</span>
+                {% elif e_type == 'fecal' %}
+                <span class="badge bg-stone-100 text-stone-600">fecal exam</span>
+                {% elif e_type == 'substrate_change' %}
+                <span class="badge bg-clay-50 text-clay-800">substrate change</span>
+                {% elif e_type == 'cleaning' %}
+                <span class="badge bg-stone-100 text-stone-600">cleaning</span>
+                {% elif e_type == 'handling' %}
+                <span class="badge bg-stone-100 text-stone-600">handling</span>
+                {% else %}
+                <span class="badge bg-stone-100 text-stone-600">note</span>
+                {% endif %}
+                {% if e.notes %}
+                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ e.notes }}</span>
+                {% endif %}
+              </div>
+              <div class="flex items-center gap-3">
+                <span class="text-xs text-stone-400">{{ e.occurred_at[:10] }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
+                {% if user.role != 'viewer' %}
+                <form method="post" action="/reptiles/{{ reptile.id }}/events/{{ e.id }}/delete" onsubmit="return confirm('Delete this event?');">
+                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                </form>
+                {% endif %}
+              </div>
+            </div>
+            {% else %}
+            <p class="py-4 text-center text-sm text-stone-500">No events logged yet.</p>
+            {% endfor %}
+          </div>
+        </div>
       </template>
+
+      {% set weights = reptile.weights | sort(attribute='weighed_at') %}
+      <script src="/static/js/chart.umd.js" defer></script>
+      <script>
+        document.addEventListener('DOMContentLoaded', function () {
+          if (!window.Chart) return;
+          var weightDates = {{ weights | map(attribute='weighed_at') | list | tojson }};
+          var weightGrams = {{ weights | map(attribute='grams') | list | tojson }};
+          var weights = weightDates.map(function (d, i) { return { weighed_at: d, grams: weightGrams[i] }; });
+          var hatchDate = {{ reptile.hatch_date | tojson }};
+          if (weights.length < 2) return;
+          function parseDate(s) {
+            if (!s) return new Date(NaN);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return new Date(s); // date-only -> UTC midnight
+            if (/\s$/.test(s)) s = s + 'Z';
+            return new Date(s);
+          }
+          function fmt(g) { return g % 1 === 0 ? String(g) : g.toFixed(1); }
+          var first = weights[0];
+          var last = weights[weights.length - 1];
+          var dFirst = parseDate(first.weighed_at);
+          var dLast = parseDate(last.weighed_at);
+          var delta = last.grams - first.grams;
+          var weeks = (dLast - dFirst) / 604800000;
+          var ageWks = hatchDate ? Math.round((dLast - parseDate(hatchDate)) / 604800000) : null;
+          var rate = weeks > 0 && first.grams > 0 ? fmt((last.grams / first.grams - 1) * 100) + '%/wk' : '—';
+          // The weights tab renders lazily via Alpine x-if: its canvas and stat
+          // elements only exist in the DOM while the tab is active, and are
+          // re-created each time the tab is opened. Watch for them and (re)draw.
+          function paint(root) {
+            var latest = root.querySelector('#weight-stat-latest');
+            if (latest) latest.textContent = fmt(last.grams) + ' g' + (ageWks !== null ? ' · ' + ageWks + ' wks old' : '');
+            var statDelta = root.querySelector('#weight-stat-delta');
+            if (statDelta) statDelta.textContent = (delta >= 0 ? '+' : '') + fmt(delta) + ' g';
+            var statRate = root.querySelector('#weight-stat-rate');
+            if (statRate) statRate.textContent = rate;
+            var canvas = root.querySelector('#weight-chart');
+            if (canvas && !canvas.dataset.charted) {
+              canvas.dataset.charted = '1';
+              new Chart(canvas, {
+            type: 'line',
+            data: {
+              labels: weights.map(function (w) { return w.weighed_at.slice(0, 10); }),
+              datasets: [{
+                label: 'Grams',
+                data: weights.map(function (w) { return w.grams; }),
+                borderColor: '#4a7235',
+                backgroundColor: 'rgba(74, 114, 53, 0.08)',
+                fill: true,
+                tension: 0.25,
+                pointRadius: 3,
+                pointBackgroundColor: '#4a7235'
+              }]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: {
+                  callbacks: {
+                    label: function (ctx) { return fmt(ctx.parsed.y) + ' g'; }
+                  }
+                }
+              },
+              scales: {
+                y: {
+                  title: { display: true, text: 'grams' },
+                  ticks: { callback: function (v) { return v + ' g'; } }
+                }
+              }
+            }
+            });
+            }
+          }
+          // Initial paint in case the tab is already in the DOM, then watch
+          // for Alpine x-if inserting the tab contents.
+          var initial = document.querySelector('#weight-chart');
+          if (initial) paint(initial.closest('[x-data]') || document.body);
+          var observer = new MutationObserver(function (mutations) {
+            for (var i = 0; i < mutations.length; i++) {
+              var added = mutations[i].addedNodes;
+              for (var j = 0; j < added.length; j++) {
+                var node = added[j];
+                if (node.nodeType === 1 && (node.id === 'weight-chart' || node.querySelector('#weight-chart'))) {
+                  paint(node);
+                }
+              }
+            }
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        });
+      </script>
     </div>
   </div>
 

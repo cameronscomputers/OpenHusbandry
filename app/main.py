@@ -19,6 +19,7 @@ from .config import get_settings
 from .database import engine, get_db
 from .models import Alert, Base, Reptile, User
 from .routers import auth as auth_router
+from .routers import care_logs as care_logs_router
 from .routers import enclosures as enclosures_router
 from .routers import feeders as feeders_router
 from .routers import feedings as feedings_router
@@ -51,6 +52,7 @@ app.add_exception_handler(Redirect, _redirect_handler)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.mount("/photos", StaticFiles(directory=settings.photos_dir), name="photos")
 app.include_router(auth_router.router)
+app.include_router(care_logs_router.router)
 app.include_router(enclosures_router.router)
 app.include_router(reptiles_router.router)
 app.include_router(feeders_router.router)

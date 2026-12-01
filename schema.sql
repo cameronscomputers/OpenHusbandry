@@ -113,7 +113,8 @@ CREATE TABLE events (                            -- generic, typed log
     id         INTEGER PRIMARY KEY,
     reptile_id INTEGER NOT NULL REFERENCES reptiles(id) ON DELETE CASCADE,
     event_type TEXT NOT NULL CHECK (event_type IN
-        ('shed_pre','shed_complete','shed_incomplete','substrate_change','fecal','vet','health_note')),
+        ('shed_pre','shed_complete','shed_incomplete','substrate_change','fecal','vet','health_note',
+         'medication','cleaning','handling')),
     occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     notes      TEXT,
     user_id    INTEGER REFERENCES users(id)
@@ -125,7 +126,8 @@ CREATE TABLE sheds (                             -- extra fields for shed events
     event_id       INTEGER NOT NULL UNIQUE REFERENCES events(id) ON DELETE CASCADE,
     quality        TEXT NOT NULL DEFAULT 'complete' CHECK (quality IN ('complete','incomplete')),
     duration_days  INTEGER,                      -- pre-shed/blue -> complete
-    difficulty     TEXT CHECK (difficulty IN ('easy','moderate','hard'))
+    difficulty     TEXT CHECK (difficulty IN ('easy','moderate','hard')),
+    assisted       INTEGER NOT NULL DEFAULT 0    -- 1 = assisted shed
 );
 
 -- ============ SCHEDULES & REMINDERS ============
