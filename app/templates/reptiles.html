@@ -7,8 +7,8 @@
     <a href="/reptiles/new" class="btn-primary">New reptile</a>
   </div>
 
-  <div class="card p-4">
-    <form method="get" action="/reptiles" class="flex flex-col gap-3 sm:flex-row sm:items-end">
+  <div id="reptile-search-card" class="card p-4">
+    <form id="reptile-search-form" method="get" action="/reptiles" class="flex flex-col gap-3 sm:flex-row sm:items-end">
       <div class="flex-1">
         <label for="q" class="label">Search</label>
         <input type="text" id="q" name="q" class="input" placeholder="Name or species…" value="{{ q }}" autocomplete="off">
@@ -24,15 +24,19 @@
         </select>
       </div>
       {% endif %}
+      <label class="flex items-center gap-2 text-sm text-stone-600">
+        <input type="checkbox" name="include_deceased" value="true"
+               {% if include_deceased %}checked{% endif %}
+               class="h-4 w-4 rounded border-stone-300 text-scale-600"
+               hx-get="/reptiles" hx-include="#reptile-search-form"
+               hx-target="#reptile-search-card" hx-swap="outerHTML">
+        Show deceased
+      </label>
       <button type="submit" class="btn-secondary">Filter</button>
       {% if q or species or include_deceased %}
       <a href="/reptiles" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
       {% endif %}
     </form>
-    <label class="mt-3 flex items-center gap-2 text-sm text-stone-600">
-      <input type="checkbox" name="include_deceased" value="true" {% if include_deceased %}checked{% endif %} class="h-4 w-4 rounded border-stone-300 text-scale-600">
-      Show deceased
-    </label>
   </div>
 
   {% if reptiles %}

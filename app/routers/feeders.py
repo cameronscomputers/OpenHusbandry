@@ -89,6 +89,23 @@ def _resolve_low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) 
         existing.resolved_at = utcnow()
 
 
+def _clear_size_alerts(db: Session, size_ids: list[int]) -> None:
+    """Resolve open low-stock alerts for sizes about to be deleted.
+
+    Alert rows are not cascaded from feeder sizes, so deleting a size (or
+    its item) would otherwise leave open alerts pointing at a size that no
+    longer exists. Resolve them in the same transaction as the delete.
+    """
+    if not size_ids:
+        return
+    keys = [f"low_stock:feeder_size:{size_id}" for size_id in size_ids]
+    open_alerts = db.scalars(
+        select(Alert).where(Alert.dedupe_key.in_(keys), Alert.resolved_at.is_(None))
+    ).all()
+    for alert in open_alerts:
+        alert.resolved_at = utcnow()
+
+
 def _apply_adjustment(
     db: Session, size: FeederSize, stock: FeederStock, kind: str, quantity: int, note: str, user: User
 ) -> FeederStock:
@@ -223,6 +240,9 @@ def feeder_delete(
     if item is None:
         return flash_redirect("/feeders", "Feeder not found.")
     name = item.name
+    # Collect size ids before the cascade removes them, then resolve any
+    # open low-stock alerts they own (alerts are not cascaded).
+    _clear_size_alerts(db, [size.id for size in item.sizes])
     db.delete(item)  # cascades to sizes, stock rows, and ledger rows
     db.commit()
     return flash_redirect("/feeders", f"Deleted feeder {name}.")
@@ -276,6 +296,8 @@ def feeder_size_delete(
     if size is None:
         return flash_redirect("/feeders", "Feeder size not found.")
     item, name = size.item, size.name
+    # Resolve this size's open low-stock alert before the cascade removes it.
+    _clear_size_alerts(db, [size.id])
     db.delete(size)  # cascades to stock row and ledger rows
     db.commit()
     return flash_redirect("/feeders", f"Deleted {item.name} — {name}.")
