@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}{{ reptile.name }} · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div x-data="{ tab: 'feedings' }" class="space-y-6">
+  <div class="flex items-start justify-between gap-3">
+    <div class="flex items-center gap-4">
+      {% if reptile.photo_path %}
+      <img src="/photos/{{ reptile.photo_path }}" alt="{{ reptile.name }}" class="h-16 w-16 rounded-xl object-cover">
+      {% else %}
+      <div class="flex h-16 w-16 items-center justify-center rounded-xl bg-stone-100 text-2xl text-stone-400">🦎</div>
+      {% endif %}
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-xl font-semibold text-stone-900">{{ reptile.name }}</h1>
+          {% if reptile.status != 'active' %}
+          <span class="badge bg-stone-200 text-stone-600">deceased</span>
+          {% endif %}
+        </div>
+        <p class="text-sm text-stone-500">{{ reptile.species }}{% if reptile.morph %} — {{ reptile.morph }}{% endif %}</p>
+      </div>
+    </div>
+    <a href="/reptiles/{{ reptile.id }}/edit" class="btn-secondary shrink-0">Edit</a>
+  </div>
+
+  <div class="card p-5">
+    <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
+      <div class="flex justify-between sm:block">
+        <dt class="text-stone-500">Sex</dt>
+        <dd class="font-medium capitalize text-stone-900">{{ reptile.sex }}</dd>
+      </div>
+      <div class="flex justify-between sm:block">
+        <dt class="text-stone-500">Hatch date</dt>
+        <dd class="font-medium text-stone-900">{{ reptile.hatch_date or '—' }}</dd>
+      </div>
+      <div class="flex justify-between sm:block">
+        <dt class="text-stone-500">Acquired</dt>
+        <dd class="font-medium text-stone-900">{{ reptile.acquired_date or '—' }}</dd>
+      </div>
+      <div class="flex justify-between sm:col-span-2 sm:block">
+        <dt class="text-stone-500">Enclosure</dt>
+        <dd class="font-medium text-stone-900">
+          {% if reptile.enclosure %}<a href="/enclosures/{{ reptile.enclosure.id }}" class="text-scale-700 hover:text-scale-900">{{ reptile.enclosure.name }}</a>{% else %}Unhoused{% endif %}
+        </dd>
+      </div>
+      {% if reptile.notes %}
+      <div class="col-span-2 sm:col-span-3">
+        <dt class="text-stone-500">Notes</dt>
+        <dd class="mt-1 whitespace-pre-line text-stone-700">{{ reptile.notes }}</dd>
+      </div>
+      {% endif %}
+    </dl>
+  </div>
+
+  <div class="card">
+    <nav class="flex gap-1 overflow-x-auto border-b border-stone-200 px-2 pt-2" aria-label="Profile sections">
+      {% for key, label in [('feedings', 'Feedings'), ('weights', 'Weights'), ('sheds', 'Sheds'), ('health', 'Health')] %}
+      <button type="button" @click="tab = '{{ key }}'"
+              :class="tab === '{{ key }}'
+                ? 'rounded-t-lg border-b-2 border-scale-600 px-3 py-2 text-sm font-medium text-scale-700'
+                : 'rounded-t-lg border-b-2 border-transparent px-3 py-2 text-sm font-medium text-stone-500 hover:text-stone-900'">
+        {{ label }}
+      </button>
+      {% endfor %}
+    </nav>
+    <div class="p-5">
+      <template x-if="tab === 'feedings'">
+        <p class="text-sm text-stone-500">Feeding log coming soon (M4).</p>
+      </template>
+      <template x-if="tab === 'weights'">
+        <p class="text-sm text-stone-500">Weight tracking coming soon (M4).</p>
+      </template>
+      <template x-if="tab === 'sheds'">
+        <p class="text-sm text-stone-500">Shed history coming soon (M4).</p>
+      </template>
+      <template x-if="tab === 'health'">
+        <p class="text-sm text-stone-500">Health records coming soon (M5).</p>
+      </template>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap justify-end gap-2">
+    <form method="post" action="/reptiles/{{ reptile.id }}/archive">
+      <button type="submit" class="btn-secondary">{{ 'Mark active' if reptile.status == 'deceased' else 'Mark deceased' }}</button>
+    </form>
+    <form method="post" action="/reptiles/{{ reptile.id }}/delete" onsubmit="return confirm('Delete {{ reptile.name }} and their photo? This cannot be undone.');">
+      <button type="submit" class="btn-danger">Delete</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

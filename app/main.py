@@ -13,6 +13,8 @@ from .config import get_settings
 from .database import engine, get_db
 from .models import Alert, Base, Reptile, User
 from .routers import auth as auth_router
+from .routers import enclosures as enclosures_router
+from .routers import reptiles as reptiles_router
 
 settings = get_settings()
 Base.metadata.create_all(engine)  # safety net; alembic upgrade head runs at boot
@@ -30,7 +32,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.mount("/photos", StaticFiles(directory=settings.photos_dir), name="photos")
 app.include_router(auth_router.router)
+app.include_router(enclosures_router.router)
+app.include_router(reptiles_router.router)
 
 
 def home_redirect() -> RedirectResponse:
@@ -48,7 +53,9 @@ def home(
     open_alerts = db.scalars(
         select(Alert).where(Alert.resolved_at.is_(None)).order_by(Alert.created_at.desc())
     ).all()
-    reptile_count = db.scalar(select(func.count()).select_from(Reptile))
+    reptile_count = db.scalar(
+        select(func.count()).select_from(Reptile).where(Reptile.status == "active")
+    )
     flash = get_flash(request)
     response = templates.TemplateResponse(
         request,

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit reptile' if reptile else 'New reptile' }} · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto w-full max-w-lg space-y-6">
+  <h1 class="text-xl font-semibold text-stone-900">{{ 'Edit reptile' if reptile else 'New reptile' }}</h1>
+
+  <div class="card p-5">
+    {% if error %}
+    <div class="rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-200">
+      {{ error }}
+    </div>
+    {% endif %}
+    <form method="post" enctype="multipart/form-data"
+          action="{{ '/reptiles/' ~ reptile.id if reptile else '/reptiles' }}" class="mt-3 space-y-4">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label for="name" class="label">Name</label>
+          <input type="text" id="name" name="name" class="input" value="{{ reptile.name if reptile else '' }}" required placeholder="e.g. Ziggy" autocomplete="off">
+        </div>
+        <div>
+          <label for="species" class="label">Species</label>
+          <input type="text" id="species" name="species" class="input" value="{{ reptile.species if reptile else '' }}" required placeholder="e.g. Pantherophis guttatus" autocomplete="off">
+        </div>
+        <div>
+          <label for="morph" class="label">Morph</label>
+          <input type="text" id="morph" name="morph" class="input" value="{{ reptile.morph or '' if reptile else '' }}" placeholder="e.g. Albino" autocomplete="off">
+        </div>
+        <div>
+          <label for="sex" class="label">Sex</label>
+          <select id="sex" name="sex" class="input">
+            {% for option in ['male', 'female', 'unknown'] %}
+            <option value="{{ option }}" {% if reptile and reptile.sex == option %}selected{% endif %}>{{ option|capitalize }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="hatch_date" class="label">Hatch date</label>
+          <input type="date" id="hatch_date" name="hatch_date" class="input" value="{{ reptile.hatch_date if reptile else '' }}">
+        </div>
+        <div>
+          <label for="acquired_date" class="label">Acquired date</label>
+          <input type="date" id="acquired_date" name="acquired_date" class="input" value="{{ reptile.acquired_date if reptile else '' }}">
+        </div>
+        <div>
+          <label for="enclosure_id" class="label">Enclosure</label>
+          <select id="enclosure_id" name="enclosure_id" class="input">
+            <option value="">Unhoused</option>
+            {% for enclosure in enclosures %}
+            <option value="{{ enclosure.id }}" {% if reptile and reptile.enclosure_id == enclosure.id %}selected{% endif %}>{{ enclosure.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="status" class="label">Status</label>
+          <select id="status" name="status" class="input">
+            <option value="active" {% if reptile and reptile.status == 'active' %}selected{% endif %}>Active</option>
+            <option value="deceased" {% if reptile and reptile.status == 'deceased' %}selected{% endif %}>Deceased</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label for="photo" class="label">Photo</label>
+        <input type="file" id="photo" name="photo" accept="image/*" class="block w-full text-sm text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-scale-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-scale-700 hover:file:bg-scale-100">
+        <p class="mt-1 text-xs text-stone-500">JPEG, PNG, or similar — up to 10 MB. Larger images are downscaled.</p>
+      </div>
+
+      {% if reptile and reptile.photo_path %}
+      <div class="flex items-center gap-3">
+        <img src="/photos/{{ reptile.photo_path }}" alt="Current photo of {{ reptile.name }}" class="h-16 w-16 rounded-lg object-cover">
+        <label class="flex items-center gap-2 text-sm text-stone-600">
+          <input type="checkbox" name="remove_photo" value="true" class="h-4 w-4 rounded border-stone-300 text-scale-600">
+          Remove current photo
+        </label>
+      </div>
+      {% endif %}
+
+      <div>
+        <label for="notes" class="label">Notes</label>
+        <textarea id="notes" name="notes" rows="3" class="input" placeholder="Temperament, feeding quirks, health history…">{{ reptile.notes or '' if reptile else '' }}</textarea>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button type="submit" class="btn-primary">Save</button>
+        <a href="{{ '/reptiles/' ~ reptile.id if reptile else '/reptiles' }}" class="btn-secondary">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

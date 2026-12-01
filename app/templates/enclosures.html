@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Enclosures · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <div class="flex items-baseline justify-between">
+    <h1 class="text-xl font-semibold text-stone-900">Enclosures</h1>
+    <a href="/enclosures/new" class="btn-primary">New enclosure</a>
+  </div>
+
+  {% if enclosures %}
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    {% for enclosure in enclosures %}
+    <div class="card p-4">
+      <div class="flex items-baseline justify-between gap-2">
+        <a href="/enclosures/{{ enclosure.id }}" class="text-base font-semibold text-stone-900 hover:text-scale-700">{{ enclosure.name }}</a>
+        <span class="text-xs text-stone-500">{{ enclosure.reptiles|length }} reptile{{ '' if enclosure.reptiles|length == 1 else 's' }}</span>
+      </div>
+      {% if enclosure.location %}
+      <p class="mt-1 text-sm text-stone-500">{{ enclosure.location }}</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card p-8 text-center">
+    <p class="text-sm text-stone-500">No enclosures yet.</p>
+    <a href="/enclosures/new" class="btn-primary mt-4 inline-flex">Add your first enclosure</a>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
