@@ -1,0 +1,281 @@
+"""Feeding logging with atomic stock deduction.
+
+A feeding and its stock deduction happen in ONE transaction: the ``feedings``
+row and a linked ``stock_movements`` row (reason='feeding') are committed
+together, so a feeding is never recorded against a stock total that doesn't
+reflect it.
+
+``deduct_stock`` defaults: checked for anything accepted, and for frozen-thawed
+refusals (the prey is still used up); unchecked for live/other refusals (the
+prey goes back in the container). An explicit checkbox value always wins.
+"""
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..auth import (
+    FLASH_COOKIE,
+    flash_redirect,
+    get_current_user,
+    get_flash,
+    require_writer,
+)
+from ..config import get_settings
+from ..database import get_db
+from ..models import (
+    Alert,
+    FeederItem,
+    FeederSize,
+    FeederStock,
+    Feeding,
+    Reptile,
+    StockMovement,
+    User,
+    utcnow,
+)
+
+router = APIRouter()
+templates = Jinja2Templates(directory="app/templates")
+
+ACCEPTED_OPTIONS = ["accepted", "refused"]
+FEED_TYPES = ["frozen_thawed", "live", "other"]
+
+
+def _login_redirect() -> RedirectResponse:
+    return RedirectResponse("/login", status_code=303)
+
+
+def _render(request: Request, template: str, context: dict):
+    """Render a page and clear the one-shot flash cookie (same pattern as /profile)."""
+    flash = get_flash(request)
+    response = templates.TemplateResponse(request, template, {**context, "flash": flash})
+    if request.cookies.get(FLASH_COOKIE):
+        response.delete_cookie(FLASH_COOKIE)
+    return response
+
+
+def _default_deduct(accepted: str, feed_type: str | None) -> bool:
+    """Checkbox absent → default: deduct unless a live/other prey was refused."""
+    if accepted == "refused" and feed_type != "frozen_thawed":
+        return False
+    return True
+
+
+def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
+    if stock.quantity > stock.low_stock_at:
+        return
+    key = f"low_stock:feeder_size:{size.id}"
+    existing = db.scalar(select(Alert).where(Alert.dedupe_key == key))
+    if existing is not None:
+        return
+    item = size.item
+    db.add(
+        Alert(
+            kind="low_stock",
+            reference_type="feeder_size",
+            reference_id=size.id,
+            message=f"{item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})",
+            dedupe_key=key,
+        )
+    )
+
+
+def _resolve_low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
+    if stock.quantity <= stock.low_stock_at:
+        return
+    key = f"low_stock:feeder_size:{size.id}"
+    existing = db.scalar(
+        select(Alert).where(Alert.dedupe_key == key, Alert.resolved_at.is_(None))
+    )
+    if existing is not None:
+        existing.resolved_at = utcnow()
+
+
+def _reptile_options(db: Session) -> list[tuple[int, str]]:
+    reptiles = db.scalars(select(Reptile).order_by(Reptile.name)).all()
+    return [(r.id, r.name) for r in reptiles if r.status == "active"]
+
+
+def _size_options(db: Session) -> list[tuple[int, str]]:
+    sizes = db.scalars(
+        select(FeederSize)
+        .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
+        .where(FeederItem.is_active.is_(True))
+        .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
+    ).all()
+    return [(s.id, f"{s.item.name} — {s.name}") for s in sizes]
+
+
+def _last_feeding(db: Session, reptile_id: int) -> Feeding | None:
+    return db.scalar(
+        select(Feeding)
+        .where(Feeding.reptile_id == reptile_id)
+        .order_by(Feeding.fed_at.desc(), Feeding.id.desc())
+        .limit(1)
+    )
+
+
+def _prefill_form(request: Request, db: Session, user: User, reptile_id: int | None, error: str | None = None):
+    """Build the feeding form context, prefilling from the reptile's last feeding."""
+    context = {
+        "user": user,
+        "settings": get_settings(),
+        "reptile_id": reptile_id,
+        "reptiles": _reptile_options(db),
+        "sizes": _size_options(db),
+        "accepted_options": ACCEPTED_OPTIONS,
+        "feed_types": FEED_TYPES,
+        "prefill": None,
+        "error": error,
+    }
+    if reptile_id is not None:
+        prefill = _last_feeding(db, reptile_id)
+        if prefill is not None:
+            context["prefill"] = prefill
+    return _render(request, "feeding_form.html", context)
+
+
+# ---------- Form (with "Feed Again" prefill) ----------
+
+
+@router.get("/feedings/new")
+def feeding_new(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    reptile_id: int | None = Query(None),
+):
+    if user is None:
+        return _login_redirect()
+    return _prefill_form(request, db, user, reptile_id)
+
+
+@router.get("/reptiles/{reptile_id}/feed-again")
+def feeding_feed_again(
+    request: Request,
+    reptile_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    """Prefill the feeding form from this reptile's most recent feeding."""
+    if user is None:
+        return _login_redirect()
+    reptile = db.get(Reptile, reptile_id)
+    if reptile is None:
+        return flash_redirect("/reptiles", "Reptile not found.")
+    last = _last_feeding(db, reptile_id)
+    if last is None:
+        return flash_redirect(
+            f"/feedings/new?reptile_id={reptile_id}", f"No previous feedings to copy for {reptile.name}."
+        )
+    return _prefill_form(request, db, user, reptile_id)
+
+
+# ---------- Log a feeding (atomic stock deduction) ----------
+
+
+@router.post("/feedings")
+def feeding_create(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    reptile_id: str = Form(""),
+    feeder_size_id: str = Form(""),
+    count: str = Form("1"),
+    accepted: str = Form("accepted"),
+    feed_type: str = Form(""),
+    assisted: bool = Form(False),
+    deduct_stock: str = Form(""),
+    notes: str = Form(""),
+):
+    reptile_id = int(reptile_id) if reptile_id.strip() else None
+    if reptile_id is None:
+        return flash_redirect("/feedings/new", "Choose a reptile.")
+    reptile = db.get(Reptile, reptile_id)
+    if reptile is None:
+        return flash_redirect("/feedings/new", "Reptile not found.")
+
+    if accepted not in ACCEPTED_OPTIONS:
+        accepted = "accepted"
+    if feed_type and feed_type not in FEED_TYPES:
+        feed_type = None
+    try:
+        count_int = int(count)
+    except ValueError:
+        return flash_redirect("/feedings/new", "Count must be a whole number.")
+    if count_int <= 0:
+        return flash_redirect("/feedings/new", "Count must be at least 1.")
+
+    size: FeederSize | None = None
+    size_id = int(feeder_size_id) if feeder_size_id.strip() else None
+    if size_id is not None:
+        size = db.get(FeederSize, size_id)
+        if size is None:
+            return flash_redirect("/feedings/new", "Feeder size not found.")
+
+    # Explicit value always wins; field absent → default for this combination
+    # (deduct for anything accepted and for frozen-thawed refusals — the prey
+    # is used up either way — but not for live/other refusals, prey goes back).
+    flag = deduct_stock.strip().lower()
+    if flag in ("on", "1", "true", "yes"):
+        should_deduct = True
+    elif flag in ("off", "0", "false", "no"):
+        should_deduct = False
+    else:
+        should_deduct = size_id is not None and _default_deduct(accepted, feed_type)
+    if should_deduct and size is None:
+        should_deduct = False
+
+    feeding = Feeding(
+        reptile_id=reptile.id,
+        feeder_size_id=size.id if size else None,
+        count=count_int,
+        accepted=accepted,
+        feed_type=feed_type or None,
+        assisted=assisted,
+        notes=notes.strip() or None,
+        user_id=user.id,
+    )
+    db.add(feeding)
+    db.flush()  # get feeding.id for the ledger link, still uncommitted
+
+    if should_deduct and size is not None:
+        stock = size.stock
+        if stock is None:
+            stock = FeederStock(feeder_size_id=size.id)
+            db.add(stock)
+        if stock.quantity < count_int:
+            db.rollback()
+            return flash_redirect(
+                "/feedings/new",
+                f"Only {stock.quantity} of {size.item.name} — {size.name} in stock, "
+                f"can't deduct {count_int}. Restock or correct first, or uncheck "
+                f"'deduct from stock' and log without deducting.",
+            )
+        stock.quantity -= count_int
+        stock.updated_at = utcnow()
+        db.add(
+            StockMovement(
+                feeder_size_id=size.id,
+                delta=-count_int,
+                reason="feeding",
+                feeding_id=feeding.id,
+                user_id=user.id,
+            )
+        )
+        _low_stock_alert(db, stock, size)
+        _resolve_low_stock_alert(db, stock, size)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return flash_redirect("/feedings/new", "Could not record the feeding — check the details.")
+
+    message = f"Logged {count_int}x {'frozen-thawed' if feed_type == 'frozen_thawed' else feed_type or 'prey'} " \
+        f"for {reptile.name} ({accepted})."
+    if should_deduct and size is not None:
+        message += f" Stock now {stock.quantity}."
+    return flash_redirect(f"/reptiles/{reptile.id}", message)

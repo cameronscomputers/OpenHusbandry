@@ -24,6 +24,19 @@ SESSION_MAX_AGE = 60 * 60 * 24 * 14  # 14 days
 _hasher = PasswordHasher()  # argon2id defaults
 
 
+class Redirect(Exception):
+    """Raise from a dependency to bounce to another page (303 See Other).
+
+    FastAPI dependencies cannot return Response objects, and a
+    RedirectResponse is not an exception — this is handled by a registered
+    exception handler in app.main (see _redirect_handler).
+    """
+
+    def __init__(self, url: str):
+        self.url = url
+        super().__init__(url)
+
+
 def sign(value: dict) -> str:
     return URLSafeTimedSerializer(get_settings().secret_key, salt="session").dumps(value)
 
@@ -100,10 +113,20 @@ def get_current_user(
 
 def require_admin(user: User | None = Depends(get_current_user)) -> User:
     if user is None:
-        raise RedirectResponse("/login", status_code=303)
+        raise Redirect("/login")
     if user.role != "admin":
         # authenticated but not an admin — bounce to the dashboard
-        raise RedirectResponse("/", status_code=303)
+        raise Redirect("/")
+    return user
+
+
+def require_writer(user: User | None = Depends(get_current_user)) -> User:
+    """admin and keeper may write; viewer is read-only (bounced to the dashboard)."""
+    if user is None:
+        raise Redirect("/login")
+    if user.role == "viewer":
+        # authenticated but read-only — bounce to the dashboard
+        raise Redirect("/")
     return user
 
 
