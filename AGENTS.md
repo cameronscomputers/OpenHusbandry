@@ -4,7 +4,7 @@
 
 Reptile Keeper — self-hosted, mobile-first reptile husbandry tracker. FastAPI + Jinja2/HTMX (no SPA), SQLite, Docker. `PLAN.md` is the authoritative architecture doc (milestones M1–M7, directory tree, verification criteria) — read it before structural work.
 
-**Current state: M1 scaffold only.** `app/`, `alembic/`, and `src/` do not exist yet, so `docker compose up --build` fails until the M1 implementation lands. Everything below describes the intended layout the Dockerfile already targets.
+**Current state: M2 done** (enclosures + reptiles CRUD with photo uploads). M3 (schedules & feedings) is next.
 
 ## Commands
 
@@ -14,6 +14,8 @@ Reptile Keeper — self-hosted, mobile-first reptile husbandry tracker. FastAPI 
 - `npm run build` — build Tailwind (`src/css/input.css` → `app/static/css/app.css`, gitignored, baked into image)
 - `npm run watch` — Tailwind watch while iterating on templates
 - Container startup runs `alembic upgrade head` then `uvicorn app.main:app --host 0.0.0.0 --port 8080` (non-root user `keeper`)
+
+> **Podman compose quirk**: `up --build` builds the new image but does **not** recreate an already-running container — it keeps serving the old image (stale routes, 404s on new endpoints). After building, always `podman compose down && podman compose up -d` (or pass `--force-recreate`). Related: the entrypoint is `sh -c` and doesn't forward signals, so `down` takes ~10s (SIGTERM ignored, then SIGKILL).
 
 ## Testing
 
