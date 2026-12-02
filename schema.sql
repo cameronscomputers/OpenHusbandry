@@ -114,7 +114,7 @@ CREATE TABLE events (                            -- generic, typed log
     reptile_id INTEGER NOT NULL REFERENCES reptiles(id) ON DELETE CASCADE,
     event_type TEXT NOT NULL CHECK (event_type IN
         ('shed_pre','shed_complete','shed_incomplete','substrate_change','fecal','vet','health_note',
-         'medication','cleaning','handling')),
+         'medication','cleaning','handling','water_change')),
     occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     notes      TEXT,
     user_id    INTEGER REFERENCES users(id)
@@ -136,7 +136,7 @@ CREATE TABLE schedules (
     target_type   TEXT NOT NULL CHECK (target_type IN ('reptile','enclosure')),
     target_id     INTEGER NOT NULL,              -- polymorphic; app-enforced
     name          TEXT NOT NULL,                 -- "Feeding", "Substrate cleaning"
-    kind          TEXT NOT NULL CHECK (kind IN ('feeding','cleaning','supplement','weighing','custom')),
+    kind          TEXT NOT NULL CHECK (kind IN ('feeding','cleaning','supplement','weighing','custom','water_change')),
     period        INTEGER NOT NULL,              -- 3 (days), 2 (weeks)...
     unit          TEXT NOT NULL CHECK (unit IN ('day','week','month')),
     anchor_date   TEXT NOT NULL,                 -- first due date; subsequent = anchor + n*period

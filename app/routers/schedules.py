@@ -58,6 +58,7 @@ templates = Jinja2Templates(directory="app/templates")
 KINDS = [
     ("feeding", "Feeding"),
     ("cleaning", "Cleaning"),
+    ("water_change", "Water change"),
     ("supplement", "Supplement"),
     ("weighing", "Weighing"),
     ("custom", "Custom task"),
@@ -67,7 +68,12 @@ UNITS = ["day", "week", "month"]
 
 # Non-feeding kinds log an Event for reptile targets; this is the stored
 # event_type for each kind (the events CHECK constraint has no 'feeding').
-KIND_EVENT_TYPE = {"cleaning": "cleaning", "supplement": "medication", "custom": "health_note"}
+KIND_EVENT_TYPE = {
+    "cleaning": "cleaning",
+    "water_change": "water_change",
+    "supplement": "medication",
+    "custom": "health_note",
+}
 
 
 def _login_redirect() -> RedirectResponse:

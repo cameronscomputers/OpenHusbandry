@@ -82,6 +82,12 @@
     </div>
 
     <div>
+      <label for="feeding-fedat" class="label">Date &amp; time (optional)</label>
+      <input type="datetime-local" id="feeding-fedat" name="fed_at" class="input" value="{{ now_input }}" max="{{ now_input }}" step="60">
+      <p class="mt-1 text-xs text-stone-400">Defaults to now — set it to backdate a feeding logged late.</p>
+    </div>
+
+    <div>
       <label for="feeding-notes" class="label">Notes</label>
       <textarea id="feeding-notes" name="notes" class="input" rows="2" placeholder="optional">{{ sel_notes }}</textarea>
     </div>

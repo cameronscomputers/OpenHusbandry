@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ..auth import flash_redirect, require_writer
 from ..database import get_db
 from ..models import Event, Reptile, Shed, User, Weight
+from ..timeutil import is_future_date
 
 router = APIRouter()
 
@@ -22,6 +23,7 @@ EVENT_TYPES = [
     ("medication", "Medication"),
     ("fecal_exam", "Fecal exam"),
     ("cleaning", "Cleaning"),
+    ("water_change", "Water change"),
     ("handling", "Handling"),
     ("note", "Note"),
 ]
@@ -30,6 +32,7 @@ EVENT_TYPE_MAP = {
     "medication": "medication",
     "fecal_exam": "fecal",
     "cleaning": "cleaning",
+    "water_change": "water_change",
     "handling": "handling",
     "note": "health_note",
 }
@@ -56,6 +59,8 @@ def weight_create(
     weighed_at = weighed_at.strip()
     if not weighed_at:
         return flash_redirect(f"/reptiles/{reptile.id}", "Pick a weighing date.")
+    if is_future_date(weighed_at):
+        return flash_redirect(f"/reptiles/{reptile.id}", "Weighing date can't be in the future.")
     try:
         grams_float = float(grams)
     except ValueError:
@@ -122,6 +127,8 @@ def shed_create(
     occurred_at = occurred_at.strip()
     if not occurred_at:
         return flash_redirect(f"/reptiles/{reptile.id}", "Pick a shed date.")
+    if is_future_date(occurred_at):
+        return flash_redirect(f"/reptiles/{reptile.id}", "Shed date can't be in the future.")
     if quality not in SHED_QUALITIES:
         quality = "complete"
     difficulty = difficulty or None
@@ -206,6 +213,8 @@ def event_create(
     occurred_at = occurred_at.strip()
     if not occurred_at:
         return flash_redirect(f"/reptiles/{reptile.id}", "Pick a date.")
+    if is_future_date(occurred_at):
+        return flash_redirect(f"/reptiles/{reptile.id}", "Date can't be in the future.")
     stored_type = EVENT_TYPE_MAP.get(event_type, "health_note")
 
     event = Event(

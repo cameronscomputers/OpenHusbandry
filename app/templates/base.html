@@ -22,6 +22,9 @@
         <a href="/" class="{{ 'nav-link-active' if request.url.path == '/' else 'nav-link' }}">Dashboard</a>
         <a href="/enclosures" class="{{ 'nav-link-active' if request.url.path.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
         <a href="/reptiles" class="{{ 'nav-link-active' if request.url.path.startswith('/reptiles') else 'nav-link' }}">Reptiles</a>
+        {% if user.role != 'viewer' %}
+        <a href="/bulk" class="{{ 'nav-link-active' if request.url.path == '/bulk' else 'nav-link' }}">Bulk care</a>
+        {% endif %}
         <a href="/feeders" class="{{ 'nav-link-active' if request.url.path.startswith('/feeders') else 'nav-link' }}">Feeders</a>
         <a href="/schedules" class="{{ 'nav-link-active' if request.url.path.startswith('/schedules') else 'nav-link' }}">Schedules</a>
         <a href="/alerts" class="{{ 'nav-link-active' if request.url.path.startswith('/alerts') else 'nav-link' }}">Alerts</a>

@@ -10,6 +10,7 @@ from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash
 from ..config import get_settings
 from ..database import get_db
 from ..models import Enclosure, User
+from ..timeutil import local_today
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -100,7 +101,13 @@ def enclosure_detail(
     return _render(
         request,
         "enclosure_detail.html",
-        {"user": user, "settings": get_settings(), "enclosure": enclosure, "reptiles": reptiles},
+        {
+            "user": user,
+            "settings": get_settings(),
+            "enclosure": enclosure,
+            "reptiles": reptiles,
+            "today": local_today(),
+        },
     )
 
 

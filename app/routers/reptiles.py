@@ -20,6 +20,7 @@ from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash, re
 from ..config import get_settings
 from ..database import get_db
 from ..models import Enclosure, Reptile, User
+from ..timeutil import local_today
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -220,10 +221,27 @@ def reptile_detail(
     reptile = db.get(Reptile, reptile_id)
     if reptile is None:
         return flash_redirect("/reptiles", "Reptile not found.")
+    # Per-row change vs the previous chronological entry (the stats card above
+    # covers change since the first entry).
+    weights = sorted(reptile.weights, key=lambda w: w.weighed_at)
+    weight_deltas: dict[int, tuple[float, float | None]] = {}
+    prev = None
+    for w in weights:
+        if prev is not None:
+            diff = round(w.grams - prev.grams, 1)
+            pct = round(diff / prev.grams * 100, 1) if prev.grams else None
+            weight_deltas[w.id] = (diff, pct)
+        prev = w
     return _render(
         request,
         "reptile_detail.html",
-        {"user": user, "settings": get_settings(), "reptile": reptile},
+        {
+            "user": user,
+            "settings": get_settings(),
+            "reptile": reptile,
+            "today": local_today(),
+            "weight_deltas": weight_deltas,
+        },
     )
 
 

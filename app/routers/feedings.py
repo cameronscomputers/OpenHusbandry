@@ -9,6 +9,8 @@ reflect it.
 refusals (the prey is still used up); unchecked for live/other refusals (the
 prey goes back in the container). An explicit checkbox value always wins.
 """
+from datetime import timezone
+
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -36,6 +38,7 @@ from ..models import (
     User,
     utcnow,
 )
+from ..timeutil import is_future_local, local_now_input, parse_local_datetime
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -138,6 +141,7 @@ def _prefill_form(request: Request, db: Session, user: User, reptile_id: int | N
         "feed_types": FEED_TYPES,
         "prefill": None,
         "error": error,
+        "now_input": local_now_input(),
     }
     if reptile_id is not None:
         prefill = _last_feeding(db, reptile_id)
@@ -197,6 +201,7 @@ def feeding_create(
     assisted: bool = Form(False),
     deduct_stock: str = Form(""),
     notes: str = Form(""),
+    fed_at: str = Form(""),
 ):
     reptile_id = int(reptile_id) if reptile_id.strip() else None
     if reptile_id is None:
@@ -215,6 +220,17 @@ def feeding_create(
         return flash_redirect("/feedings/new", "Count must be a whole number.")
     if count_int <= 0:
         return flash_redirect("/feedings/new", "Count must be at least 1.")
+
+    # Optional date/time for when the feeding happened; defaults to now.
+    # Stored as a UTC timestamp like every other record.
+    fed_at_utc = utcnow()
+    if fed_at.strip():
+        parsed = parse_local_datetime(fed_at)
+        if parsed is None:
+            return flash_redirect("/feedings/new", "Feeding date/time is not in a valid format.")
+        if is_future_local(parsed):
+            return flash_redirect("/feedings/new", "Feeding date/time can't be in the future.")
+        fed_at_utc = parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     size: FeederSize | None = None
     size_id = int(feeder_size_id) if feeder_size_id.strip() else None
@@ -245,6 +261,7 @@ def feeding_create(
         assisted=assisted,
         notes=notes.strip() or None,
         user_id=user.id,
+        fed_at=fed_at_utc,
     )
     db.add(feeding)
     db.flush()  # get feeding.id for the ledger link, still uncommitted

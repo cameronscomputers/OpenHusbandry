@@ -47,6 +47,13 @@
         {% if reptile.status != 'active' %}
         <span class="badge bg-stone-200 text-stone-600">{{ reptile.status }}</span>
         {% endif %}
+        {% if user.role != 'viewer' and reptile.status == 'active' %}
+        <form method="post" action="/reptiles/{{ reptile.id }}/events" class="flex shrink-0 items-end gap-2">
+          <input type="hidden" name="event_type" value="water_change">
+          <input type="date" name="occurred_at" class="input text-xs" value="{{ today }}" max="{{ today }}" required>
+          <button type="submit" class="btn-secondary text-xs" title="Log a water change for {{ reptile.name }}">Water change</button>
+        </form>
+        {% endif %}
       </li>
       {% endfor %}
     </ul>

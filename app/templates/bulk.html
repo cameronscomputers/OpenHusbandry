@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}Bulk care · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="space-y-6" x-data="{
+  reptiles: {{ reptiles | tojson }},
+  enclosure: 'all',
+  species: 'all',
+  task: 'water_change',
+  visible(r) {
+    let okEnclosure;
+    if (this.enclosure === 'all') okEnclosure = true;
+    else if (this.enclosure === 'none') okEnclosure = r.enclosureId === null;
+    else okEnclosure = String(r.enclosureId) === String(this.enclosure);
+    const okSpecies = this.species === 'all' || r.species === this.species;
+    return okEnclosure && okSpecies;
+  },
+  selectedCount() {
+    return document.querySelectorAll('input.reptile-check:checked').length;
+  },
+  selectAllVisible() {
+    for (const r of this.reptiles) {
+      const cb = document.getElementById('bulk-chk-' + r.id);
+      if (cb && this.visible(r)) cb.checked = true;
+    }
+  },
+  clearSelection() {
+    document.querySelectorAll('input.reptile-check:checked').forEach(cb => cb.checked = false);
+  }
+}">
+  <div>
+    <p class="text-xs uppercase tracking-wide text-stone-400">Bulk care</p>
+    <h1 class="text-xl font-semibold text-stone-900">Apply one task to many reptiles</h1>
+  </div>
+
+  {% if not reptiles %}
+  <div class="card p-8 text-center">
+    <p class="text-sm text-stone-500">No active reptiles yet. Add a reptile before using bulk care.</p>
+  </div>
+  {% else %}
+  <form method="post" action="/bulk" class="space-y-6">
+    <div class="card p-5">
+      <div class="mb-3 flex flex-wrap items-center gap-3">
+        <span class="text-sm font-medium text-stone-700">Reptiles</span>
+        <select class="input w-auto" x-model="enclosure">
+          <option value="all">All enclosures</option>
+          {% for enclosure in enclosures %}
+          <option value="{{ enclosure.id }}">{{ enclosure.name }}</option>
+          {% endfor %}
+          <option value="none">No enclosure</option>
+        </select>
+        <select class="input w-auto" x-model="species">
+          <option value="all">All species</option>
+          {% for sp in species %}
+          <option value="{{ sp }}">{{ sp }}</option>
+          {% endfor %}
+        </select>
+        <div class="ml-auto flex gap-2">
+          <button type="button" class="btn-secondary" x-on:click="selectAllVisible()">Select all visible</button>
+          <button type="button" class="btn-secondary" x-on:click="clearSelection()">Clear</button>
+        </div>
+      </div>
+
+      <ul class="divide-y divide-stone-100">
+        {% for reptile in reptiles %}
+        <li x-show="visible({ id: {{ reptile.id }}, species: {{ reptile.species | tojson }}, enclosureId: {{ reptile.enclosure_id | tojson }} })">
+          <label class="flex cursor-pointer items-center gap-3 py-2">
+            <input type="checkbox" class="reptile-check h-4 w-4 rounded border-stone-300"
+                   id="bulk-chk-{{ reptile.id }}" name="reptile_ids" value="{{ reptile.id }}">
+            <span class="text-sm font-medium text-stone-900">{{ reptile.name }}</span>
+            <span class="text-xs text-stone-500">{{ reptile.species }}</span>
+            <span class="badge ml-auto bg-stone-100 text-stone-600">
+              {{ reptile.enclosure_name or 'Unhoused' }}
+            </span>
+          </label>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <div class="card space-y-5 p-5">
+      <div>
+        <label for="bulk-task" class="label">Task</label>
+        <select id="bulk-task" name="task" class="input" x-model="task" required>
+          {% for value, label, _ in event_tasks %}
+          <option value="{{ value }}">{{ label }}</option>
+          {% endfor %}
+          <option value="feeding">Feeding</option>
+        </select>
+      </div>
+
+      <div x-show="task !== 'feeding'">
+        <label for="bulk-date" class="label">Date</label>
+        <input type="date" id="bulk-date" name="occurred_at" class="input" value="{{ today }}" max="{{ today }}" required>
+      </div>
+
+      <div x-show="task === 'feeding'">
+        <label for="bulk-fedat" class="label">Date &amp; time (optional)</label>
+        <input type="datetime-local" id="bulk-fedat" name="fed_at" class="input" value="{{ now_input }}" max="{{ now_input }}" step="60">
+        <p class="mt-1 text-xs text-stone-400">Defaults to now — set it to backdate a feeding logged late.</p>
+      </div>
+
+      <div x-show="task === 'feeding'">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <label for="bulk-size" class="label">Feeder size (optional)</label>
+            <select id="bulk-size" name="feeder_size_id" class="input">
+              <option value="">Use each reptile's last feeder</option>
+              {% for sid, slabel in sizes %}
+              <option value="{{ sid }}">{{ slabel }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="bulk-count" class="label">Count per reptile</label>
+            <input type="number" id="bulk-count" name="count" class="input" value="1" min="1" step="1">
+          </div>
+        </div>
+        <p class="mt-1 text-xs text-stone-400">Without a feeder size, each reptile is fed with its last recorded feeder item and count. Reptiles with no feeder on record or not enough stock are skipped and listed in the result.</p>
+      </div>
+
+      <div>
+        <label for="bulk-notes" class="label">Notes</label>
+        <textarea id="bulk-notes" name="notes" class="input" rows="2" placeholder="optional"></textarea>
+      </div>
+
+      <div class="flex items-center justify-between gap-3">
+        <p class="text-xs text-stone-500"><span x-text="selectedCount()">0</span> reptile(s) selected</p>
+        <div class="flex gap-3">
+          <a href="/" class="btn-secondary">Cancel</a>
+          <button type="submit" class="btn-primary">
+            Apply to <span x-text="selectedCount()">0</span> reptile(s)
+          </button>
+        </div>
+      </div>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

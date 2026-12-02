@@ -303,7 +303,7 @@ class Event(Base):
         CheckConstraint(
             "event_type IN ('shed_pre','shed_complete','shed_incomplete',"
             "'substrate_change','fecal','vet','health_note','medication',"
-            "'cleaning','handling')"
+            "'cleaning','handling','water_change')"
         ),
         Index("idx_events_reptile_time", column("reptile_id"), column("occurred_at").desc()),
     )
@@ -361,7 +361,7 @@ class Schedule(Base):
     __table_args__ = (
         CheckConstraint("target_type IN ('reptile','enclosure')"),
         CheckConstraint(
-            "kind IN ('feeding','cleaning','supplement','weighing','custom')"
+            "kind IN ('feeding','cleaning','supplement','weighing','custom','water_change')"
         ),
         CheckConstraint("unit IN ('day','week','month')"),
         Index(

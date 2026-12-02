@@ -121,7 +121,7 @@
           <form method="post" action="/reptiles/{{ reptile.id }}/weights" class="card flex flex-wrap items-end gap-3 p-4">
             <div>
               <label for="weight-date" class="label">Date</label>
-              <input type="date" id="weight-date" name="weighed_at" class="input" required>
+              <input type="date" id="weight-date" name="weighed_at" class="input" max="{{ today }}" required>
             </div>
             <div>
               <label for="weight-grams" class="label">Grams</label>
@@ -163,6 +163,14 @@
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
                 <span class="text-sm font-medium text-stone-900">{{ w.grams }} g</span>
+                {% set delta = weight_deltas.get(w.id) %}
+                {% if delta is not none %}
+                {% if delta[0] >= 0 %}
+                <span class="badge bg-scale-100 text-scale-800">+{{ delta[0] }} g ({{ delta[1] }}%)</span>
+                {% else %}
+                <span class="badge bg-red-100 text-red-800">{{ delta[0] }} g ({{ delta[1] }}%)</span>
+                {% endif %}
+                {% endif %}
                 {% if w.notes %}
                 <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ w.notes }}</span>
                 {% endif %}
@@ -191,7 +199,7 @@
             <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div>
                 <label for="shed-date" class="label">Date</label>
-                <input type="date" id="shed-date" name="occurred_at" class="input" required>
+                <input type="date" id="shed-date" name="occurred_at" class="input" max="{{ today }}" required>
               </div>
               <div>
                 <label for="shed-quality" class="label">Outcome</label>
@@ -280,19 +288,28 @@
                 <option value="medication">Medication</option>
                 <option value="fecal_exam">Fecal exam</option>
                 <option value="cleaning">Cleaning</option>
+                <option value="water_change">Water change</option>
                 <option value="handling">Handling</option>
                 <option value="note" selected>Note</option>
               </select>
             </div>
             <div>
               <label for="event-date" class="label">Date</label>
-              <input type="date" id="event-date" name="occurred_at" class="input" required>
+              <input type="date" id="event-date" name="occurred_at" class="input" max="{{ today }}" required>
             </div>
             <div class="min-w-0 flex-1 basis-48">
               <label for="event-notes" class="label">Notes</label>
               <input type="text" id="event-notes" name="notes" class="input" placeholder="optional">
             </div>
             <button type="submit" class="btn-primary">Log event</button>
+          </form>
+          <form method="post" action="/reptiles/{{ reptile.id }}/events" class="flex flex-wrap items-end gap-3 p-3 ring-1 ring-dashed ring-stone-300 rounded-xl">
+            <div>
+              <label for="water-date" class="label">Water change</label>
+              <input type="date" id="water-date" name="occurred_at" class="input" value="{{ today }}" max="{{ today }}" required>
+            </div>
+            <input type="hidden" name="event_type" value="water_change">
+            <button type="submit" class="btn-secondary">Log water change</button>
           </form>
           {% endif %}
 
@@ -318,6 +335,8 @@
                 <span class="badge bg-clay-50 text-clay-800">substrate change</span>
                 {% elif e_type == 'cleaning' %}
                 <span class="badge bg-stone-100 text-stone-600">cleaning</span>
+                {% elif e_type == 'water_change' %}
+                <span class="badge bg-sky-100 text-sky-800">water change</span>
                 {% elif e_type == 'handling' %}
                 <span class="badge bg-stone-100 text-stone-600">handling</span>
                 {% else %}
