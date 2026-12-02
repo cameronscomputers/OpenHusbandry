@@ -360,7 +360,9 @@ class Schedule(Base):
 
     __table_args__ = (
         CheckConstraint("target_type IN ('reptile','enclosure')"),
-        CheckConstraint("kind IN ('feeding','substrate','health_check','other')"),
+        CheckConstraint(
+            "kind IN ('feeding','cleaning','supplement','weighing','custom')"
+        ),
         CheckConstraint("unit IN ('day','week','month')"),
         Index(
             "idx_schedules_due",

@@ -16,7 +16,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash
+from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash, require_writer
 from ..config import get_settings
 from ..database import get_db
 from ..models import Enclosure, Reptile, User
@@ -321,11 +321,12 @@ def reptile_update(
 def reptile_archive(
     reptile_id: int,
     db: Session = Depends(get_db),
-    user: User | None = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ):
-    """Toggle active <-> deceased; photo and history are kept."""
-    if user is None:
-        return _login_redirect()
+    """Toggle active <-> deceased; photo and history are kept.
+
+    Gated to admin/keeper (M5): viewers are read-only.
+    """
     reptile = db.get(Reptile, reptile_id)
     if reptile is None:
         return flash_redirect("/reptiles", "Reptile not found.")
@@ -343,11 +344,12 @@ def reptile_archive(
 def reptile_delete(
     reptile_id: int,
     db: Session = Depends(get_db),
-    user: User | None = Depends(get_current_user),
+    user: User = Depends(require_writer),
 ):
-    """Hard delete: removes the record and its photo."""
-    if user is None:
-        return _login_redirect()
+    """Hard delete: removes the record and its photo.
+
+    Gated to admin/keeper (M5): viewers are read-only.
+    """
     reptile = db.get(Reptile, reptile_id)
     if reptile is None:
         return flash_redirect("/reptiles", "Reptile not found.")

@@ -135,8 +135,8 @@ CREATE TABLE schedules (
     id            INTEGER PRIMARY KEY,
     target_type   TEXT NOT NULL CHECK (target_type IN ('reptile','enclosure')),
     target_id     INTEGER NOT NULL,              -- polymorphic; app-enforced
-    name          TEXT NOT NULL,                 -- "Feeding", "Substrate change"
-    kind          TEXT NOT NULL CHECK (kind IN ('feeding','substrate','health_check','other')),
+    name          TEXT NOT NULL,                 -- "Feeding", "Substrate cleaning"
+    kind          TEXT NOT NULL CHECK (kind IN ('feeding','cleaning','supplement','weighing','custom')),
     period        INTEGER NOT NULL,              -- 3 (days), 2 (weeks)...
     unit          TEXT NOT NULL CHECK (unit IN ('day','week','month')),
     anchor_date   TEXT NOT NULL,                 -- first due date; subsequent = anchor + n*period

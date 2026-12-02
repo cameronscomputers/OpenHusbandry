@@ -4,7 +4,7 @@
 
 Reptile Keeper — self-hosted, mobile-first reptile husbandry tracker. FastAPI + Jinja2/HTMX (no SPA), SQLite, Docker. `PLAN.md` is the authoritative architecture doc (milestones M1–M7, directory tree, verification criteria) — read it before structural work.
 
-**Current state: M2 done** (enclosures + reptiles CRUD with photo uploads). M3 (schedules & feedings) is next.
+**Current state: M5 done** (enclosures/reptiles CRUD, feeder inventory & feeding logs, care logs/weights/sheds, recurring schedules + APScheduler alert engine with HA notify stub). M6 (Home Assistant sensors & entity mapping) is next.
 
 ## Commands
 

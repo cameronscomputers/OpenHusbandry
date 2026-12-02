@@ -1,0 +1,531 @@
+"""Recurring care schedules (M5).
+
+Schedules are polymorphic (reptile or enclosure target) and repeat every
+``period`` days/weeks/months from an ``anchor_date``. "Mark done" logs the
+corresponding record and advances ``next_due_at`` in one transaction:
+
+- ``feeding``  → a ``Feeding`` row (reptile targets) with the same atomic
+  stock-deduction pattern as ``feedings.py``; enclosure targets have no
+  single reptile to log against, so they record a run (and deduct stock if
+  a feeder size is attached);
+- ``cleaning`` → an ``Event`` (``cleaning``);
+- ``supplement`` → an ``Event`` (``medication``);
+- ``custom`` → an ``Event`` (``health_note``);
+- ``weighing`` → a ``Weight`` row, via a small inline grams form on the
+  list page (a one-click done can't capture the weight).
+
+Every completed cycle writes a ``ScheduleRun`` (unique per due date) and
+resolves the schedule's open ``overdue:schedule:<id>`` alert, if any.
+"""
+import calendar
+from datetime import date, datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..auth import (
+    FLASH_COOKIE,
+    flash_redirect,
+    get_current_user,
+    get_flash,
+    require_writer,
+)
+from ..config import get_settings
+from ..database import get_db
+from ..models import (
+    Alert,
+    Enclosure,
+    Event,
+    FeederSize,
+    FeederStock,
+    Feeding,
+    Reptile,
+    Schedule,
+    ScheduleRun,
+    StockMovement,
+    User,
+    Weight,
+    utcnow,
+)
+
+router = APIRouter()
+templates = Jinja2Templates(directory="app/templates")
+
+KINDS = [
+    ("feeding", "Feeding"),
+    ("cleaning", "Cleaning"),
+    ("supplement", "Supplement"),
+    ("weighing", "Weighing"),
+    ("custom", "Custom task"),
+]
+KIND_LABELS = dict(KINDS)
+UNITS = ["day", "week", "month"]
+
+# Non-feeding kinds log an Event for reptile targets; this is the stored
+# event_type for each kind (the events CHECK constraint has no 'feeding').
+KIND_EVENT_TYPE = {"cleaning": "cleaning", "supplement": "medication", "custom": "health_note"}
+
+
+def _login_redirect() -> RedirectResponse:
+    return RedirectResponse("/login", status_code=303)
+
+
+def _render(request: Request, template: str, context: dict):
+    """Render a page and clear the one-shot flash cookie (same pattern as /profile)."""
+    flash = get_flash(request)
+    response = templates.TemplateResponse(request, template, {**context, "flash": flash})
+    if request.cookies.get(FLASH_COOKIE):
+        response.delete_cookie(FLASH_COOKIE)
+    return response
+
+
+# ---------- Date math (all UTC) ----------
+
+
+def _fmt(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _parse(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def _add_period(day: date, period: int, unit: str) -> date:
+    """Advance a calendar date by ``period`` units (months are clamped)."""
+    if unit == "day":
+        return day + timedelta(days=period)
+    if unit == "week":
+        return day + timedelta(weeks=period)
+    total = day.month - 1 + period
+    year, month = day.year + total // 12, total % 12 + 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def _initial_due(anchor: str, period: int, unit: str) -> str:
+    """First due occurrence: the anchor date if still upcoming, else now (overdue)."""
+    anchor_d = date.fromisoformat(anchor)
+    anchor_ts = datetime(anchor_d.year, anchor_d.month, anchor_d.day, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    if anchor_ts >= now:
+        return _fmt(anchor_ts)
+    # Anchor already passed: the cycle is overdue the moment it's created.
+    # (period/unit are unused here but kept in the signature for symmetry.)
+    return utcnow()
+
+
+def _advance_due(current_due: str, period: int, unit: str) -> str:
+    """Next occurrence after the completed due date, rolled past ``now``.
+
+    A schedule that was several periods overdue doesn't re-alert immediately
+    after being marked done: keep stepping by ``period`` until the result is
+    in the future.
+    """
+    due_day = _parse(current_due).date()
+    now = datetime.now(timezone.utc)
+    nxt = _add_period(due_day, period, unit)
+    while datetime(nxt.year, nxt.month, nxt.day, tzinfo=timezone.utc) < now:
+        nxt = _add_period(nxt, period, unit)
+    return _fmt(datetime(nxt.year, nxt.month, nxt.day, tzinfo=timezone.utc))
+
+
+# ---------- Target + list helpers ----------
+
+
+def _target_label(target_type: str, target_id: int, reptiles: dict, enclosures: dict) -> str:
+    if target_type == "reptile":
+        return reptiles.get(target_id, "Unknown reptile")
+    return enclosures.get(target_id, "Unknown enclosure")
+
+
+def _resolve_overdue_alert(db: Session, schedule: Schedule) -> None:
+    """Mark the schedule's open overdue alert resolved, if one exists."""
+    alert = db.scalar(
+        select(Alert).where(
+            Alert.dedupe_key == f"overdue:schedule:{schedule.id}",
+            Alert.resolved_at.is_(None),
+        )
+    )
+    if alert is not None:
+        alert.resolved_at = utcnow()
+
+
+def _finish_cycle(db: Session, schedule: Schedule, user: User, record: object,
+                  record_id: int | None, record_kind: str | None, message: str) -> RedirectResponse:
+    """Shared tail of the done routes: run row, advance, resolve alert, commit."""
+    run = ScheduleRun(
+        schedule_id=schedule.id,
+        due_date=schedule.next_due_at[:10],
+        feeding_id=record_id if record_kind == "feeding" else None,
+        event_id=record_id if record_kind == "event" else None,
+        created_at=utcnow(),
+    )
+    db.add(run)
+    schedule.next_due_at = _advance_due(schedule.next_due_at, schedule.period, schedule.unit)
+    _resolve_overdue_alert(db, schedule)
+    try:
+        db.commit()
+    except IntegrityError:
+        # UNIQUE(schedule_id, due_date): the cycle for this due date is already
+        # recorded — e.g. a double-tap (or a same-millisecond weight collision).
+        # Roll back everything, including the record row.
+        db.rollback()
+        return flash_redirect(
+            "/schedules",
+            f"Could not record that cycle for {schedule.next_due_at[:10]} — it may "
+            "already be logged.",
+        )
+    return flash_redirect("/schedules", message)
+
+
+# ---------- List ----------
+
+
+@router.get("/schedules")
+def schedule_list(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    if user is None:
+        return _login_redirect()
+    schedules = db.scalars(select(Schedule).order_by(Schedule.next_due_at.asc(), Schedule.id)).all()
+    reptiles = {r.id: r.name for r in db.scalars(select(Reptile)).all()}
+    enclosures = {e.id: e.name for e in db.scalars(select(Enclosure)).all()}
+    last_runs: dict[int, ScheduleRun] = {}
+    for run in db.scalars(select(ScheduleRun).order_by(ScheduleRun.created_at.desc(), ScheduleRun.id.desc())).all():
+        last_runs.setdefault(run.schedule_id, run)
+    return _render(
+        request,
+        "schedules.html",
+        {
+            "user": user,
+            "settings": get_settings(),
+            "schedules": schedules,
+            "reptile_names": reptiles,
+            "enclosure_names": enclosures,
+            "last_runs": last_runs,
+            "kind_labels": KIND_LABELS,
+            "now_ts": utcnow(),
+        },
+    )
+
+
+# ---------- Create ----------
+
+
+def _target_options(db: Session):
+    reptiles = [(r.id, r.name) for r in db.scalars(select(Reptile).where(Reptile.status == "active").order_by(Reptile.name)).all()]
+    enclosures = [(e.id, e.name) for e in db.scalars(select(Enclosure).order_by(Enclosure.name)).all()]
+    return reptiles, enclosures
+
+
+def _size_options(db: Session) -> list[tuple[int, str]]:
+    sizes = db.scalars(
+        select(FeederSize).order_by(FeederSize.feeder_item_id, FeederSize.sort_order, FeederSize.name)
+    ).all()
+    return [(s.id, f"{s.item.name} — {s.name}") for s in sizes]
+
+
+@router.get("/schedules/new")
+def schedule_new(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    if user is None:
+        return _login_redirect()
+    reptiles, enclosures = _target_options(db)
+    return _render(
+        request,
+        "schedules_form.html",
+        {
+            "user": user,
+            "settings": get_settings(),
+            "kinds": KINDS,
+            "units": UNITS,
+            "reptiles": reptiles,
+            "enclosures": enclosures,
+            "sizes": _size_options(db),
+            "today": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "error": None,
+        },
+    )
+
+
+@router.post("/schedules")
+def schedule_create(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    target_type: str = Form("reptile"),
+    target_id: str = Form(""),
+    kind: str = Form("feeding"),
+    period: str = Form("1"),
+    unit: str = Form("day"),
+    anchor_date: str = Form(""),
+    name: str = Form(""),
+    feeder_size_id: str = Form(""),
+    is_active: str = Form("on"),
+):
+    if target_type not in ("reptile", "enclosure"):
+        target_type = "reptile"
+    if kind not in KIND_LABELS:
+        kind = "feeding"
+    if unit not in UNITS:
+        unit = "day"
+    try:
+        period_int = int(period)
+    except ValueError:
+        return flash_redirect("/schedules/new", "Period must be a whole number.")
+    if period_int <= 0:
+        return flash_redirect("/schedules/new", "Period must be at least 1.")
+    try:
+        date.fromisoformat(anchor_date.strip())
+    except ValueError:
+        return flash_redirect("/schedules/new", "Pick an anchor date.")
+    target_id_int = int(target_id) if target_id.strip() else None
+    if target_id_int is None:
+        return flash_redirect("/schedules/new", "Choose a target.")
+    if target_type == "reptile" and db.get(Reptile, target_id_int) is None:
+        return flash_redirect("/schedules/new", "Reptile not found.")
+    if target_type == "enclosure" and db.get(Enclosure, target_id_int) is None:
+        return flash_redirect("/schedules/new", "Enclosure not found.")
+
+    size: FeederSize | None = None
+    size_id = int(feeder_size_id) if feeder_size_id.strip() else None
+    if size_id is not None:
+        size = db.get(FeederSize, size_id)
+        if size is None:
+            return flash_redirect("/schedules/new", "Feeder size not found.")
+
+    label = KIND_LABELS[kind].lower()
+    name_str = name.strip() or f"Every {period_int} {unit if unit == 'day' else unit + 's'} — {label}"
+    schedule = Schedule(
+        target_type=target_type,
+        target_id=target_id_int,
+        name=name_str,
+        kind=kind,
+        period=period_int,
+        unit=unit,
+        anchor_date=anchor_date.strip(),
+        next_due_at=_initial_due(anchor_date.strip(), period_int, unit),
+        feeder_size_id=size.id if size else None,
+        is_active=is_active.strip() in ("on", "1", "true", "yes"),
+        created_at=utcnow(),
+    )
+    db.add(schedule)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return flash_redirect("/schedules/new", "Could not create the schedule — check the details.")
+    return flash_redirect(
+        "/schedules", f"Schedule created: {schedule.name} (next due {schedule.next_due_at[:10]})."
+    )
+
+
+# ---------- Mark done ----------
+
+
+def _load_schedule(db: Session, schedule_id: int) -> tuple[Schedule | None, RedirectResponse | None]:
+    schedule = db.get(Schedule, schedule_id)
+    if schedule is None:
+        return None, flash_redirect("/schedules", "Schedule not found.")
+    if not schedule.is_active:
+        return None, flash_redirect("/schedules", "That schedule is paused — resume it first.")
+    return schedule, None
+
+
+@router.post("/schedules/{schedule_id}/done")
+def schedule_done(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """One-click done for feeding/cleaning/supplement/custom schedules."""
+    schedule, err = _load_schedule(db, schedule_id)
+    if err is not None:
+        return err
+    if schedule.kind == "weighing":
+        # Weighing needs a weight value — use the inline grams form instead.
+        return flash_redirect("/schedules", "Use the weight form on that schedule to log the weigh-in.")
+
+    now = utcnow()
+    message = ""
+    record: object = None
+    record_id: int | None = None
+    record_kind: str | None = None
+
+    if schedule.kind == "feeding":
+        reptile = (
+            db.get(Reptile, schedule.target_id) if schedule.target_type == "reptile" else None
+        )
+        if reptile is not None:
+            feeding = Feeding(
+                reptile_id=reptile.id,
+                feeder_size_id=schedule.feeder_size_id,
+                count=1,
+                accepted="accepted",
+                feed_type=None,
+                notes="Scheduled feeding (marked done from schedules).",
+                user_id=user.id,
+                fed_at=now,
+            )
+            db.add(feeding)
+            db.flush()  # get feeding.id for the ledger link, still uncommitted
+            record, record_id, record_kind = feeding, feeding.id, "feeding"
+            if schedule.feeder_size_id is not None:
+                size = schedule.feeder_size
+                stock = size.stock
+                if stock is None:
+                    stock = FeederStock(feeder_size_id=size.id)
+                    db.add(stock)
+                if stock.quantity < 1:
+                    db.rollback()
+                    return flash_redirect(
+                        "/schedules",
+                        f"Out of stock for {size.item.name} — {size.name}; restock first, "
+                        f"or log the feeding from the reptile page with 'deduct from stock' unchecked.",
+                    )
+                stock.quantity -= 1
+                stock.updated_at = now
+                db.add(
+                    StockMovement(
+                        feeder_size_id=size.id,
+                        delta=-1,
+                        reason="feeding",
+                        feeding_id=feeding.id,
+                        user_id=user.id,
+                    )
+                )
+            message = f"Feeding logged for {reptile.name}."
+        else:
+            # Enclosure target: no single reptile to log a Feeding against.
+            if schedule.feeder_size_id is not None:
+                size = schedule.feeder_size
+                stock = size.stock
+                if stock is None:
+                    stock = FeederStock(feeder_size_id=size.id)
+                    db.add(stock)
+                if stock.quantity < 1:
+                    db.rollback()
+                    return flash_redirect(
+                        "/schedules",
+                        f"Out of stock for {size.item.name} — {size.name}; restock first.",
+                    )
+                stock.quantity -= 1
+                stock.updated_at = now
+                db.add(
+                    StockMovement(
+                        feeder_size_id=size.id,
+                        delta=-1,
+                        reason="feeding",
+                        feeding_id=None,
+                        user_id=user.id,
+                    )
+                )
+            message = "Enclosure feeding cycle recorded (no reptile feeding entry)."
+    else:
+        event_type = KIND_EVENT_TYPE[schedule.kind]
+        if schedule.target_type == "reptile":
+            reptile = db.get(Reptile, schedule.target_id)
+            event = Event(
+                reptile_id=reptile.id if reptile else schedule.target_id,
+                event_type=event_type,
+                occurred_at=now,
+                notes=f"Scheduled task (marked done from schedules): {schedule.name}",
+                user_id=user.id,
+            )
+            db.add(event)
+            db.flush()
+            record, record_id, record_kind = event, event.id, "event"
+            message = f"{KIND_LABELS[schedule.kind]} logged."
+        else:
+            message = "Enclosure task recorded (no reptile event entry)."
+
+    return _finish_cycle(db, schedule, user, record, record_id, record_kind, message)
+
+
+@router.post("/schedules/{schedule_id}/done-weighing")
+def schedule_done_weighing(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    grams: str = Form(""),
+    notes: str = Form(""),
+):
+    """Weighing schedules: capture the weight, then finish the cycle."""
+    schedule, err = _load_schedule(db, schedule_id)
+    if err is not None:
+        return err
+    if schedule.kind != "weighing":
+        return flash_redirect("/schedules", "That schedule doesn't take a weight.")
+    if schedule.target_type != "reptile":
+        # Enclosure weighing: nothing to weigh — record the run only.
+        return _finish_cycle(db, schedule, user, None, None, None, "Enclosure weighing cycle recorded.")
+    try:
+        grams_float = float(grams)
+    except ValueError:
+        return flash_redirect("/schedules", "Grams must be a number.")
+    if grams_float <= 0:
+        return flash_redirect("/schedules", "Grams must be greater than zero.")
+    now = utcnow()
+    weight = Weight(
+        reptile_id=schedule.target_id,
+        grams=grams_float,
+        weighed_at=now,
+        notes=notes.strip() or None,
+        user_id=user.id,
+    )
+    db.add(weight)
+    db.flush()
+    return _finish_cycle(
+        db,
+        schedule,
+        user,
+        weight,
+        weight.id,
+        None,
+        f"Weighed at {grams_float:g} g.",
+    )
+
+
+# ---------- Pause / resume / delete ----------
+
+
+@router.post("/schedules/{schedule_id}/toggle")
+def schedule_toggle(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """Pause a schedule, or resume a paused one."""
+    schedule = db.get(Schedule, schedule_id)
+    if schedule is None:
+        return flash_redirect("/schedules", "Schedule not found.")
+    schedule.is_active = not schedule.is_active
+    db.commit()
+    state = "resumed" if schedule.is_active else "paused"
+    return flash_redirect("/schedules", f"{schedule.name} {state}.")
+
+
+@router.post("/schedules/{schedule_id}/delete")
+def schedule_delete(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    schedule = db.get(Schedule, schedule_id)
+    if schedule is None:
+        return flash_redirect("/schedules", "Schedule not found.")
+    name = schedule.name
+    db.delete(schedule)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return flash_redirect("/schedules", "Could not delete the schedule.")
+    return flash_redirect("/schedules", f"Schedule deleted: {name}.")

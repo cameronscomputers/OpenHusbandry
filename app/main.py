@@ -1,4 +1,5 @@
 """Reptile Keeper — FastAPI application entry point."""
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request, Response
@@ -18,14 +19,20 @@ from .auth import (
 from .config import get_settings
 from .database import engine, get_db
 from .models import Alert, Base, Reptile, User
+from . import scheduler
+from .routers import alerts as alerts_router
 from .routers import auth as auth_router
 from .routers import care_logs as care_logs_router
 from .routers import enclosures as enclosures_router
 from .routers import feeders as feeders_router
 from .routers import feedings as feedings_router
 from .routers import reptiles as reptiles_router
+from .routers import schedules as schedules_router
 
 settings = get_settings()
+# Surface app-level logs (e.g. the scheduler's check summaries) in container
+# stdout — uvicorn only configures its own loggers.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 Base.metadata.create_all(engine)  # safety net; alembic upgrade head runs at boot
 
 templates = Jinja2Templates(directory="app/templates")
@@ -36,7 +43,9 @@ async def lifespan(_app: FastAPI):
     admin = bootstrap_admin_session()
     if admin is not None:
         print(f"[boot] created initial admin {admin.email}", flush=True)
+    scheduler.start()
     yield
+    scheduler.stop()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
@@ -57,6 +66,8 @@ app.include_router(enclosures_router.router)
 app.include_router(reptiles_router.router)
 app.include_router(feeders_router.router)
 app.include_router(feedings_router.router)
+app.include_router(schedules_router.router)
+app.include_router(alerts_router.router)
 
 
 def home_redirect() -> RedirectResponse:

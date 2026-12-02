@@ -23,6 +23,8 @@
         <a href="/enclosures" class="{{ 'nav-link-active' if request.url.path.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
         <a href="/reptiles" class="{{ 'nav-link-active' if request.url.path.startswith('/reptiles') else 'nav-link' }}">Reptiles</a>
         <a href="/feeders" class="{{ 'nav-link-active' if request.url.path.startswith('/feeders') else 'nav-link' }}">Feeders</a>
+        <a href="/schedules" class="{{ 'nav-link-active' if request.url.path.startswith('/schedules') else 'nav-link' }}">Schedules</a>
+        <a href="/alerts" class="{{ 'nav-link-active' if request.url.path.startswith('/alerts') else 'nav-link' }}">Alerts</a>
         <a href="/profile" class="nav-link">Profile</a>
         {% if user.role == 'admin' %}
         <a href="/admin/users" class="nav-link">Users</a>

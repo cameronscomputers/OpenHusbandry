@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Schedules · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <div class="flex items-baseline justify-between">
+    <h1 class="text-xl font-semibold text-stone-900">Schedules</h1>
+    {% if user.role != 'viewer' %}
+    <a href="/schedules/new" class="btn-primary">New schedule</a>
+    {% endif %}
+  </div>
+
+  {% if schedules %}
+  <div class="space-y-3">
+    {% for s in schedules %}
+    <div class="card p-4">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="min-w-0 space-y-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="text-base font-medium text-stone-900">{{ s.name }}</h3>
+            <span class="badge bg-stone-100 text-stone-600">{{ kind_labels[s.kind] }}</span>
+            {% if not s.is_active %}
+            <span class="badge bg-stone-200 text-stone-600">paused</span>
+            {% endif %}
+          </div>
+          <p class="text-sm text-stone-500">
+            Every
+            {% if s.period == 1 %}{{ s.unit }}{% else %}{{ s.period }} {{ s.unit }}s{% endif %} ·
+            {% if s.target_type == 'reptile' %}
+            <a href="/reptiles/{{ s.target_id }}" class="font-medium text-scale-700 hover:text-scale-900">{{ reptile_names.get(s.target_id, 'Unknown reptile') }}</a>
+            {% else %}
+            <a href="/enclosures/{{ s.target_id }}" class="font-medium text-scale-700 hover:text-scale-900">{{ enclosure_names.get(s.target_id, 'Unknown enclosure') }}</a>
+            {% endif %}
+          </p>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            {% if s.is_active %}
+            {% if s.next_due_at < now_ts %}
+            <span class="badge bg-amber-100 text-amber-800">Overdue</span>
+            <span class="text-stone-500">was due {{ s.next_due_at[:10] }}</span>
+            {% else %}
+            <span class="text-stone-700">Next due <span class="font-medium tabular-nums">{{ s.next_due_at[:10] }}</span></span>
+            {% endif %}
+            {% else %}
+            <span class="text-stone-400">Paused — next due {{ s.next_due_at[:10] }}</span>
+            {% endif %}
+            {% if s.feeder_size %}
+            <span class="text-stone-500">{{ s.feeder_size.item.name }} — {{ s.feeder_size.name }}</span>
+            {% endif %}
+          </div>
+          {% if last_runs.get(s.id) %}
+          <p class="text-xs text-stone-400">
+            Last done: {{ last_runs[s.id].due_date }} · logged {{ last_runs[s.id].created_at[:16].replace('T', ' ') }} UTC
+          </p>
+          {% endif %}
+        </div>
+        {% if user.role != 'viewer' and s.is_active %}
+        <div class="flex shrink-0 flex-col items-end gap-2">
+          {% if s.kind != 'weighing' %}
+          <form method="post" action="/schedules/{{ s.id }}/done">
+            <button type="submit" class="btn-primary">Mark done</button>
+          </form>
+          {% else %}
+          <form method="post" action="/schedules/{{ s.id }}/done-weighing"
+                class="flex items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
+            <input type="number" name="grams" class="input w-24" min="0" step="any" required
+                   placeholder="grams" aria-label="Weight in grams">
+            <input type="text" name="notes" class="input w-28" placeholder="notes" aria-label="Notes">
+            <button type="submit" class="btn-primary">Log</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+      {% if user.role != 'viewer' %}
+      <div class="mt-3 flex items-center justify-between border-t border-stone-100 pt-2">
+        <span class="text-xs text-stone-400">Anchor {{ s.anchor_date }}</span>
+        <div class="flex items-center gap-3">
+          <form method="post" action="/schedules/{{ s.id }}/toggle">
+            <button type="submit" class="text-xs font-medium text-scale-700 hover:text-scale-900">
+              {{ 'Pause' if s.is_active else 'Resume' }}
+            </button>
+          </form>
+          <form method="post" action="/schedules/{{ s.id }}/delete"
+                onsubmit="return confirm('Delete {{ s.name }} and its run history? This cannot be undone.');">
+            <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card p-4">
+    <p class="text-sm text-stone-600">
+      No schedules yet — set up recurring feedings, cleanings, or weigh-ins so you can log them in one tap
+      and get alerts when something is overdue.
+    </p>
+    {% if user.role != 'viewer' %}
+    <a href="/schedules/new" class="btn-primary mt-4 inline-flex">Create your first schedule</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
