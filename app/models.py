@@ -431,14 +431,35 @@ class HAEntityMapping(Base):
     )
     kind: Mapped[str] = mapped_column(Text)
     unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    min_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     created_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
     )
 
-    __table_args__ = (CheckConstraint("kind IN ('temperature','humidity')"),)
+    __table_args__ = (
+        CheckConstraint("kind IN ('temperature','humidity','thermostat')"),
+    )
 
     enclosure: Mapped["Enclosure"] = relationship(back_populates="ha_mappings")
+
+
+class HACache(Base):
+    """Latest cached reading per HA entity (the poller's output).
+
+    Page loads read this table only — never HA directly.
+    """
+
+    __tablename__ = "ha_cache"
+
+    entity_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    state: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
 
 
 class Alert(Base):
@@ -457,11 +478,33 @@ class Alert(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('low_stock','missed_feeding','missed_task','ha_offline')"
+            "kind IN ('low_stock','missed_feeding','missed_task','ha_offline',"
+            "'sensor_out_of_range')"
         ),
         Index(
             "idx_alerts_open",
             column("created_at").desc(),
             sqlite_where=text("resolved_at IS NULL"),
         ),
+    )
+
+
+class HAHistory(Base):
+    """Short cached window of HA sensor history (sparkline data, M6).
+
+    One row per numeric state, written by the background history job over a
+    7-day window. Page loads read this table only — never HA directly. The
+    full history stays in Home Assistant.
+    """
+
+    __tablename__ = "ha_history"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    entity_id: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[str] = mapped_column(Text)
+    value: Mapped[float] = mapped_column(Float)
+
+    __table_args__ = (
+        UniqueConstraint("entity_id", "started_at"),
+        Index("idx_ha_history_entity_started", "entity_id", "started_at"),
     )

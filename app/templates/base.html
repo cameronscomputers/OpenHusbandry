@@ -31,6 +31,7 @@
         <a href="/profile" class="nav-link">Profile</a>
         {% if user.role == 'admin' %}
         <a href="/admin/users" class="nav-link">Users</a>
+        <a href="/settings/ha" class="{{ 'nav-link-active' if request.url.path == '/settings/ha' else 'nav-link' }}">HA</a>
         {% endif %}
         <form method="post" action="/logout" class="inline">
           <button type="submit" class="nav-link">Log out</button>
@@ -42,6 +43,16 @@
     {% if flash %}
     <div class="mb-4 rounded-lg bg-scale-50 px-4 py-3 text-sm font-medium text-scale-800 ring-1 ring-scale-200">
       {{ flash }}
+    </div>
+    {% endif %}
+
+    {% if request and request.state.ha and request.state.ha.last_error %}
+    <div class="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-800 ring-1 ring-red-200">
+      HA offline: {{ request.state.ha.last_error }}
+      <span class="block text-xs font-normal text-red-600">
+        Showing cached values — last sync
+        {% if request.state.ha.last_sync_at %}{{ request.state.ha.last_sync_at[:19].replace('T', ' ') }} UTC{% else %}never{% endif %}.
+      </span>
     </div>
     {% endif %}
 

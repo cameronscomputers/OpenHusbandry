@@ -1,4 +1,4 @@
-"""Background alert engine (M5).
+"""Background alert engine (M5) + Home Assistant poller (M6).
 
 An APScheduler background job (plus a manual "Run check now" endpoint)
 evaluates:
@@ -14,24 +14,38 @@ Upsert semantics mirror ``_low_stock_alert`` in ``feedings.py``: one row per
 dedupe key; an already-open alert is left alone; a resolved alert is
 re-opened (message/timestamp refreshed) when the condition recurs.
 
-Home Assistant: if an ``ha_settings`` row (id=1) exists, newly raised alerts
-are pushed via the configured notify service. The HA integration itself is
-M6, so until it lands the push is a log-only stub (and the row is absent,
-so it is skipped silently).
+Home Assistant (M6): a second interval job polls HA every
+``poll_interval_seconds`` (default 120) **only when an ``ha_settings`` row
+(id=1) exists** — the page loads never touch HA. One bulk ``/api/states``
+call feeds all active mappings; numeric readings are cached in ``ha_cache``
+and checked against min/max thresholds (``sensor_out_of_range`` alerts,
+resolved when the reading returns in range). An HTTP failure sets
+``last_error`` and raises a single deduped ``ha_offline`` alert; the next
+successful poll clears both. Newly raised alerts are pushed through the
+configured ``notify.*`` service with ``data.tag`` = the alert's dedupe key,
+so HA mobile notifications replace in place instead of stacking.
 """
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import func
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from .database import SessionLocal
+from .ha import HAError, InvalidToken, decrypt_token, ha_history_period, ha_notify_push, ha_states
 from .models import (
     Alert,
     Enclosure,
     FeederStock,
+    HAEntityMapping,
+    HACache,
+    HAHistory,
     HASettings,
     Reptile,
     Schedule,
@@ -41,6 +55,19 @@ from .models import (
 logger = logging.getLogger("keeper.scheduler")
 
 CHECK_INTERVAL_MINUTES = 5
+DEFAULT_POLL_INTERVAL_SECONDS = 120
+MIN_POLL_INTERVAL_SECONDS = 30
+NOTIFY_TITLE = "Reptile Keeper alert"
+
+# M6 history cache: 7-day sparkline window; each history cycle fetches at
+# most HISTORY_CHUNK_SIZE entities, starting from the oldest-stale ones, so
+# new sensors populate progressively within an hour (PLAN.md).
+HISTORY_WINDOW_DAYS = 7
+HISTORY_CHUNK_SIZE = 20
+# Refetch overlap: incremental fetches start a little before the entity's
+# newest cached row so HA-side backfills/restarts are picked up; the upsert
+# dedupes on (entity_id, started_at).
+HISTORY_OVERLAP_MINUTES = 10
 
 _scheduler: BackgroundScheduler | None = None
 
@@ -63,7 +90,7 @@ def _upsert_alert(
     db: Session,
     kind: str,
     reference_type: str,
-    reference_id: int,
+    reference_id: int | None,
     message: str,
     dedupe_key: str,
 ) -> Alert | None:
@@ -111,21 +138,32 @@ def _low_stock(db: Session) -> list[FeederStock]:
 def _push_ha(ha: HASettings | None, alerts: list[Alert]) -> None:
     """Push newly raised alerts to Home Assistant (M6).
 
-    Skipped silently until the HA integration exists (no ha_settings row).
+    Skipped silently until an ``ha_settings`` row exists or no notify target
+    is configured. The ``tag`` (the alert's dedupe key) makes HA mobile-app
+    notifications replace in place when the same alert re-raises.
     """
-    if ha is None:
+    if ha is None or not alerts or not ha.notify_service:
         return
-    service = ha.notify_service or "reptile_keeper"
+    token: str | None = None
     for alert in alerts:
-        # Stub until M6 wires the real HTTP push: Fernet-decoded token,
-        # POST {base_url}/api/services/notify/{service}/call, payload tag =
-        # alert.dedupe_key for HA-side dedup.
-        logger.info(
-            "HA notify (stub): service=%s tag=%s message=%r",
-            service,
-            alert.dedupe_key,
-            alert.message,
-        )
+        try:
+            if token is None:
+                token = decrypt_token(ha.token_ciphertext)
+            ha_notify_push(
+                ha.base_url,
+                token,
+                ha.notify_service,
+                NOTIFY_TITLE,
+                alert.message,
+                alert.dedupe_key,
+            )
+        except InvalidToken:
+            logger.error("HA token no longer decrypts (key changed?) — notify skipped")
+            break
+        except Exception as exc:
+            # Degrade to in-app-only: a notify failure must never break the
+            # alert engine (the alert row is already committed).
+            logger.warning("HA notify push failed: %s", exc)
 
 
 def run_check_now(db: Session) -> dict:
@@ -183,8 +221,320 @@ def _job() -> None:
         logger.exception("Scheduled alert check failed")
 
 
+# ---------- Home Assistant poller (M6) -------------------------------------
+
+
+def _numeric(state: str) -> float | None:
+    try:
+        return float(state)
+    except (TypeError, ValueError):
+        return None
+
+
+def _ha_poll_once(db: Session, ha: HASettings) -> dict:
+    """One poll: bulk /api/states → cache active readings → threshold alerts.
+
+    Commits its own work. Raises ``HAError`` (or a transport error) on
+    failure; the caller records ``last_error`` + the offline alert.
+    """
+    try:
+        token = decrypt_token(ha.token_ciphertext)
+    except InvalidToken as exc:
+        raise HAError("Stored HA token no longer decrypts (key changed?).") from exc
+    states = ha_states(ha.base_url, token)
+
+    by_id = {
+        e["entity_id"]: e
+        for e in states
+        if isinstance(e, dict) and isinstance(e.get("entity_id"), str)
+    }
+    mappings = db.scalars(
+        select(HAEntityMapping).where(HAEntityMapping.is_active.is_(True))
+    ).all()
+    enclosure_names = {
+        e.id: e.name
+        for e in db.scalars(
+            select(Enclosure).where(
+                Enclosure.id.in_({m.enclosure_id for m in mappings})
+            )
+        )
+    }
+    now = utcnow()
+    newly_raised: list[Alert] = []
+    updated = 0
+
+    for m in mappings:
+        entity = by_id.get(m.entity_id)
+        state = entity.get("state") if entity else None
+        if not isinstance(state, str):
+            continue
+        value = _numeric(state)
+        if value is None:
+            # unknown / unavailable / non-numeric: leave the cache row
+            # untouched (stale values are expected to keep showing).
+            continue
+
+        cache = db.get(HACache, m.entity_id)
+        if cache is None:
+            cache = HACache(entity_id=m.entity_id)
+            db.add(cache)
+        cache.value = value
+        cache.state = state
+        attrs = entity.get("attributes") if isinstance(entity.get("attributes"), dict) else {}
+        cache.unit = m.unit or attrs.get("unit_of_measurement")
+        cache.updated_at = now
+        updated += 1
+
+        lo, hi = m.min_value, m.max_value
+        out_of_range = (lo is not None and value < lo) or (hi is not None and value > hi)
+        if out_of_range:
+            if lo is not None and value < lo:
+                bound = f"below safe min {lo:g}"
+            else:
+                bound = f"above safe max {hi:g}"
+            name = enclosure_names.get(m.enclosure_id, "unknown enclosure")
+            unit = cache.unit or ""
+            message = (
+                f"{m.entity_id} ({name}): {value:g}{unit} is {bound} "
+                f"(safe range {lo if lo is not None else '—'}–{hi if hi is not None else '—'})"
+            )
+            created = _upsert_alert(
+                db,
+                "sensor_out_of_range",
+                "ha_entity_mapping",
+                m.id,
+                message,
+                f"sensor_out_of_range:{m.entity_id}",
+            )
+            if created is not None:
+                newly_raised.append(created)
+        else:
+            # Back in range (or no thresholds): resolve the open alert, if any.
+            open_alert = db.scalar(
+                select(Alert).where(
+                    Alert.dedupe_key == f"sensor_out_of_range:{m.entity_id}",
+                    Alert.resolved_at.is_(None),
+                )
+            )
+            if open_alert is not None:
+                open_alert.resolved_at = now
+                logger.info("Resolved %s", open_alert.dedupe_key)
+
+    ha.last_sync_at = now
+    ha.last_error = None
+    # HA is reachable again: resolve the open ha_offline alert, if any.
+    open_offline = db.scalar(
+        select(Alert).where(
+            Alert.dedupe_key == "ha_offline",
+            Alert.resolved_at.is_(None),
+        )
+    )
+    if open_offline is not None:
+        open_offline.resolved_at = now
+        logger.info("Resolved %s", open_offline.dedupe_key)
+    db.commit()
+    _push_ha(db.get(HASettings, 1), newly_raised)
+    return {"mappings": len(mappings), "readings": updated, "new_alerts": len(newly_raised)}
+
+
+def _ha_poll_job() -> None:
+    """Interval job: poll HA when (and only when) settings exist."""
+    try:
+        with SessionLocal() as db:
+            ha = db.get(HASettings, 1)
+            if ha is None or not ha.base_url:
+                return
+            try:
+                summary = _ha_poll_once(db, ha)
+                logger.info("HA poll: %s", summary)
+            except Exception as exc:
+                # HA down / bad token / transport error: record it, raise a
+                # single deduped offline alert, and retry on the next tick.
+                ha.last_error = str(exc)
+                created = _upsert_alert(
+                    db,
+                    "ha_offline",
+                    None,
+                    None,
+                    f"Home Assistant unreachable: {exc}",
+                    "ha_offline",
+                )
+                db.commit()
+                if created is not None:
+                    _push_ha(db.get(HASettings, 1), [created])
+                logger.warning("HA poll failed: %s", exc)
+    except Exception:
+        logger.exception("HA poll job failed")
+
+
+def _ha_history_candidates(db: Session, poll_interval: int) -> list[HAEntityMapping]:
+    """Active temperature/humidity mappings whose cached history is stale.
+
+    Stale means no rows in ``ha_history`` yet (never fetched) or the
+    entity's newest cached row is more than two poll intervals old (the
+    sparkline's right edge has fallen behind). Ordered oldest-first so
+    each chunk starts with the least-fresh sensors.
+    """
+    mappings = db.scalars(
+        select(HAEntityMapping).where(
+            HAEntityMapping.is_active.is_(True),
+            HAEntityMapping.kind.in_(("temperature", "humidity")),
+        )
+    ).all()
+    if not mappings:
+        return []
+    latest: dict[str, str | None] = {}
+    for entity_id, row in db.execute(
+        select(HAHistory.entity_id, func.max(HAHistory.started_at)).group_by(
+            HAHistory.entity_id
+        )
+    ):
+        latest[entity_id] = row
+    stale_after = (
+        datetime.now(timezone.utc) - timedelta(seconds=2 * poll_interval)
+    ).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    candidates = [
+        m
+        for m in mappings
+        if latest.get(m.entity_id) is None or latest[m.entity_id] < stale_after
+    ]
+    candidates.sort(key=lambda m: latest.get(m.entity_id) or "")
+    return candidates
+
+
+def _ha_history_once(db: Session, ha: HASettings) -> dict:
+    """One history cycle: fetch a chunk of stale sensors into ha_history.
+
+    Commits its own work. Raises ``HAError`` (or a transport error) on
+    failure — the caller just logs it (the states poller owns the offline
+    alert and ``last_error``).
+    """
+    poll_interval = ha.poll_interval_seconds or DEFAULT_POLL_INTERVAL_SECONDS
+    candidates = _ha_history_candidates(db, int(poll_interval))[:HISTORY_CHUNK_SIZE]
+    if not candidates:
+        return {"candidates": 0, "entities": 0, "rows": 0, "pruned": 0}
+
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(days=HISTORY_WINDOW_DAYS)
+    now_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # Entities with no cached history need the full 7-day window; stale
+    # ones only need the tail since their newest row (minus overlap).
+    fetch_starts: dict[str, datetime] = {}
+    for m in candidates:
+        newest = db.scalar(
+            select(func.max(HAHistory.started_at)).where(
+                HAHistory.entity_id == m.entity_id
+            )
+        )
+        if newest is None:
+            fetch_starts[m.entity_id] = window_start
+        else:
+            newest_dt = datetime.fromisoformat(newest.replace("Z", "+00:00"))
+            fetch_starts[m.entity_id] = max(
+                window_start, newest_dt - timedelta(minutes=HISTORY_OVERLAP_MINUTES)
+            )
+
+    try:
+        token = decrypt_token(ha.token_ciphertext)
+    except InvalidToken as exc:
+        raise HAError("Stored HA token no longer decrypts (key changed?).") from exc
+
+    fetched = 0
+    rows = 0
+
+    # HA only honors the first filter_entity_id param, so fetch one entity
+    # per request (≤ HISTORY_CHUNK_SIZE requests per cycle).
+    for m in candidates:
+        entries = ha_history_period(
+            ha.base_url,
+            token,
+            fetch_starts[m.entity_id].strftime("%Y-%m-%dT%H:%M:%SZ"),
+            m.entity_id,
+            now_str,
+        )
+        fetched += 1
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            state = entry.get("state")
+            try:
+                value = float(state)
+            except (TypeError, ValueError):
+                continue  # unknown / unavailable — no history point
+            # Newer HA omits the legacy started_at key; last_updated is
+            # when this state was written, which is the reading time.
+            raw_ts = (
+                entry.get("started_at")
+                or entry.get("last_updated")
+                or entry.get("last_changed")
+            )
+            if not isinstance(raw_ts, str):
+                continue
+            # Normalize HA's ISO timestamps to the app's canonical UTC
+            # format (millisecond + Z) so string comparisons in the
+            # staleness check and prune below are exact.
+            try:
+                dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+                started_at = (
+                    dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+                )
+            except ValueError:
+                continue  # unparseable timestamp — skip the point
+            db.execute(
+                sqlite_insert(HAHistory)
+                .values(entity_id=m.entity_id, started_at=started_at, value=value)
+                .on_conflict_do_nothing(index_elements=["entity_id", "started_at"])
+            )
+            rows += 1
+
+    # Drop rows that fell out of the 7-day window.
+    cutoff = window_start.strftime("%Y-%m-%dT%H:%M:%SZ")
+    pruned = db.execute(
+        sa_delete(HAHistory).where(HAHistory.started_at < cutoff)
+    ).rowcount or 0
+    db.commit()
+    return {
+        "candidates": len(candidates),
+        "entities": fetched,
+        "rows": rows,
+        "pruned": pruned,
+    }
+
+
+def _ha_history_job() -> None:
+    """Interval job: fill the 7-day history cache (never page-facing)."""
+    try:
+        with SessionLocal() as db:
+            ha = db.get(HASettings, 1)
+            if ha is None or not ha.base_url:
+                return
+            try:
+                summary = _ha_history_once(db, ha)
+                logger.info("HA history: %s", summary)
+            except Exception as exc:
+                # Degrades to a stale sparkline until the next cycle; the
+                # states poller owns last_error and the ha_offline alert.
+                logger.warning("HA history fetch failed: %s", exc)
+    except Exception:
+        logger.exception("HA history job failed")
+
+
+def _ha_poll_interval_seconds() -> int:
+    """Poll interval from the settings row, defaulting to 120s."""
+    interval = DEFAULT_POLL_INTERVAL_SECONDS
+    try:
+        with SessionLocal() as db:
+            ha = db.get(HASettings, 1)
+            if ha is not None and ha.poll_interval_seconds:
+                interval = int(ha.poll_interval_seconds)
+    except Exception:
+        logger.exception("Could not read HA poll interval; using default")
+    return max(MIN_POLL_INTERVAL_SECONDS, interval)
+
+
 def start() -> None:
-    """Start the background checker. Idempotent."""
+    """Start the background checker + HA poller. Idempotent."""
     global _scheduler
     if _scheduler is not None:
         return
@@ -200,7 +550,33 @@ def start() -> None:
     _scheduler.start()
     # Run once right after boot so a fresh deploy surfaces existing issues.
     _scheduler.add_job(_job, "date", id="alert-check-initial")
-    logger.info("Alert checker started (every %d minutes)", CHECK_INTERVAL_MINUTES)
+    poll_seconds = _ha_poll_interval_seconds()
+    _scheduler.add_job(
+        _ha_poll_job,
+        "interval",
+        seconds=poll_seconds,
+        id="ha-poll",
+        max_instances=1,
+        coalesce=True,
+    )
+    _scheduler.add_job(_ha_poll_job, "date", id="ha-poll-initial")
+    # History fills the 7-day cache on the same cadence as the states
+    # poller; the two jobs are independent so one failing never blocks
+    # the other (history failures degrade to a stale sparkline).
+    _scheduler.add_job(
+        _ha_history_job,
+        "interval",
+        seconds=poll_seconds,
+        id="ha-history",
+        max_instances=1,
+        coalesce=True,
+    )
+    _scheduler.add_job(_ha_history_job, "date", id="ha-history-initial")
+    logger.info(
+        "Alert checker started (every %d minutes); HA poller + history every %ds",
+        CHECK_INTERVAL_MINUTES,
+        poll_seconds,
+    )
 
 
 def stop() -> None:

@@ -16,9 +16,11 @@ from .auth import (
     get_current_user,
     get_flash,
 )
+from starlette.concurrency import run_in_threadpool
+
 from .config import get_settings
-from .database import engine, get_db
-from .models import Alert, Base, Reptile, User
+from .database import SessionLocal, engine, get_db
+from .models import Alert, Base, HASettings, Reptile, User
 from . import scheduler
 from .routers import alerts as alerts_router
 from .routers import auth as auth_router
@@ -27,6 +29,7 @@ from .routers import care_logs as care_logs_router
 from .routers import enclosures as enclosures_router
 from .routers import feeders as feeders_router
 from .routers import feedings as feedings_router
+from .routers import ha as ha_router
 from .routers import reptiles as reptiles_router
 from .routers import schedules as schedules_router
 
@@ -37,6 +40,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 Base.metadata.create_all(engine)  # safety net; alembic upgrade head runs at boot
 
 templates = Jinja2Templates(directory="app/templates")
+
+
+def _load_ha_status():
+    """One-row PK read (id=1) feeding the global HA offline banner."""
+    with SessionLocal() as session:
+        return session.get(HASettings, 1)
 
 
 @asynccontextmanager
@@ -50,6 +59,16 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+
+
+@app.middleware("http")
+async def ha_status(request: Request, call_next):
+    # Stash HA settings on the request so base.html can render the offline
+    # banner on every page. The sync SQLite read runs in the threadpool and
+    # never calls HA.
+    if not request.url.path.startswith(("/static/", "/photos/")):
+        request.state.ha = await run_in_threadpool(_load_ha_status)
+    return await call_next(request)
 
 
 async def _redirect_handler(request: Request, exc: Redirect) -> RedirectResponse:
@@ -68,6 +87,7 @@ app.include_router(enclosures_router.router)
 app.include_router(reptiles_router.router)
 app.include_router(feeders_router.router)
 app.include_router(feedings_router.router)
+app.include_router(ha_router.router)
 app.include_router(schedules_router.router)
 app.include_router(alerts_router.router)
 

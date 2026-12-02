@@ -29,6 +29,118 @@
   </div>
   {% endif %}
 
+  {% set enc_tiles = tiles.get(enclosure.id) %}
+  {% if enc_tiles %}
+  <div class="card p-5">
+    <h2 class="text-sm font-semibold text-stone-700">Live readings</h2>
+    <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {% for t in enc_tiles %}
+      <div class="rounded-lg p-4 ring-1 {% if t.status == 'ok' %}bg-scale-50 ring-scale-200{% elif t.status == 'warning' %}bg-amber-50 ring-amber-300{% else %}bg-stone-100 ring-stone-200{% endif %}">
+        <div class="flex items-baseline justify-between gap-2">
+          <span class="text-xs font-medium uppercase tracking-wide text-stone-500">{{ t.label }}</span>
+          {% if t.status == 'warning' %}
+          <span class="badge bg-amber-100 text-amber-800">out of range</span>
+          {% endif %}
+        </div>
+        <div class="mt-1 text-2xl font-semibold {% if t.status == 'ok' %}text-scale-900{% elif t.status == 'warning' %}text-amber-900{% else %}text-stone-500{% endif %}">{{ t.value if t.value is not none else '—' }}</div>
+        <p class="mt-1 text-xs text-stone-500">{% if t.updated_at %}updated {{ t.updated_at }}{% else %}no data yet{% endif %}</p>
+      </div>
+      {% endfor %}
+    </div>
+
+    {% for t in enc_tiles %}
+    {% set pts = sparklines.get(t.entity_id) %}
+    {% if pts and pts | length >= 2 %}
+    <div class="mt-5">
+      <p class="text-xs font-medium text-stone-500">{{ t.label }} · last 7 days</p>
+      <div class="mt-2 h-28">
+        <canvas id="sparkline-{{ t.entity_id | replace('.', '_') }}"></canvas>
+      </div>
+    </div>
+    {% endif %}
+    {% endfor %}
+  </div>
+  <script src="/static/js/chart.umd.js" defer></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      if (!window.Chart) return;
+      var data = {{ sparklines | tojson }};
+      var unitFor = {{ unit_for | tojson }};
+      function parseTs(s) {
+        // Canonical UTC ("…Z") strings; append Z to a bare local-looking form defensively.
+        if (/\s$/.test(s)) s = s + 'Z';
+        var d = new Date(s);
+        return isNaN(d) ? null : d;
+      }
+      function fmtLabel(d) {
+        return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
+          d.toLocaleTimeString(undefined, { hour: 'numeric' });
+      }
+      function fmtUnit(v) {
+        // Recover the unit from the matching tile's display value ("78.5 °F" → "°F").
+        var parts = v === null || v === undefined ? [] : String(v).split(' ');
+        return parts.length > 1 ? parts.slice(1).join(' ') : '';
+      }
+      function paint(canvas, entityId) {
+        var pts = data[entityId] || [];
+        if (!canvas || canvas.dataset.charted || pts.length < 2) return;
+        canvas.dataset.charted = '1';
+        var unit = fmtUnit(unitFor[entityId]);
+        new Chart(canvas, {
+          type: 'line',
+          data: {
+            labels: pts.map(function (p) { var d = parseTs(p.t); return d ? fmtLabel(d) : p.t; }),
+            datasets: [{
+              label: unit,
+              data: pts.map(function (p) { return p.v; }),
+              borderColor: '#4a7235',
+              backgroundColor: 'rgba(74, 114, 53, 0.08)',
+              fill: true,
+              tension: 0.25,
+              pointRadius: 2,
+              pointBackgroundColor: '#4a7235'
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  label: function (ctx) { return ctx.parsed.y + (unit ? ' ' + unit : ''); }
+                }
+              }
+            },
+            scales: {
+              x: { ticks: { maxTicksLimit: 7, maxRotation: 0 } },
+              y: { ticks: { callback: function (v) { return v + unit; } } }
+            }
+          }
+        });
+      }
+      function paintAll() {
+        for (var id in data) {
+          paint(document.getElementById('sparkline-' + id.replace(/\./g, '_')), id);
+        }
+      }
+      paintAll();
+      var observer = new MutationObserver(function (mutations) {
+        for (var i = 0; i < mutations.length; i++) {
+          var node = mutations[i].addedNodes;
+          for (var j = 0; j < node.length; j++) {
+            var el = node[j];
+            if (el.nodeType === 1 && (el.id && el.id.indexOf('sparkline-') === 0 || (el.querySelector && el.querySelector('[id^="sparkline-"]')))) {
+              paintAll();
+            }
+          }
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+  </script>
+  {% endif %}
+
   <div class="card p-5">
     <h2 class="text-sm font-semibold text-stone-700">Housed reptiles</h2>
     {% if reptiles %}

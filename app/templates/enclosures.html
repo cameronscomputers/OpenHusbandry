@@ -18,6 +18,17 @@
       {% if enclosure.location %}
       <p class="mt-1 text-sm text-stone-500">{{ enclosure.location }}</p>
       {% endif %}
+      {% set enc_tiles = tiles.get(enclosure.id) %}
+      {% if enc_tiles %}
+      <div class="mt-3 flex flex-wrap gap-2">
+        {% for t in enc_tiles %}
+        <div class="rounded-lg px-3 py-2 text-sm ring-1 {% if t.status == 'ok' %}bg-scale-50 text-scale-900 ring-scale-200{% elif t.status == 'warning' %}bg-amber-50 text-amber-900 ring-amber-300{% else %}bg-stone-100 text-stone-500 ring-stone-200{% endif %}">
+          <div class="text-xs opacity-70">{{ t.label }}</div>
+          <div class="font-semibold">{{ t.value if t.value is not none else '—' }}{% if t.updated_at %}<span class="ml-1 text-xs font-normal opacity-60">{{ t.updated_at }}</span>{% endif %}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
     </div>
     {% endfor %}
   </div>

@@ -1,0 +1,217 @@
+{% extends "base.html" %}
+{% block title %}Home Assistant · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <h1 class="text-xl font-semibold text-stone-900">Home Assistant</h1>
+
+  {% if ha and ha.last_error %}
+  <div class="rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-800 ring-1 ring-red-200">
+    HA offline: {{ ha.last_error }}
+  </div>
+  {% endif %}
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Connection</h2>
+    <form method="post" action="/settings/ha" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="sm:col-span-2">
+        <label for="ha-base-url" class="label">HA base URL</label>
+        <input type="url" id="ha-base-url" name="base_url" class="input" required
+               placeholder="http://192.168.1.50:8123" value="{{ ha.base_url if ha else '' }}">
+      </div>
+      <div>
+        <label for="ha-token" class="label">Long-lived access token</label>
+        <input type="password" id="ha-token" name="token" class="input" autocomplete="off"
+               placeholder="{{ token_masked or 'Paste your HA token' }}">
+        {% if token_masked %}
+        <p class="mt-1 text-xs text-stone-400">Leave blank to keep the saved token.</p>
+        {% endif %}
+      </div>
+      <div>
+        <label for="ha-notify" class="label">Notify target (optional)</label>
+        <input type="text" id="ha-notify" name="notify_service" class="input" autocomplete="off"
+               placeholder="e.g. mobile_app_kayla_iphone" value="{{ ha.notify_service if ha else '' }}">
+      </div>
+      <div>
+        <label for="ha-interval" class="label">Poll interval (seconds)</label>
+        <input type="number" id="ha-interval" name="poll_interval_seconds" class="input" min="30"
+               value="{{ ha.poll_interval_seconds if ha else 120 }}">
+      </div>
+      <div class="flex flex-wrap items-center gap-2 sm:col-span-2">
+        <button type="submit" class="btn-primary">Save settings</button>
+        <button type="submit" formaction="/settings/ha/test" class="btn-secondary">Test connection</button>
+      </div>
+    </form>
+    {% if ha %}
+    <p class="mt-3 text-xs text-stone-500">
+      Last sync: {% if ha.last_sync_at %}{{ ha.last_sync_at[:19].replace('T', ' ') }} UTC{% else %}never{% endif %}
+      · polls every {{ ha.poll_interval_seconds }}s
+    </p>
+    {% endif %}
+  </div>
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Map a sensor</h2>
+    <form method="post" action="/settings/ha/mappings" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div>
+        <label for="ha-search" class="label">Search HA sensors</label>
+        <input type="text" id="ha-search" class="input" placeholder="e.g. temp, humidity, thermostat" autocomplete="off">
+      </div>
+      <div class="sm:col-span-2">
+        <label for="entity-select" class="label">Entity</label>
+        <select id="entity-select" name="entity_id" class="input">
+          <option value="">Type or search above…</option>
+        </select>
+      </div>
+      <div>
+        <label for="mapping-enclosure" class="label">Enclosure</label>
+        <select id="mapping-enclosure" name="enclosure_id" class="input" required>
+          {% for e in enclosures %}
+          <option value="{{ e.id }}">{{ e.name }}</option>
+          {% else %}
+          <option value="">— no enclosures —</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="mapping-kind" class="label">Kind</label>
+        <select id="mapping-kind" name="kind" class="input">
+          <option value="temperature">Temperature</option>
+          <option value="humidity">Humidity</option>
+          <option value="thermostat">Thermostat</option>
+        </select>
+      </div>
+      <div>
+        <label for="mapping-unit" class="label">Unit (optional)</label>
+        <input type="text" id="mapping-unit" name="unit" class="input" placeholder="°C, %RH" autocomplete="off">
+      </div>
+      <div>
+        <label for="mapping-min" class="label">Safe min (optional)</label>
+        <input type="number" step="any" id="mapping-min" name="min_value" class="input" placeholder="e.g. 24.0">
+      </div>
+      <div>
+        <label for="mapping-max" class="label">Safe max (optional)</label>
+        <input type="number" step="any" id="mapping-max" name="max_value" class="input" placeholder="e.g. 32.0">
+      </div>
+      <div class="flex items-center sm:col-span-3">
+        <button type="submit" class="btn-primary">Add mapping</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Mapped sensors</h2>
+    {% if mapping_rows %}
+    <div class="mt-3 overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="border-b border-stone-200 text-left text-xs uppercase tracking-wide text-stone-400">
+            <th class="py-2 pr-3">Entity</th>
+            <th class="py-2 pr-3">Enclosure</th>
+            <th class="py-2 pr-3">Latest</th>
+            <th class="py-2 pr-3">Safe range</th>
+            <th class="py-2 pr-3">Active</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in mapping_rows %}
+          <tr class="border-b border-stone-100 align-top">
+            <td class="py-3 pr-3">
+              <div class="font-medium text-stone-800">{{ row.mapping.entity_id }}</div>
+              <div class="text-xs text-stone-400">{{ row.mapping.kind }}{% if row.mapping.unit %} · {{ row.mapping.unit }}{% endif %}</div>
+            </td>
+            <td class="py-3 pr-3 text-stone-700">{{ row.enclosure_name }}</td>
+            <td class="py-3 pr-3 text-stone-700">
+              {% if row.cached %}
+              <div>{{ row.cached.value if row.cached.value is not none else row.cached.state }}</div>
+              <div class="text-xs text-stone-400">{{ row.cached.updated_at[:19].replace('T', ' ') }} UTC</div>
+              {% else %}
+              <span class="text-stone-400">—</span>
+              {% endif %}
+            </td>
+            <td class="py-3 pr-3 text-stone-700">
+              {{ row.mapping.min_value if row.mapping.min_value is not none else '—' }}
+              –
+              {{ row.mapping.max_value if row.mapping.max_value is not none else '—' }}
+            </td>
+            <td class="py-3 pr-3">
+              <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}" class="flex items-center gap-2">
+                <input type="hidden" name="enclosure_id" value="{{ row.mapping.enclosure_id }}">
+                <input type="hidden" name="kind" value="{{ row.mapping.kind }}">
+                <input type="hidden" name="unit" value="{{ row.mapping.unit or '' }}">
+                <input type="hidden" name="min_value" value="{{ row.mapping.min_value if row.mapping.min_value is not none else '' }}">
+                <input type="hidden" name="max_value" value="{{ row.mapping.max_value if row.mapping.max_value is not none else '' }}">
+                <label class="inline-flex items-center gap-2 text-stone-600">
+                  <input type="checkbox" name="is_active" value="on" class="h-4 w-4 accent-scale-600"
+                         {% if row.mapping.is_active %}checked{% endif %}>
+                  active
+                </label>
+                <button type="submit" class="btn-secondary">Save</button>
+              </form>
+              <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}/delete" class="mt-2"
+                    onsubmit="return confirm('Remove this mapping?')">
+                <button type="submit" class="text-xs text-red-600 underline">Remove</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="mt-3 text-sm text-stone-500">No sensors mapped yet — search and add one above.</p>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+  (function () {
+    var search = document.getElementById('ha-search');
+    var select = document.getElementById('entity-select');
+    if (!search || !select) return;
+    var timer = null;
+    var lastQ = null;
+
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    }
+
+    function load(q) {
+      fetch('/api/settings/ha/entities?q=' + encodeURIComponent(q))
+        .then(function (r) {
+          return r.json().then(function (data) {
+            if (!r.ok && !data.error) data.error = 'Request failed';
+            return data;
+          });
+        })
+        .then(function (data) {
+          if (lastQ !== q) return;
+          if (data.error) {
+            select.innerHTML = '<option value="">' + esc(data.error) + '</option>';
+            return;
+          }
+          var opts = data.entities.map(function (e) {
+            var label = e.entity_id;
+            if (e.friendly_name) label += ' — ' + e.friendly_name;
+            if (e.state && e.state !== 'unknown' && e.state !== 'unavailable') {
+              label += ' (' + e.state + (e.unit_of_measurement ? ' ' + e.unit_of_measurement : '') + ')';
+            }
+            return '<option value="' + esc(e.entity_id) + '">' + esc(label) + '</option>';
+          });
+          select.innerHTML =
+            '<option value="">Choose an entity (' + data.entities.length + ')…</option>' + opts.join('');
+        })
+        .catch(function () {
+          if (lastQ !== q) return;
+          select.innerHTML = '<option value="">Search unavailable — check your connection.</option>';
+        });
+    }
+
+    search.addEventListener('input', function () {
+      var q = search.value;
+      lastQ = q;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () { load(q); }, 300);
+    });
+  })();
+</script>
+{% endblock %}

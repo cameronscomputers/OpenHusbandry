@@ -1,0 +1,321 @@
+"""Home Assistant settings (M6 Part A) — admin only.
+
+Page loads read the ``ha_cache`` table only, never HA. The live calls
+happen in three places: Test Connection, the entity-picker search API,
+and (from M5's alert engine) the notify push. All routes are plain
+``def`` endpoints so FastAPI runs them in a worker threadpool and the
+blocking httpx calls can't stall the event loop.
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
+from ..config import get_settings
+from ..database import get_db
+from ..ha import HAError, decrypt_token, encrypt_token, ha_info, ha_states, sensor_entities
+from ..models import (
+    Enclosure,
+    HAEntityMapping,
+    HASettings,
+    HACache,
+    User,
+    utcnow,
+)
+from fastapi.templating import Jinja2Templates
+
+router = APIRouter()
+templates = Jinja2Templates(directory="app/templates")
+
+KINDS = ("temperature", "humidity", "thermostat")
+
+
+def _get_or_none(db: Session) -> HASettings | None:
+    return db.get(HASettings, 1)
+
+
+def _mask_token(ha: HASettings | None) -> str | None:
+    """Masked token for the UI (PLAN.md: ••••••••a1b2) or None if unset."""
+    if ha is None or not ha.token_ciphertext:
+        return None
+    try:
+        token = decrypt_token(ha.token_ciphertext)
+    except Exception:
+        return "undecryptable (re-enter the token)"
+    return "••••••••" + token[-4:] if len(token) >= 4 else "••••••••"
+
+
+def _parse_threshold(value: str, field: str) -> float | None:
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        raise ValueError(f"{field} must be a number.")
+
+
+def _page_context(request: Request, db: Session, admin: User, flash: str | None) -> dict:
+    ha = _get_or_none(db)
+    enclosures = db.scalars(select(Enclosure).order_by(Enclosure.name)).all()
+    mappings = db.scalars(select(HAEntityMapping).order_by(HAEntityMapping.entity_id)).all()
+    cache_ids = [m.entity_id for m in mappings]
+    cache: dict[str, HACache] = {}
+    if cache_ids:
+        rows = db.scalars(select(HACache).where(HACache.entity_id.in_(cache_ids))).all()
+        cache = {c.entity_id: c for c in rows}
+    enclosure_names = {e.id: e.name for e in enclosures}
+    mapping_rows = []
+    for m in mappings:
+        c = cache.get(m.entity_id)
+        mapping_rows.append(
+            {
+                "mapping": m,
+                "enclosure_name": enclosure_names.get(m.enclosure_id, "—"),
+                "cached": c,
+            }
+        )
+    return {
+        "user": admin,
+        "settings": get_settings(),
+        "flash": flash,
+        "ha": ha,
+        "token_masked": _mask_token(ha),
+        "enclosures": enclosures,
+        "mapping_rows": mapping_rows,
+        "kinds": KINDS,
+    }
+
+
+@router.get("/settings/ha")
+def ha_settings_page(
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    flash = get_flash(request)
+    response = templates.TemplateResponse(
+        request, "settings_ha.html", _page_context(request, db, admin, flash)
+    )
+    if request.cookies.get(FLASH_COOKIE):
+        response.delete_cookie(FLASH_COOKIE)
+    return response
+
+
+@router.post("/settings/ha")
+def ha_settings_save(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+    base_url: str = Form(""),
+    token: str = Form(""),
+    notify_service: str = Form(""),
+    poll_interval_seconds: str = Form("120"),
+):
+    base_url = base_url.strip()
+    if not base_url or not base_url.startswith(("http://", "https://")):
+        return flash_redirect("/settings/ha", "Enter a valid HA base URL (http:// or https://).")
+    try:
+        interval = int(poll_interval_seconds)
+    except ValueError:
+        interval = 120
+    if interval < 30:
+        interval = 30
+    existing = _get_or_none(db)
+    if existing is None:
+        existing = HASettings(id=1, updated_at=utcnow())
+        db.add(existing)
+    if token.strip():
+        existing.token_ciphertext = encrypt_token(token.strip())
+    elif existing.token_ciphertext is None or not existing.token_ciphertext:
+        return flash_redirect("/settings/ha", "Enter the long-lived access token.")
+    existing.base_url = base_url
+    existing.notify_service = notify_service.strip() or None
+    existing.poll_interval_seconds = interval
+    existing.updated_at = utcnow()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return flash_redirect("/settings/ha", "Could not save HA settings.")
+    return flash_redirect("/settings/ha", "Home Assistant settings saved.")
+
+
+@router.post("/settings/ha/test")
+def ha_settings_test(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+    base_url: str = Form(""),
+    token: str = Form(""),
+):
+    base_url = base_url.strip().rstrip("/")
+    token = token.strip()
+    if not token:
+        existing = _get_or_none(db)
+        if existing is None or not existing.base_url:
+            return flash_redirect(
+                "/settings/ha", "Nothing to test yet — enter a base URL and token first."
+            )
+        base_url = existing.base_url.rstrip("/")
+        try:
+            token = decrypt_token(existing.token_ciphertext)
+        except Exception:
+            return flash_redirect(
+                "/settings/ha", "The stored token can't be decrypted — enter a new token."
+            )
+    try:
+        info = ha_info(base_url, token)
+        states = ha_states(base_url, token)
+        sensors = sensor_entities(states)
+        version = info.get("version") or "unknown version"
+        return flash_redirect(
+            "/settings/ha",
+            f"Connected to Home Assistant {version} — {len(sensors)} sensor entities found.",
+        )
+    except HAError as exc:
+        return flash_redirect("/settings/ha", f"Test failed: {exc}")
+    except Exception as exc:  # connection refused, DNS, timeout
+        return flash_redirect(
+            "/settings/ha", f"Test failed: could not reach {base_url} ({type(exc).__name__})"
+        )
+
+
+@router.get("/api/settings/ha/entities")
+def ha_entity_picker(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+    q: str = Query(""),
+    limit: int = Query(50, le=100),
+):
+    """Live entity picker (PLAN.md: only sensor.*, only id/state/unit)."""
+    ha = _get_or_none(db)
+    if ha is None or not ha.base_url:
+        return JSONResponse({"error": "No Home Assistant connection configured."}, status_code=400)
+    try:
+        token = decrypt_token(ha.token_ciphertext)
+    except Exception:
+        return JSONResponse(
+            {"error": "Stored token undecryptable — re-enter it in Settings."}, status_code=400
+        )
+    try:
+        states = ha_states(ha.base_url, token)
+    except HAError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+    except Exception as exc:
+        return JSONResponse(
+            {"error": f"Could not reach Home Assistant ({type(exc).__name__})"}, status_code=502
+        )
+    entities = sensor_entities(states)
+    q = q.strip().lower()
+    if q:
+        entities = [
+            e
+            for e in entities
+            if q in e["entity_id"].lower() or q in e["friendly_name"].lower()
+        ]
+    entities = entities[: max(1, limit)]
+    return {"count": len(entities), "entities": entities}
+
+
+@router.post("/settings/ha/mappings")
+def ha_mapping_create(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+    entity_id: str = Form(""),
+    enclosure_id: str = Form(""),
+    kind: str = Form("temperature"),
+    unit: str = Form(""),
+    min_value: str = Form(""),
+    max_value: str = Form(""),
+):
+    entity_id = entity_id.strip().lower()
+    if kind not in KINDS:
+        return flash_redirect("/settings/ha", "Choose a valid kind (temp / humidity / thermostat).")
+    if not entity_id or "." not in entity_id or " " in entity_id:
+        return flash_redirect("/settings/ha", "Pick an entity from the browser (or type a valid entity_id).")
+    if db.get(Enclosure, _to_int(enclosure_id)) is None:
+        return flash_redirect("/settings/ha", "Choose an enclosure.")
+    try:
+        lo = _parse_threshold(min_value, "Minimum")
+        hi = _parse_threshold(max_value, "Maximum")
+    except ValueError as exc:
+        return flash_redirect("/settings/ha", str(exc))
+    if lo is not None and hi is not None and lo >= hi:
+        return flash_redirect("/settings/ha", "Minimum must be below maximum.")
+    mapping = HAEntityMapping(
+        entity_id=entity_id,
+        enclosure_id=_to_int(enclosure_id),
+        kind=kind,
+        unit=unit.strip() or None,
+        min_value=lo,
+        max_value=hi,
+        is_active=True,
+        created_at=utcnow(),
+    )
+    db.add(mapping)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return flash_redirect("/settings/ha", f"{entity_id} is already mapped.")
+    return flash_redirect("/settings/ha", f"Mapped {entity_id}.")
+
+
+@router.post("/settings/ha/mappings/{mapping_id}")
+def ha_mapping_update(
+    mapping_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+    enclosure_id: str = Form(""),
+    kind: str = Form("temperature"),
+    unit: str = Form(""),
+    min_value: str = Form(""),
+    max_value: str = Form(""),
+    is_active: str = Form("on"),
+):
+    mapping = db.get(HAEntityMapping, mapping_id)
+    if mapping is None:
+        return flash_redirect("/settings/ha", "Mapping not found.")
+    if kind not in KINDS:
+        return flash_redirect("/settings/ha", "Choose a valid kind.")
+    if db.get(Enclosure, _to_int(enclosure_id)) is None:
+        return flash_redirect("/settings/ha", "Choose an enclosure.")
+    try:
+        lo = _parse_threshold(min_value, "Minimum")
+        hi = _parse_threshold(max_value, "Maximum")
+    except ValueError as exc:
+        return flash_redirect("/settings/ha", str(exc))
+    if lo is not None and hi is not None and lo >= hi:
+        return flash_redirect("/settings/ha", "Minimum must be below maximum.")
+    mapping.enclosure_id = _to_int(enclosure_id)
+    mapping.kind = kind
+    mapping.unit = unit.strip() or None
+    mapping.min_value = lo
+    mapping.max_value = hi
+    mapping.is_active = is_active == "on"
+    db.commit()
+    return flash_redirect("/settings/ha", f"Updated {mapping.entity_id}.")
+
+
+@router.post("/settings/ha/mappings/{mapping_id}/delete")
+def ha_mapping_delete(
+    mapping_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    mapping = db.get(HAEntityMapping, mapping_id)
+    if mapping is None:
+        return flash_redirect("/settings/ha", "Mapping not found.")
+    db.delete(mapping)
+    db.commit()
+    return flash_redirect("/settings/ha", f"Removed {mapping.entity_id}.")
+
+
+def _to_int(value: str) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return -1
