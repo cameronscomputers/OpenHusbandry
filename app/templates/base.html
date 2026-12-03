@@ -14,14 +14,14 @@
       <div class="flex items-center gap-3">
         <a href="/" class="text-lg font-bold text-scale-800">{{ settings.app_name }}</a>
         {% if user %}
-        <span class="badge bg-stone-200 text-stone-700">{{ user.role }}</span>
+        <span class="badge bg-stone-200 capitalize text-stone-700">{{ user.role }}</span>
         {% endif %}
       </div>
       {% if user %}
       {% set p = request.url.path %}
       {% set care_active = p.startswith('/feeders') or p.startswith('/schedules') or (p == '/bulk' and user.role != 'viewer') %}
       {% set settings_active = p.startswith('/settings') or p.startswith('/admin/users') or p == '/profile' %}
-      <div class="flex w-full items-center justify-between md:w-auto md:justify-end" x-data="{ mobile: false, care: false, settings: false }">
+      <div class="relative flex w-full items-center justify-between md:w-auto md:justify-end" x-data="{ mobile: false, care: false, settings: false }">
         <nav class="hidden items-center gap-1 md:flex" aria-label="Main">
           <a href="/" class="{{ 'nav-link-active' if p == '/' else 'nav-link' }}">Dashboard</a>
           <a href="/enclosures" class="{{ 'nav-link-active' if p.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
@@ -70,7 +70,7 @@
             <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"/>
           </svg>
         </button>
-        <div x-show="mobile" x-transition class="absolute inset-x-0 top-full z-20 mt-2 rounded-lg bg-white p-2 shadow-lg ring-1 ring-stone-200 md:hidden">
+        <div x-show="mobile" x-transition @click.outside="mobile = false" class="absolute inset-x-0 top-full z-20 mt-2 rounded-lg bg-white p-2 shadow-lg ring-1 ring-stone-200 md:hidden">
           <div class="flex flex-col gap-1">
             <a href="/" @click="mobile = false" class="{{ 'nav-link-active' if p == '/' else 'nav-link' }}">Dashboard</a>
             <a href="/enclosures" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>

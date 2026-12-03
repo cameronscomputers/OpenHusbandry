@@ -23,7 +23,7 @@
         <label for="role" class="label">Role</label>
         <select id="role" name="role" class="input">
           {% for r in roles %}
-          <option value="{{ r }}">{{ r }}</option>
+          <option value="{{ r }}">{{ r | capitalize }}</option>
           {% endfor %}
         </select>
       </div>
@@ -62,7 +62,7 @@
             <form method="post" action="/admin/users/{{ u.id }}/role" class="flex items-center justify-end gap-2">
               <select name="role" class="input !w-auto !py-1 text-sm">
                 {% for r in roles %}
-                <option value="{{ r }}" {{ 'selected' if u.role == r }}>{{ r }}</option>
+                <option value="{{ r }}" {{ 'selected' if u.role == r }}>{{ r | capitalize }}</option>
                 {% endfor %}
               </select>
               <button type="submit" class="btn-secondary !px-3 !py-1 text-sm"

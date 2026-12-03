@@ -51,19 +51,27 @@
   </div>
 
   <div class="card p-4">
-    <h2 class="text-sm font-semibold text-stone-700">Restoring</h2>
-    <ol class="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-stone-600">
-      <li>Stop the app (<code class="font-mono">podman compose down</code>).</li>
-      <li>
-        For a <code class="font-mono">.zip</code>: replace the whole
-        <code class="font-mono">data/</code> directory with the extracted contents.
-        For a <code class="font-mono">.db</code>: copy it over
-        <code class="font-mono">data/keeper.db</code> (and any
-        <code class="font-mono">-wal</code>/<code class="font-mono">-shm</code> sidecars) first.
-      </li>
-      <li>Start the app again (<code class="font-mono">podman compose up -d</code>).</li>
-    </ol>
+    <h2 class="text-sm font-semibold text-stone-700">Restore from backup</h2>
+    <p class="mt-1 text-sm text-stone-500">
+      Upload a <code class="font-mono">.db</code> snapshot or a full
+      <code class="font-mono">.zip</code> backup. The upload is validated with a SQLite integrity
+      check before anything under <code class="font-mono">data/</code> is replaced, and the swap
+      itself is atomic. A <code class="font-mono">.zip</code> also restores
+      <code class="font-mono">photos/</code> and the Home Assistant encryption key when it
+      contains them.
+    </p>
+    <form method="post" action="/settings/backup/restore" enctype="multipart/form-data"
+          class="mt-4 flex flex-wrap items-center gap-3">
+      <input type="file" name="file" required
+             accept=".db,.zip,application/zip,application/x-sqlite3"
+             class="block w-full max-w-xs text-sm text-stone-600 file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-3 file:py-2 file:text-sm file:font-medium file:text-stone-700 hover:file:bg-stone-200">
+      <button type="submit" class="btn-danger">Restore</button>
+    </form>
     <p class="mt-3 text-xs text-stone-500">
+      Restoring replaces the current state with the backup — anything added after the backup was
+      taken is lost. Download your current state above first if you are not sure.
+    </p>
+    <p class="mt-2 text-xs text-stone-500">
       Keep a backup somewhere outside the app volume — if the host disk dies, a backup that
       lives in the same <code class="font-mono">data/</code> directory is gone with it.
     </p>

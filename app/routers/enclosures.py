@@ -131,7 +131,7 @@ def _ha_sparklines(db: Session, enclosure: Enclosure) -> dict[str, list[dict]]:
         for r in rows:
             epoch = int(datetime.fromisoformat(r.started_at.replace("Z", "+00:00")).timestamp())
             buckets.setdefault(epoch // SPARKLINE_BUCKET_SECONDS, []).append(r.value)
-        points[m.entity_id] = [
+        pts = [
             {
                 "t": datetime.fromtimestamp(
                     bucket * SPARKLINE_BUCKET_SECONDS, tz=timezone.utc
@@ -140,6 +140,17 @@ def _ha_sparklines(db: Session, enclosure: Enclosure) -> dict[str, list[dict]]:
             }
             for bucket, vals in sorted(buckets.items())
         ]
+        # Carry the latest value forward to "now" so the line reaches the right
+        # edge of the chart window instead of stopping at the last reading.
+        if pts:
+            pts.append(
+                {
+                    "t": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+                    + "Z",
+                    "v": pts[-1]["v"],
+                }
+            )
+        points[m.entity_id] = pts
     return points
 
 

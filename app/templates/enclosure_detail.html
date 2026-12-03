@@ -74,7 +74,7 @@
     <div class="mt-4">
       <p class="text-xs font-medium text-stone-500"><span id="cap-{{ t.entity_id | replace('.', '_') }}">{{ t.label }}</span></p>
       <div class="mt-2 h-32">
-        <canvas id="sparkline-{{ t.entity_id | replace('.', '_') }}" data-label="{{ t.label | tojson | safe }}"></canvas>
+        <canvas id="sparkline-{{ t.entity_id | replace('.', '_') }}" data-label={{ t.label | tojson | safe }}></canvas>
       </div>
     </div>
     {% endif %}
