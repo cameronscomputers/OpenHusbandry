@@ -303,14 +303,6 @@
             </div>
             <button type="submit" class="btn-primary">Log event</button>
           </form>
-          <form method="post" action="/reptiles/{{ reptile.id }}/events" class="flex flex-wrap items-end gap-3 p-3 ring-1 ring-dashed ring-stone-300 rounded-xl">
-            <div>
-              <label for="water-date" class="label">Water change</label>
-              <input type="date" id="water-date" name="occurred_at" class="input" value="{{ today }}" max="{{ today }}" required>
-            </div>
-            <input type="hidden" name="event_type" value="water_change">
-            <button type="submit" class="btn-secondary">Log water change</button>
-          </form>
           {% endif %}
 
           <div class="card divide-y divide-stone-100 px-4">

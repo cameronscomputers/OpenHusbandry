@@ -31,8 +31,11 @@ def _render(request: Request, template: str, context: dict):
     return response
 
 
-def _tile_label(entity_id: str) -> str:
-    """Human label from an entity id: ``sensor.leviathan_temp`` → ``Leviathan temp``."""
+def _tile_label(entity_id: str, display_name: str | None = None) -> str:
+    """Label for a mapped sensor: the user's display name, falling back to a
+    human label from the entity id (``sensor.leviathan_temp`` → ``Leviathan temp``)."""
+    if display_name:
+        return display_name
     name = entity_id.split(".", 1)[1].replace("_", " ")
     return name[:1].upper() + name[1:]
 
@@ -92,7 +95,7 @@ def _ha_tiles(db: Session, enclosures: list[Enclosure]) -> dict[int, list[dict]]
         tiles.setdefault(m.enclosure_id, []).append(
             {
                 "entity_id": m.entity_id,
-                "label": _tile_label(m.entity_id),
+                "label": _tile_label(m.entity_id, m.display_name),
                 "kind": m.kind,
                 "value": display,
                 "status": status,
@@ -103,13 +106,13 @@ def _ha_tiles(db: Session, enclosures: list[Enclosure]) -> dict[int, list[dict]]
 
 
 # Sparkline downsampling: average readings into 10-minute buckets so a busy
-# sensor (tens of thousands of states over 7 days) stays a few hundred points
+# sensor (tens of thousands of states over 14 days) stays a few hundred points
 # and the detail page stays light (~100 KB of JSON, not megabytes).
 SPARKLINE_BUCKET_SECONDS = 600
 
 
 def _ha_sparklines(db: Session, enclosure: Enclosure) -> dict[str, list[dict]]:
-    """7-day cached history points per entity for the detail page's sparklines.
+    """14-day cached history points per entity for the detail page's charts.
 
     Read from ``ha_history`` (the background job's output) only — page loads
     never call HA. Points are averaged into 10-minute buckets (see

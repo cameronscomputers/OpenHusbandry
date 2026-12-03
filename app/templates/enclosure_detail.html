@@ -31,6 +31,12 @@
 
   {% set enc_tiles = tiles.get(enclosure.id) %}
   {% if enc_tiles %}
+  {% set ns = namespace(has_chart=false) %}
+  {% for t in enc_tiles %}
+  {% if sparklines.get(t.entity_id, []) | length >= 2 %}
+  {% set ns.has_chart = true %}
+  {% endif %}
+  {% endfor %}
   <div class="card p-5">
     <h2 class="text-sm font-semibold text-stone-700">Live readings</h2>
     <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -48,13 +54,27 @@
       {% endfor %}
     </div>
 
+    {% if ns.has_chart %}
+    <div class="mt-5 flex flex-wrap items-center gap-2 text-xs">
+      <span class="text-stone-500">Chart range</span>
+      <div class="flex rounded-lg bg-stone-100 p-0.5" role="group" aria-label="Chart timeframe">
+        <button type="button" data-tf="24h" class="rounded-md px-2.5 py-1 font-medium text-stone-600 hover:bg-stone-200">24h</button>
+        <button type="button" data-tf="3d" class="rounded-md bg-scale-600 px-2.5 py-1 font-medium text-white">3d</button>
+        <button type="button" data-tf="7d" class="rounded-md px-2.5 py-1 font-medium text-stone-600 hover:bg-stone-200">7d</button>
+        <button type="button" data-tf="all" class="rounded-md px-2.5 py-1 font-medium text-stone-600 hover:bg-stone-200">All</button>
+      </div>
+      <button type="button" id="reset-zoom" class="rounded-md px-2.5 py-1 font-medium text-scale-700 hover:bg-scale-50" title="Clear zoom">Reset Zoom</button>
+      <span class="text-stone-400">Drag on a chart to zoom · scroll to zoom in/out</span>
+    </div>
+    {% endif %}
+
     {% for t in enc_tiles %}
     {% set pts = sparklines.get(t.entity_id) %}
     {% if pts and pts | length >= 2 %}
-    <div class="mt-5">
-      <p class="text-xs font-medium text-stone-500">{{ t.label }} · last 7 days</p>
-      <div class="mt-2 h-28">
-        <canvas id="sparkline-{{ t.entity_id | replace('.', '_') }}"></canvas>
+    <div class="mt-4">
+      <p class="text-xs font-medium text-stone-500"><span id="cap-{{ t.entity_id | replace('.', '_') }}">{{ t.label }}</span></p>
+      <div class="mt-2 h-32">
+        <canvas id="sparkline-{{ t.entity_id | replace('.', '_') }}" data-label="{{ t.label | tojson | safe }}"></canvas>
       </div>
     </div>
     {% endif %}
@@ -66,33 +86,97 @@
       if (!window.Chart) return;
       var data = {{ sparklines | tojson }};
       var unitFor = {{ unit_for | tojson }};
+      var TF_MS = { '24h': 24 * 36e5, '3d': 3 * 864e5, '7d': 7 * 864e5 };
+      var charts = {};
+      var tf = '3d';
+      var H = 36e5, D = 864e5;
+
       function parseTs(s) {
-        // Canonical UTC ("…Z") strings; append Z to a bare local-looking form defensively.
         if (/\s$/.test(s)) s = s + 'Z';
         var d = new Date(s);
         return isNaN(d) ? null : d;
       }
-      function fmtLabel(d) {
-        return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
-          d.toLocaleTimeString(undefined, { hour: 'numeric' });
+      function fmtDate(d) {
+        return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      }
+      function fmtTime(d) {
+        return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      }
+      function fmtTick(d, spanMs) {
+        return spanMs > 2 * D
+          ? fmtDate(d) + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric' })
+          : fmtDate(d) + ', ' + fmtTime(d);
+      }
+      function fmtRange(a, b) {
+        var da = new Date(a), db = new Date(b);
+        if (fmtDate(da) === fmtDate(db)) return fmtDate(da) + ' ' + fmtTime(da) + '\u2013' + fmtTime(db);
+        return fmtDate(da) + ' \u2013 ' + fmtDate(db);
       }
       function fmtUnit(v) {
         // Recover the unit from the matching tile's display value ("78.5 °F" → "°F").
         var parts = v === null || v === undefined ? [] : String(v).split(' ');
         return parts.length > 1 ? parts.slice(1).join(' ') : '';
       }
-      function paint(canvas, entityId) {
-        var pts = data[entityId] || [];
-        if (!canvas || canvas.dataset.charted || pts.length < 2) return;
+      function baseWindow(id) {
+        var pts = data[id];
+        if (!pts || pts.length < 2) return null;
+        var last = parseTs(pts[pts.length - 1].t).getTime();
+        if (tf === 'all') return [parseTs(pts[0].t).getTime(), last];
+        var span = TF_MS[tf];
+        return [Math.max(parseTs(pts[0].t).getTime(), Date.now() - span), last];
+      }
+      function visiblePts(id, w) {
+        // Points inside the window plus one neighbor each side so the line
+        // reaches the edges instead of starting mid-gap.
+        var pts = data[id], out = [], lo = 0, hi = pts.length - 1;
+        for (var i = 0; i < pts.length; i++) {
+          var t = parseTs(pts[i].t).getTime();
+          if (t < w[0]) lo = i; else { if (i > 0) lo = i - 1; break; }
+        }
+        for (var j = pts.length - 1; j >= 0; j--) {
+          var u = parseTs(pts[j].t).getTime();
+          if (u > w[1]) hi = j; else { if (j < pts.length - 1) hi = j + 1; break; }
+        }
+        for (var k = Math.max(0, lo); k <= Math.min(pts.length - 1, hi); k++) out.push(pts[k]);
+        return out;
+      }
+      function render(id) {
+        var chart = charts[id];
+        var w = (chart && chart.$zoom) || baseWindow(id);
+        if (!chart || !w) return;
+        var pts = visiblePts(id, w);
+        if (pts.length < 2) pts = data[id];
+        var span = w[1] - w[0];
+        chart.data.labels = pts.map(function (p) { return fmtTick(parseTs(p.t), span); });
+        chart.data.datasets[0].data = pts.map(function (p) { return p.v; });
+        chart.update('none');
+        var cap = document.getElementById('cap-' + id.replace(/\./g, '_'));
+        if (cap) {
+          var label = chart.canvas.getAttribute('data-label');
+          cap.textContent = label + ' · ' + fmtRange(w[0], w[1]);
+        }
+      }
+      function setTimeframe(next) {
+        tf = next;
+        var btns = document.querySelectorAll('[data-tf]');
+        for (var i = 0; i < btns.length; i++) {
+          var active = btns[i].getAttribute('data-tf') === tf;
+          btns[i].className = 'rounded-md px-2.5 py-1 font-medium ' +
+            (active ? 'bg-scale-600 text-white' : 'text-stone-600 hover:bg-stone-200');
+        }
+        for (var id in charts) { charts[id].$zoom = null; render(id); }
+      }
+      function paint(canvas, id) {
+        if (!canvas || canvas.dataset.charted || !data[id] || data[id].length < 2) return;
         canvas.dataset.charted = '1';
-        var unit = fmtUnit(unitFor[entityId]);
-        new Chart(canvas, {
+        var unit = fmtUnit(unitFor[id]);
+        var chart = new Chart(canvas, {
           type: 'line',
           data: {
-            labels: pts.map(function (p) { var d = parseTs(p.t); return d ? fmtLabel(d) : p.t; }),
+            labels: [],
             datasets: [{
               label: unit,
-              data: pts.map(function (p) { return p.v; }),
+              data: [],
               borderColor: '#4a7235',
               backgroundColor: 'rgba(74, 114, 53, 0.08)',
               fill: true,
@@ -118,6 +202,53 @@
             }
           }
         });
+        chart.$zoom = null;
+        charts[id] = chart;
+        render(id);
+
+        // --- zoom: drag to select a range, wheel to zoom about the cursor ---
+        var drag = null;
+        canvas.addEventListener('mousedown', function (e) {
+          var r = canvas.getBoundingClientRect();
+          drag = { x0: e.clientX - r.left, x1: e.clientX - r.left, moved: false };
+        });
+        canvas.addEventListener('mousemove', function (e) {
+          if (!drag) return;
+          var r = canvas.getBoundingClientRect();
+          drag.x1 = Math.max(0, Math.min(r.width, e.clientX - r.left));
+          if (Math.abs(drag.x1 - drag.x0) > 4) drag.moved = true;
+        });
+        window.addEventListener('mouseup', function () {
+          if (!drag) return;
+          var d = drag;
+          drag = null;
+          if (!d.moved || !charts[id]) return;
+          var xs = charts[id].scales.x;
+          var i0 = Math.max(0, Math.round(Math.min(xs.getValueForPixel(d.x0), xs.getValueForPixel(d.x1))));
+          var i1 = Math.min(data[id].length - 1, Math.round(Math.max(xs.getValueForPixel(d.x0), xs.getValueForPixel(d.x1))));
+          if (i1 <= i0) return;
+          var pts = data[id];
+          charts[id].$zoom = [parseTs(pts[i0].t).getTime(), parseTs(pts[i1].t).getTime()];
+          render(id);
+        });
+        canvas.addEventListener('wheel', function (e) {
+          e.preventDefault();
+          var chart = charts[id];
+          if (!chart) return;
+          var base = baseWindow(id);
+          if (!base) return;
+          var w = chart.$zoom || base;
+          var r = canvas.getBoundingClientRect();
+          var px = Math.max(0, Math.min(r.width, e.clientX - r.left));
+          var frac = chart.scales.x.getValueForPixel(px) / Math.max(1, data[id].length - 1);
+          var tc = w[0] + (w[1] - w[0]) * Math.max(0, Math.min(1, frac));
+          var f = e.deltaY > 0 ? 1.4 : 1 / 1.4;
+          var span = Math.max(2 * H, Math.min(base[1] - base[0], (w[1] - w[0]) * f));
+          var t0 = Math.max(base[0], Math.min(tc - (tc - w[0]) * (span / (w[1] - w[0])), base[1] - span));
+          var t1 = t0 + span;
+          chart.$zoom = (t0 === base[0] && t1 === base[1]) ? null : [t0, t1];
+          render(id);
+        }, { passive: false });
       }
       function paintAll() {
         for (var id in data) {
@@ -125,6 +256,18 @@
         }
       }
       paintAll();
+      var tfBtns = document.querySelectorAll('[data-tf]');
+      for (var i = 0; i < tfBtns.length; i++) {
+        (function (b) {
+          b.addEventListener('click', function () { setTimeframe(b.getAttribute('data-tf')); });
+        })(tfBtns[i]);
+      }
+      var resetBtn = document.getElementById('reset-zoom');
+      if (resetBtn) {
+        resetBtn.addEventListener('click', function () {
+          for (var id in charts) { charts[id].$zoom = null; render(id); }
+        });
+      }
       var observer = new MutationObserver(function (mutations) {
         for (var i = 0; i < mutations.length; i++) {
           var node = mutations[i].addedNodes;
@@ -158,13 +301,6 @@
         </div>
         {% if reptile.status != 'active' %}
         <span class="badge bg-stone-200 text-stone-600">{{ reptile.status }}</span>
-        {% endif %}
-        {% if user.role != 'viewer' and reptile.status == 'active' %}
-        <form method="post" action="/reptiles/{{ reptile.id }}/events" class="flex shrink-0 items-end gap-2">
-          <input type="hidden" name="event_type" value="water_change">
-          <input type="date" name="occurred_at" class="input text-xs" value="{{ today }}" max="{{ today }}" required>
-          <button type="submit" class="btn-secondary text-xs" title="Log a water change for {{ reptile.name }}">Water change</button>
-        </form>
         {% endif %}
       </li>
       {% endfor %}

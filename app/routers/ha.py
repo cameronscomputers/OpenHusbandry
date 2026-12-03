@@ -228,6 +228,7 @@ def ha_mapping_create(
     enclosure_id: str = Form(""),
     kind: str = Form("temperature"),
     unit: str = Form(""),
+    display_name: str = Form(""),
     min_value: str = Form(""),
     max_value: str = Form(""),
 ):
@@ -250,6 +251,7 @@ def ha_mapping_create(
         enclosure_id=_to_int(enclosure_id),
         kind=kind,
         unit=unit.strip() or None,
+        display_name=display_name.strip() or None,
         min_value=lo,
         max_value=hi,
         is_active=True,
@@ -272,6 +274,7 @@ def ha_mapping_update(
     enclosure_id: str = Form(""),
     kind: str = Form("temperature"),
     unit: str = Form(""),
+    display_name: str = Form(""),
     min_value: str = Form(""),
     max_value: str = Form(""),
     is_active: str = Form("on"),
@@ -293,6 +296,7 @@ def ha_mapping_update(
     mapping.enclosure_id = _to_int(enclosure_id)
     mapping.kind = kind
     mapping.unit = unit.strip() or None
+    mapping.display_name = display_name.strip() or None
     mapping.min_value = lo
     mapping.max_value = hi
     mapping.is_active = is_active == "on"

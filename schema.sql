@@ -173,8 +173,11 @@ CREATE TABLE ha_entity_mappings (
     id           INTEGER PRIMARY KEY,
     entity_id    TEXT NOT NULL UNIQUE,           -- sensor.rack1_top_temp
     enclosure_id INTEGER NOT NULL REFERENCES enclosures(id) ON DELETE CASCADE,
-    kind         TEXT NOT NULL CHECK (kind IN ('temperature','humidity')),
+    kind         TEXT NOT NULL CHECK (kind IN ('temperature','humidity','thermostat')),
     unit         TEXT,                           -- °C / %
+    display_name TEXT,                           -- label shown on tiles/charts (NULL = derived from entity_id)
+    min_value    REAL,                           -- alert threshold bounds
+    max_value    REAL,
     is_active    INTEGER NOT NULL DEFAULT 1,
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );

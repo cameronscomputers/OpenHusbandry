@@ -431,6 +431,7 @@ class HAEntityMapping(Base):
     )
     kind: Mapped[str] = mapped_column(Text)
     unit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    display_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     min_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
@@ -493,7 +494,7 @@ class HAHistory(Base):
     """Short cached window of HA sensor history (sparkline data, M6).
 
     One row per numeric state, written by the background history job over a
-    7-day window. Page loads read this table only — never HA directly. The
+    14-day window. Page loads read this table only — never HA directly. The
     full history stays in Home Assistant.
     """
 

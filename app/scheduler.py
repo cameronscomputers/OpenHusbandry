@@ -59,10 +59,12 @@ DEFAULT_POLL_INTERVAL_SECONDS = 120
 MIN_POLL_INTERVAL_SECONDS = 30
 NOTIFY_TITLE = "Reptile Keeper alert"
 
-# M6 history cache: 7-day sparkline window; each history cycle fetches at
-# most HISTORY_CHUNK_SIZE entities, starting from the oldest-stale ones, so
-# new sensors populate progressively within an hour (PLAN.md).
-HISTORY_WINDOW_DAYS = 7
+# M6 history cache: 14-day sparkline window (the enclosure detail chart
+# offers 24h/3d/7d/All timeframes plus zoom, so the cache keeps two weeks);
+# each history cycle fetches at most HISTORY_CHUNK_SIZE entities, starting
+# from the oldest-stale ones, so new sensors populate progressively within
+# an hour (PLAN.md).
+HISTORY_WINDOW_DAYS = 14
 HISTORY_CHUNK_SIZE = 20
 # Refetch overlap: incremental fetches start a little before the entity's
 # newest cached row so HA-side backfills/restarts are picked up; the upsert
@@ -488,7 +490,7 @@ def _ha_history_once(db: Session, ha: HASettings) -> dict:
             )
             rows += 1
 
-    # Drop rows that fell out of the 7-day window.
+    # Drop rows that fell out of the 14-day window.
     cutoff = window_start.strftime("%Y-%m-%dT%H:%M:%SZ")
     pruned = db.execute(
         sa_delete(HAHistory).where(HAHistory.started_at < cutoff)
@@ -503,7 +505,7 @@ def _ha_history_once(db: Session, ha: HASettings) -> dict:
 
 
 def _ha_history_job() -> None:
-    """Interval job: fill the 7-day history cache (never page-facing)."""
+    """Interval job: fill the 14-day history cache (never page-facing)."""
     try:
         with SessionLocal() as db:
             ha = db.get(HASettings, 1)

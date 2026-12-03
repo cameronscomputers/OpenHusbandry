@@ -10,7 +10,7 @@
 </head>
 <body class="min-h-full">
   <div class="mx-auto flex min-h-full max-w-5xl flex-col px-4 py-4 sm:px-6">
-    <header class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <header class="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
       <div class="flex items-center gap-3">
         <a href="/" class="text-lg font-bold text-scale-800">{{ settings.app_name }}</a>
         {% if user %}
@@ -18,25 +18,81 @@
         {% endif %}
       </div>
       {% if user %}
-      <nav class="flex flex-wrap items-center gap-1">
-        <a href="/" class="{{ 'nav-link-active' if request.url.path == '/' else 'nav-link' }}">Dashboard</a>
-        <a href="/enclosures" class="{{ 'nav-link-active' if request.url.path.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
-        <a href="/reptiles" class="{{ 'nav-link-active' if request.url.path.startswith('/reptiles') else 'nav-link' }}">Reptiles</a>
-        {% if user.role != 'viewer' %}
-        <a href="/bulk" class="{{ 'nav-link-active' if request.url.path == '/bulk' else 'nav-link' }}">Bulk care</a>
-        {% endif %}
-        <a href="/feeders" class="{{ 'nav-link-active' if request.url.path.startswith('/feeders') else 'nav-link' }}">Feeders</a>
-        <a href="/schedules" class="{{ 'nav-link-active' if request.url.path.startswith('/schedules') else 'nav-link' }}">Schedules</a>
-        <a href="/alerts" class="{{ 'nav-link-active' if request.url.path.startswith('/alerts') else 'nav-link' }}">Alerts</a>
-        <a href="/profile" class="nav-link">Profile</a>
-        {% if user.role == 'admin' %}
-        <a href="/admin/users" class="nav-link">Users</a>
-        <a href="/settings/ha" class="{{ 'nav-link-active' if request.url.path == '/settings/ha' else 'nav-link' }}">HA</a>
-        {% endif %}
-        <form method="post" action="/logout" class="inline">
-          <button type="submit" class="nav-link">Log out</button>
-        </form>
-      </nav>
+      {% set p = request.url.path %}
+      {% set care_active = p.startswith('/feeders') or p.startswith('/schedules') or (p == '/bulk' and user.role != 'viewer') %}
+      {% set settings_active = p.startswith('/settings') or p.startswith('/admin/users') or p == '/profile' %}
+      <div class="flex w-full items-center justify-between md:w-auto md:justify-end" x-data="{ mobile: false, care: false, settings: false }">
+        <nav class="hidden items-center gap-1 md:flex" aria-label="Main">
+          <a href="/" class="{{ 'nav-link-active' if p == '/' else 'nav-link' }}">Dashboard</a>
+          <a href="/enclosures" class="{{ 'nav-link-active' if p.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
+          <a href="/reptiles" class="{{ 'nav-link-active' if p.startswith('/reptiles') else 'nav-link' }}">Reptiles</a>
+          <a href="/alerts" class="{{ 'nav-link-active' if p.startswith('/alerts') else 'nav-link' }}">Alerts</a>
+          <div class="relative" @click.outside="care = false" @keydown.escape="care = false">
+            <button type="button" class="{{ 'nav-link-active' if care_active else 'nav-link' }}" @click="care = !care" :aria-expanded="care">
+              Care
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="ml-1 inline h-4 w-4" :class="care and 'rotate-180'" aria-hidden="true">
+                <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
+              </svg>
+            </button>
+            <div x-show="care" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200">
+              <a href="/feeders" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Feeders</a>
+              <a href="/schedules" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Schedules</a>
+              {% if user.role != 'viewer' %}
+              <a href="/bulk" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Bulk care</a>
+              {% endif %}
+            </div>
+          </div>
+          <div class="relative" @click.outside="settings = false" @keydown.escape="settings = false">
+            <button type="button" class="{{ 'nav-link-active' if settings_active else 'nav-link' }}" @click="settings = !settings" :aria-expanded="settings">
+              Settings
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="ml-1 inline h-4 w-4" :class="settings and 'rotate-180'" aria-hidden="true">
+                <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
+              </svg>
+            </button>
+            <div x-show="settings" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200">
+              <a href="/profile" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Profile</a>
+              {% if user.role == 'admin' %}
+              <a href="/settings/ha" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Home Assistant</a>
+              <a href="/admin/users" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Users</a>
+              {% endif %}
+            </div>
+          </div>
+          <form method="post" action="/logout" class="inline">
+            <button type="submit" class="nav-link">Log out</button>
+          </form>
+        </nav>
+        <button type="button" class="nav-link md:hidden" @click="mobile = !mobile" aria-label="Open menu" :aria-expanded="mobile">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" :class="mobile and 'hidden'" aria-hidden="true">
+            <path fill-rule="evenodd" d="M2 4.75A.75.75 0 012.75 4h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 4.75zM2 10a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 10zm0 5.25a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75a.75.75 0 01-.75-.75z" clip-rule="evenodd"/>
+          </svg>
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="hidden h-5 w-5" :class="mobile and 'block'" aria-hidden="true">
+            <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"/>
+          </svg>
+        </button>
+        <div x-show="mobile" x-transition class="absolute inset-x-0 top-full z-20 mt-2 rounded-lg bg-white p-2 shadow-lg ring-1 ring-stone-200 md:hidden">
+          <div class="flex flex-col gap-1">
+            <a href="/" @click="mobile = false" class="{{ 'nav-link-active' if p == '/' else 'nav-link' }}">Dashboard</a>
+            <a href="/enclosures" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
+            <a href="/reptiles" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/reptiles') else 'nav-link' }}">Reptiles</a>
+            <a href="/alerts" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/alerts') else 'nav-link' }}">Alerts</a>
+            <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Care</p>
+            <a href="/feeders" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/feeders') else 'nav-link' }}">Feeders</a>
+            <a href="/schedules" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/schedules') else 'nav-link' }}">Schedules</a>
+            {% if user.role != 'viewer' %}
+            <a href="/bulk" @click="mobile = false" class="{{ 'nav-link-active' if p == '/bulk' else 'nav-link' }}">Bulk care</a>
+            {% endif %}
+            <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Settings</p>
+            <a href="/profile" @click="mobile = false" class="{{ 'nav-link-active' if p == '/profile' else 'nav-link' }}">Profile</a>
+            {% if user.role == 'admin' %}
+            <a href="/settings/ha" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/ha' else 'nav-link' }}">Home Assistant</a>
+            <a href="/admin/users" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/admin/users') else 'nav-link' }}">Users</a>
+            {% endif %}
+            <form method="post" action="/logout" class="mt-1">
+              <button type="submit" class="nav-link w-full text-left">Log out</button>
+            </form>
+          </div>
+        </div>
+      </div>
       {% endif %}
     </header>
 

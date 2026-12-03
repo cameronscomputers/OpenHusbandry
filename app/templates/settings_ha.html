@@ -85,6 +85,11 @@
         <input type="text" id="mapping-unit" name="unit" class="input" placeholder="°C, %RH" autocomplete="off">
       </div>
       <div>
+        <label for="mapping-display-name" class="label">Display name (optional)</label>
+        <input type="text" id="mapping-display-name" name="display_name" class="input"
+               placeholder="e.g. Basking spot" autocomplete="off">
+      </div>
+      <div>
         <label for="mapping-min" class="label">Safe min (optional)</label>
         <input type="number" step="any" id="mapping-min" name="min_value" class="input" placeholder="e.g. 24.0">
       </div>
@@ -106,21 +111,24 @@
         <thead>
           <tr class="border-b border-stone-200 text-left text-xs uppercase tracking-wide text-stone-400">
             <th class="py-2 pr-3">Entity</th>
-            <th class="py-2 pr-3">Enclosure</th>
+            <th class="py-2 pr-3">Display name</th>
             <th class="py-2 pr-3">Latest</th>
             <th class="py-2 pr-3">Safe range</th>
-            <th class="py-2 pr-3">Active</th>
+            <th class="py-2 pr-3">Status</th>
+            <th class="py-2"></th>
           </tr>
         </thead>
         <tbody>
           {% for row in mapping_rows %}
-          <tr class="border-b border-stone-100 align-top">
-            <td class="py-3 pr-3">
+          <tr class="border-b border-stone-100 align-top" x-data="{ editing: false }">
+            <td class="py-3 pr-3" x-show="!editing">
               <div class="font-medium text-stone-800">{{ row.mapping.entity_id }}</div>
-              <div class="text-xs text-stone-400">{{ row.mapping.kind }}{% if row.mapping.unit %} · {{ row.mapping.unit }}{% endif %}</div>
+              <div class="text-xs text-stone-400">{{ row.enclosure_name }}</div>
             </td>
-            <td class="py-3 pr-3 text-stone-700">{{ row.enclosure_name }}</td>
-            <td class="py-3 pr-3 text-stone-700">
+            <td class="py-3 pr-3 text-stone-700" x-show="!editing">
+              {{ row.mapping.display_name or '—' }}
+            </td>
+            <td class="py-3 pr-3 text-stone-700" x-show="!editing">
               {% if row.cached %}
               <div>{{ row.cached.value if row.cached.value is not none else row.cached.state }}</div>
               <div class="text-xs text-stone-400">{{ row.cached.updated_at[:19].replace('T', ' ') }} UTC</div>
@@ -128,28 +136,81 @@
               <span class="text-stone-400">—</span>
               {% endif %}
             </td>
-            <td class="py-3 pr-3 text-stone-700">
+            <td class="py-3 pr-3 text-stone-700" x-show="!editing">
+              {% if row.mapping.min_value is not none or row.mapping.max_value is not none %}
               {{ row.mapping.min_value if row.mapping.min_value is not none else '—' }}
               –
-              {{ row.mapping.max_value if row.mapping.max_value is not none else '—' }}
+              {{ row.mapping.max_value if row.mapping.max_value is not none else '—' }}{% if row.mapping.unit %} {{ row.mapping.unit }}{% endif %}
+              {% else %}
+              <span class="text-stone-400">—</span>
+              {% endif %}
             </td>
-            <td class="py-3 pr-3">
-              <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}" class="flex items-center gap-2">
-                <input type="hidden" name="enclosure_id" value="{{ row.mapping.enclosure_id }}">
-                <input type="hidden" name="kind" value="{{ row.mapping.kind }}">
-                <input type="hidden" name="unit" value="{{ row.mapping.unit or '' }}">
-                <input type="hidden" name="min_value" value="{{ row.mapping.min_value if row.mapping.min_value is not none else '' }}">
-                <input type="hidden" name="max_value" value="{{ row.mapping.max_value if row.mapping.max_value is not none else '' }}">
-                <label class="inline-flex items-center gap-2 text-stone-600">
-                  <input type="checkbox" name="is_active" value="on" class="h-4 w-4 accent-scale-600"
-                         {% if row.mapping.is_active %}checked{% endif %}>
-                  active
-                </label>
-                <button type="submit" class="btn-secondary">Save</button>
-              </form>
-              <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}/delete" class="mt-2"
-                    onsubmit="return confirm('Remove this mapping?')">
-                <button type="submit" class="text-xs text-red-600 underline">Remove</button>
+            <td class="py-3 pr-3" x-show="!editing">
+              <span class="badge {% if row.mapping.is_active %}bg-green-100 text-green-800{% else %}bg-stone-100 text-stone-500{% endif %}">
+                {% if row.mapping.is_active %}Active{% else %}Inactive{% endif %}
+              </span>
+            </td>
+            <td class="py-3 text-right" x-show="!editing">
+              <div class="flex items-center justify-end gap-3">
+                <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="editing = true">Edit</button>
+                <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}/delete"
+                      onsubmit="return confirm('Remove this mapping?')">
+                  <button type="submit" class="text-xs text-red-600 underline">Remove</button>
+                </form>
+              </div>
+            </td>
+            <td class="py-3" colspan="6" x-show="editing">
+              <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}"
+                    class="grid grid-cols-2 items-end gap-2 sm:grid-cols-4">
+                <div>
+                  <label class="label" for="row-name-{{ row.mapping.id }}">Display name</label>
+                  <input type="text" id="row-name-{{ row.mapping.id }}" name="display_name" class="input"
+                         placeholder="e.g. Basking spot" value="{{ row.mapping.display_name or '' }}" autocomplete="off">
+                </div>
+                <div>
+                  <label class="label" for="row-enc-{{ row.mapping.id }}">Enclosure</label>
+                  <select id="row-enc-{{ row.mapping.id }}" name="enclosure_id" class="input" required>
+                    {% for e in enclosures %}
+                    <option value="{{ e.id }}" {% if e.id == row.mapping.enclosure_id %}selected{% endif %}>{{ e.name }}</option>
+                    {% else %}
+                    <option value="">— none —</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div>
+                  <label class="label" for="row-kind-{{ row.mapping.id }}">Kind</label>
+                  <select id="row-kind-{{ row.mapping.id }}" name="kind" class="input">
+                    <option value="temperature" {% if row.mapping.kind == 'temperature' %}selected{% endif %}>Temperature</option>
+                    <option value="humidity" {% if row.mapping.kind == 'humidity' %}selected{% endif %}>Humidity</option>
+                    <option value="thermostat" {% if row.mapping.kind == 'thermostat' %}selected{% endif %}>Thermostat</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="label" for="row-unit-{{ row.mapping.id }}">Unit</label>
+                  <input type="text" id="row-unit-{{ row.mapping.id }}" name="unit" class="input"
+                         placeholder="°C, %RH" value="{{ row.mapping.unit or '' }}" autocomplete="off">
+                </div>
+                <div>
+                  <label class="label" for="row-min-{{ row.mapping.id }}">Safe min</label>
+                  <input type="number" step="any" id="row-min-{{ row.mapping.id }}" name="min_value" class="input"
+                         placeholder="e.g. 24.0" value="{{ row.mapping.min_value if row.mapping.min_value is not none else '' }}">
+                </div>
+                <div>
+                  <label class="label" for="row-max-{{ row.mapping.id }}">Safe max</label>
+                  <input type="number" step="any" id="row-max-{{ row.mapping.id }}" name="max_value" class="input"
+                         placeholder="e.g. 32.0" value="{{ row.mapping.max_value if row.mapping.max_value is not none else '' }}">
+                </div>
+                <div class="flex items-center justify-between gap-2 sm:col-span-4">
+                  <label class="inline-flex items-center gap-2 text-stone-600">
+                    <input type="checkbox" name="is_active" value="on" class="h-4 w-4 accent-scale-600"
+                           {% if row.mapping.is_active %}checked{% endif %}>
+                    active
+                  </label>
+                  <div class="flex gap-2">
+                    <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="editing = false">Cancel</button>
+                    <button type="submit" class="btn-primary px-3 py-1.5 text-xs">Save</button>
+                  </div>
+                </div>
               </form>
             </td>
           </tr>
