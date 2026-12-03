@@ -14,6 +14,7 @@ Reptile Keeper — self-hosted, mobile-first reptile husbandry tracker. FastAPI 
 - `npm run build` — build Tailwind (`src/css/input.css` → `app/static/css/app.css`, gitignored, baked into image)
 - `npm run watch` — Tailwind watch while iterating on templates
 - Container startup runs `alembic upgrade head` then `uvicorn app.main:app --host 0.0.0.0 --port 8080` (non-root user `keeper`)
+- **Git**: always `git push` after committing — local `main` regularly runs ahead of `origin/main`, and pushed history is part of "done".
 
 > **Podman compose quirk**: `up --build` builds the new image but does **not** recreate an already-running container — it keeps serving the old image (stale routes, 404s on new endpoints). After building, always `podman compose down && podman compose up -d` (or pass `--force-recreate`). Related: the entrypoint is `sh -c` and doesn't forward signals, so `down` takes ~10s (SIGTERM ignored, then SIGKILL).
 
