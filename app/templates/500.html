@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Something went wrong · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto mt-14 w-full max-w-md text-center">
+  <p class="text-6xl font-bold text-stone-200">500</p>
+  <h1 class="mt-2 text-lg font-semibold text-stone-900">Something went wrong</h1>
+  <p class="mt-2 text-sm text-stone-500">
+    An unexpected error occurred. Your data is safe — if this keeps happening,
+    check the container logs (<code class="font-mono">podman logs</code>).
+  </p>
+  <div class="mt-6">
+    <a href="/" class="btn-primary">Back to dashboard</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,4 +1,7 @@
 """Auth + account management routes (login, register, /admin/users, /profile)."""
+import time
+from collections import defaultdict
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -26,6 +29,34 @@ router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
 ROLES = ("admin", "keeper", "viewer")
 
+# In-memory per-IP throttle on login attempts: at most _LOGIN_MAX_ATTEMPTS
+# failed logins per _LOGIN_WINDOW_SECONDS before the endpoint returns 429.
+# Deliberately simple — no shared store, so it resets on restart; good enough
+# to slow down casual brute-forcing of a self-hosted box.
+_LOGIN_WINDOW_SECONDS = 300
+_LOGIN_MAX_ATTEMPTS = 10
+_failed_logins: dict[str, list[float]] = defaultdict(list)
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _login_throttled(request: Request) -> bool:
+    ip = _client_ip(request)
+    now = time.monotonic()
+    _failed_logins[ip] = [t for t in _failed_logins[ip] if now - t < _LOGIN_WINDOW_SECONDS]
+    if not _failed_logins[ip]:
+        del _failed_logins[ip]
+    return len(_failed_logins[ip]) >= _LOGIN_MAX_ATTEMPTS
+
+
+def _record_failed_login(request: Request) -> None:
+    _failed_logins[_client_ip(request)].append(time.monotonic())
+
 
 def email_exists(db: Session, email: str) -> bool:
     return db.scalar(select(User).where(func.lower(User.email) == email)) is not None
@@ -47,8 +78,19 @@ def login(
     email: str = Form(...),
     password: str = Form(...),
 ):
+    if _login_throttled(request):
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            {
+                "settings": get_settings(),
+                "error": "Too many failed login attempts. Please try again in a few minutes.",
+            },
+            status_code=429,
+        )
     user = db.scalar(select(User).where(func.lower(User.email) == email.strip()))
     if user is None or not verify_password(user.password_hash, password):
+        _record_failed_login(request)
         return templates.TemplateResponse(
             request,
             "login.html",

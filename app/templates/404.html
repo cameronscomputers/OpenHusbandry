@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Page not found · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto mt-14 w-full max-w-md text-center">
+  <p class="text-6xl font-bold text-stone-200">404</p>
+  <h1 class="mt-2 text-lg font-semibold text-stone-900">Page not found</h1>
+  <p class="mt-2 text-sm text-stone-500">
+    That page doesn't exist — it may have been renamed, or the link is out of date.
+  </p>
+  <div class="mt-6">
+    <a href="/" class="btn-primary">Back to dashboard</a>
+  </div>
+</div>
+{% endblock %}

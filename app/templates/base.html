@@ -53,6 +53,7 @@
               <a href="/profile" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Profile</a>
               {% if user.role == 'admin' %}
               <a href="/settings/ha" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Home Assistant</a>
+              <a href="/settings/backup" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Backups</a>
               <a href="/admin/users" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Users</a>
               {% endif %}
             </div>
@@ -85,6 +86,7 @@
             <a href="/profile" @click="mobile = false" class="{{ 'nav-link-active' if p == '/profile' else 'nav-link' }}">Profile</a>
             {% if user.role == 'admin' %}
             <a href="/settings/ha" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/ha' else 'nav-link' }}">Home Assistant</a>
+            <a href="/settings/backup" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/backup' else 'nav-link' }}">Backups</a>
             <a href="/admin/users" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/admin/users') else 'nav-link' }}">Users</a>
             {% endif %}
             <form method="post" action="/logout" class="mt-1">

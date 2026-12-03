@@ -2,51 +2,226 @@
 {% block title %}Dashboard · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="space-y-6">
-  <div class="flex items-baseline justify-between">
-    <h1 class="text-xl font-semibold text-stone-900">Welcome back, {{ user.display_name }}</h1>
-    <span class="text-sm text-stone-500">{{ reptile_count }} active reptile{{ '' if reptile_count == 1 else 's' }}</span>
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-semibold text-stone-900">Welcome back, {{ user.display_name }}</h1>
+      <p class="mt-0.5 text-sm text-stone-500">
+        {{ today }} · {{ reptile_count }} active reptile{{ '' if reptile_count == 1 else 's' }}
+      </p>
+    </div>
+    {% if user.role != 'viewer' %}
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="/bulk" class="btn-secondary">Bulk care</a>
+      <a href="/feedings/new" class="btn-secondary">Log feeding</a>
+      <a href="/reptiles/new" class="btn-primary">Add reptile</a>
+    </div>
+    {% endif %}
   </div>
 
-  <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-    <div class="card p-4">
-      <p class="text-sm text-stone-500">Reptiles</p>
-      <p class="mt-1 text-3xl font-semibold text-stone-900">{{ reptile_count }}</p>
+  {% if open_alerts %}
+  <section class="card p-4">
+    <div class="flex items-center justify-between">
+      <h2 class="text-sm font-semibold text-stone-700">Open alerts ({{ open_alerts | length }})</h2>
+      <a href="/alerts" class="text-xs font-medium text-scale-700 hover:text-scale-900">View all</a>
     </div>
-    <div class="card p-4">
-      <p class="text-sm text-stone-500">Open alerts</p>
-      <p class="mt-1 text-3xl font-semibold text-stone-900">{{ open_alerts|length }}</p>
-    </div>
-    <div class="card p-4">
-      <p class="text-sm text-stone-500">Role</p>
-      <p class="mt-1 text-3xl font-semibold capitalize text-stone-900">{{ user.role }}</p>
-    </div>
-  </div>
-
-  <div class="card p-4">
-    <h2 class="text-sm font-semibold text-stone-700">Open alerts</h2>
-    {% if open_alerts %}
     <ul class="mt-3 space-y-2">
-      {% for alert in open_alerts %}
-      <li class="flex items-center gap-2 text-sm">
-        <span class="badge bg-amber-100 text-amber-800">{{ alert.kind }}</span>
-        <span class="text-stone-700">{{ alert.message }}</span>
+      {% for a in open_alerts %}
+      <li class="rounded-lg bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            {% if a.kind == 'missed_feeding' %}
+            <span class="badge bg-red-100 text-red-800">{{ a.kind | replace('_', ' ') }}</span>
+            {% elif a.kind == 'missed_task' %}
+            <span class="badge bg-amber-100 text-amber-800">{{ a.kind | replace('_', ' ') }}</span>
+            {% elif a.kind == 'low_stock' %}
+            <span class="badge bg-purple-100 text-purple-800">{{ a.kind | replace('_', ' ') }}</span>
+            {% else %}
+            <span class="badge bg-stone-200 text-stone-600">{{ a.kind | replace('_', ' ') }}</span>
+            {% endif %}
+            <span class="text-sm text-stone-700">{{ a.message }}</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs text-stone-400">since {{ a.created_at[:16].replace('T', ' ') }} UTC</span>
+            {% if user.role != 'viewer' %}
+            {% if a.reference_type == 'schedule' and a.reference_id in alert_schedules %}
+            <form method="post" action="/alerts/{{ a.id }}/snooze">
+              <button type="submit" class="btn-secondary !px-3 !py-1 text-xs">Snooze</button>
+            </form>
+            {% endif %}
+            <form method="post" action="/alerts/{{ a.id }}/resolve">
+              <button type="submit" class="btn-primary !px-3 !py-1 text-xs">Resolve</button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section class="card p-4">
+    <div class="flex items-center justify-between">
+      <h2 class="text-sm font-semibold text-stone-700">Due today &amp; overdue</h2>
+      <a href="/schedules" class="text-xs font-medium text-scale-700 hover:text-scale-900">All schedules</a>
+    </div>
+    {% if due_schedules %}
+    <ul class="mt-3 space-y-3">
+      {% for s in due_schedules %}
+      <li class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0 space-y-0.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-sm font-medium text-stone-900">{{ s.name }}</span>
+            <span class="badge bg-stone-100 text-stone-600">{{ kind_labels[s.kind] }}</span>
+            {% if s.overdue %}
+            <span class="badge bg-amber-100 text-amber-800">Overdue</span>
+            {% endif %}
+          </div>
+          <p class="text-xs text-stone-500">
+            {% if s.overdue %}
+            was due {{ s.next_due_at[:10] }}
+            {% else %}
+            due {{ s.next_due_at[:10] }}
+            {% endif %}
+            ·
+            {% if s.target_type == 'reptile' %}
+            <a href="/reptiles/{{ s.target_id }}" class="font-medium text-scale-700 hover:text-scale-900">{{ s.target_label }}</a>
+            {% else %}
+            <a href="/enclosures/{{ s.target_id }}" class="font-medium text-scale-700 hover:text-scale-900">{{ s.target_label }}</a>
+            {% endif %}
+          </p>
+        </div>
+        {% if user.role != 'viewer' %}
+        {% if s.kind == 'weighing' %}
+        <form method="post" action="/schedules/{{ s.id }}/done-weighing"
+              class="flex shrink-0 items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
+          <input type="number" name="grams" class="input w-24" min="0" step="any" required
+                 placeholder="grams" aria-label="Weight in grams for {{ s.name }}">
+          <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
+        </form>
+        {% else %}
+        <form method="post" action="/schedules/{{ s.id }}/done" class="shrink-0">
+          <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Mark done</button>
+        </form>
+        {% endif %}
+        {% endif %}
       </li>
       {% endfor %}
     </ul>
     {% else %}
-    <p class="mt-3 text-sm text-stone-500">All clear — nothing needs attention.</p>
+    <p class="mt-3 text-sm text-stone-500">Nothing due today — all caught up.</p>
     {% endif %}
-  </div>
+  </section>
 
-  <div class="card p-4">
-    <h2 class="text-sm font-semibold text-stone-700">Getting started</h2>
-    <p class="mt-2 text-sm text-stone-600">
-      Add your <a href="/enclosures" class="font-medium text-scale-700 hover:text-scale-900">enclosures</a> and
-      <a href="/reptiles" class="font-medium text-scale-700 hover:text-scale-900">reptiles</a> to get started —
-      feedings, weights, and schedules arrive in the next milestones.
-      Manage your account under <a href="/profile" class="font-medium text-scale-700 hover:text-scale-900">Profile</a>
-      {% if user.role == 'admin' %}and team members under <a href="/admin/users" class="font-medium text-scale-700 hover:text-scale-900">Users</a>{% endif %}.
-    </p>
+  <section>
+    <div class="flex items-center justify-between">
+      <h2 class="text-sm font-semibold text-stone-700">Enclosures</h2>
+      <a href="/enclosures" class="text-xs font-medium text-scale-700 hover:text-scale-900">View all</a>
+    </div>
+    {% if enclosure_cards %}
+    <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {% for card in enclosure_cards %}
+      <div class="card p-4">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <h3 class="text-base font-medium text-stone-900">
+              <a href="/enclosures/{{ card.id }}" class="hover:text-scale-900 hover:underline">{{ card.name }}</a>
+            </h3>
+            {% if card.location %}
+            <p class="text-xs text-stone-400">{{ card.location }}</p>
+            {% endif %}
+          </div>
+          {% if card.readings %}
+          <div class="flex shrink-0 flex-wrap justify-end gap-1.5">
+            {% for r in card.readings %}
+            {% if r.status == 'warn' %}
+            <span class="badge bg-amber-100 text-amber-800" title="{{ r.label }} is out of range">{{ r.label }}: {{ r.value }}{{ ' ' ~ r.unit if r.unit else '' }}</span>
+            {% else %}
+            <span class="badge bg-emerald-50 text-emerald-700">{{ r.label }}: {{ r.value }}{{ ' ' ~ r.unit if r.unit else '' }}</span>
+            {% endif %}
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
+        {% if card.reptiles %}
+        <ul class="mt-3 flex flex-wrap gap-1.5">
+          {% for r in card.reptiles %}
+          <li>
+            <a href="/reptiles/{{ r.id }}" class="badge bg-stone-100 text-stone-600 hover:bg-stone-200">{{ r.name }}</a>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="mt-3 text-xs text-stone-400">No reptiles housed</p>
+        {% endif %}
+        {% if not card.readings %}
+        <p class="mt-2 text-xs text-stone-400">No sensors</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="card mt-3 p-4">
+      <p class="text-sm text-stone-600">
+        No enclosures yet — add one to start tracking reptiles and room conditions.
+      </p>
+      {% if user.role != 'viewer' %}
+      <a href="/enclosures/new" class="btn-primary mt-4 inline-flex">Add enclosure</a>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+
+  <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
+    <section class="card p-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-stone-700">Feeder stock</h2>
+        <a href="/feeders" class="text-xs font-medium text-scale-700 hover:text-scale-900">Manage</a>
+      </div>
+      {% if low_stock %}
+      <ul class="mt-3 space-y-2">
+        {% for item_name, size_name, quantity, low_stock_at in low_stock %}
+        <li class="flex items-center justify-between gap-2 text-sm">
+          <span class="min-w-0 truncate text-stone-700">
+            {{ item_name }} — <span class="text-stone-500">{{ size_name }}</span>
+          </span>
+          <span class="badge shrink-0 bg-purple-100 text-purple-800">{{ quantity }} left (low at {{ low_stock_at }})</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="mt-3 text-sm text-stone-500">All feeder stock is above its low-stock threshold.</p>
+      {% endif %}
+    </section>
+
+    <section class="card p-4">
+      <h2 class="text-sm font-semibold text-stone-700">Recent activity</h2>
+      {% if feedings or events %}
+      <ul class="mt-3 space-y-2">
+        {% for f in feedings %}
+        <li class="flex items-baseline justify-between gap-2 text-sm">
+          <span class="min-w-0 truncate text-stone-700">
+            Fed <a href="/reptiles/{{ f.reptile_id }}" class="font-medium text-scale-700 hover:text-scale-900">{{ f.reptile_name }}</a>
+            {{ f.count }} × {{ f.feeder_size.item.name if f.feeder_size else 'food' }}
+            {% if f.accepted == 'refused' %}· refused{% endif %}
+          </span>
+          <span class="shrink-0 text-xs text-stone-400">{{ f.fed_at[:16].replace('T', ' ') }} UTC</span>
+        </li>
+        {% endfor %}
+        {% for e in events %}
+        <li class="flex items-baseline justify-between gap-2 text-sm">
+          <span class="min-w-0 truncate text-stone-700">
+            {{ event_labels[e.event_type] }} —
+            <a href="/reptiles/{{ e.reptile_id }}" class="font-medium text-scale-700 hover:text-scale-900">{{ e.reptile_name }}</a>
+          </span>
+          <span class="shrink-0 text-xs text-stone-400">{{ e.occurred_at[:16].replace('T', ' ') }} UTC</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="mt-3 text-sm text-stone-500">No feedings or care events logged in the last 7 days.</p>
+      {% endif %}
+    </section>
   </div>
 </div>
 {% endblock %}

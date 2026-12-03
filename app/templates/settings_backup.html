@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Backups · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <h1 class="text-xl font-semibold text-stone-900">Backups</h1>
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Current state</h2>
+    <dl class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="rounded-lg bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
+        <dt class="text-xs font-medium text-stone-400">Database (keeper.db)</dt>
+        <dd class="mt-0.5 text-sm text-stone-800">{{ db_human }}</dd>
+      </div>
+      <div class="rounded-lg bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
+        <dt class="text-xs font-medium text-stone-400">Photos ({{ photo_count }} file{{ '' if photo_count == 1 else 's' }})</dt>
+        <dd class="mt-0.5 text-sm text-stone-800">{{ photo_bytes }}</dd>
+      </div>
+    </dl>
+    <p class="mt-3 text-xs text-stone-500">
+      All app state lives in the <code class="font-mono">data/</code> directory (mounted at
+      <code class="font-mono">/data</code> in the container). A backup is a read-only snapshot —
+      downloading never locks or modifies the live database.
+    </p>
+  </div>
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Download a backup</h2>
+    <p class="mt-1 text-sm text-stone-500">
+      Each download is a fresh, consistent point-in-time snapshot taken with SQLite
+      <code class="font-mono">VACUUM INTO</code> (WAL-safe — the app keeps serving while it runs).
+    </p>
+    <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div class="rounded-lg bg-stone-50 p-3 ring-1 ring-stone-200">
+        <h3 class="text-sm font-medium text-stone-800">Database only</h3>
+        <p class="mt-1 text-xs text-stone-500">
+          A standalone <code class="font-mono">.db</code> snapshot of
+          <code class="font-mono">keeper.db</code>. Use when you only need the data.
+        </p>
+        <a href="/settings/backup/download?format=db" class="btn-primary mt-3">Download .db</a>
+      </div>
+      <div class="rounded-lg bg-stone-50 p-3 ring-1 ring-stone-200">
+        <h3 class="text-sm font-medium text-stone-800">Full backup</h3>
+        <p class="mt-1 text-xs text-stone-500">
+          A <code class="font-mono">.zip</code> with the database snapshot plus every file in
+          <code class="font-mono">photos/</code> and the Home Assistant encryption key (when
+          present) — a complete copy of all app state.
+        </p>
+        <a href="/settings/backup/download?format=zip" class="btn-primary mt-3">Download .zip</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Restoring</h2>
+    <ol class="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-stone-600">
+      <li>Stop the app (<code class="font-mono">podman compose down</code>).</li>
+      <li>
+        For a <code class="font-mono">.zip</code>: replace the whole
+        <code class="font-mono">data/</code> directory with the extracted contents.
+        For a <code class="font-mono">.db</code>: copy it over
+        <code class="font-mono">data/keeper.db</code> (and any
+        <code class="font-mono">-wal</code>/<code class="font-mono">-shm</code> sidecars) first.
+      </li>
+      <li>Start the app again (<code class="font-mono">podman compose up -d</code>).</li>
+    </ol>
+    <p class="mt-3 text-xs text-stone-500">
+      Keep a backup somewhere outside the app volume — if the host disk dies, a backup that
+      lives in the same <code class="font-mono">data/</code> directory is gone with it.
+    </p>
+  </div>
+</div>
+{% endblock %}
