@@ -38,7 +38,7 @@
               <a href="/feeders" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Feeders</a>
               <a href="/schedules" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Schedules</a>
               {% if user.role != 'viewer' %}
-              <a href="/bulk" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Bulk care</a>
+              <a href="/bulk" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Quick actions</a>
               {% endif %}
             </div>
           </div>
@@ -80,7 +80,7 @@
             <a href="/feeders" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/feeders') else 'nav-link' }}">Feeders</a>
             <a href="/schedules" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/schedules') else 'nav-link' }}">Schedules</a>
             {% if user.role != 'viewer' %}
-            <a href="/bulk" @click="mobile = false" class="{{ 'nav-link-active' if p == '/bulk' else 'nav-link' }}">Bulk care</a>
+            <a href="/bulk" @click="mobile = false" class="{{ 'nav-link-active' if p == '/bulk' else 'nav-link' }}">Quick actions</a>
             {% endif %}
             <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Settings</p>
             <a href="/profile" @click="mobile = false" class="{{ 'nav-link-active' if p == '/profile' else 'nav-link' }}">Profile</a>

@@ -1,16 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Bulk care · {{ settings.app_name }}{% endblock %}
+{% block title %}Quick actions · {{ settings.app_name }}{% endblock %}
 {% block content %}
+<script>
+  window.bulkReptiles = {{ reptiles | tojson }};
+</script>
 <div class="space-y-6" x-data="{
-  reptiles: {{ reptiles | tojson }},
+  reptiles: window.bulkReptiles,
   enclosure: 'all',
   species: 'all',
   task: 'water_change',
   visible(r) {
     let okEnclosure;
     if (this.enclosure === 'all') okEnclosure = true;
-    else if (this.enclosure === 'none') okEnclosure = r.enclosureId === null;
-    else okEnclosure = String(r.enclosureId) === String(this.enclosure);
+    else if (this.enclosure === 'none') okEnclosure = r.enclosure_id === null;
+    else okEnclosure = String(r.enclosure_id) === String(this.enclosure);
     const okSpecies = this.species === 'all' || r.species === this.species;
     return okEnclosure && okSpecies;
   },
@@ -28,13 +31,13 @@
   }
 }">
   <div>
-    <p class="text-xs uppercase tracking-wide text-stone-400">Bulk care</p>
+    <p class="text-xs uppercase tracking-wide text-stone-400">Quick actions</p>
     <h1 class="text-xl font-semibold text-stone-900">Apply one task to many reptiles</h1>
   </div>
 
   {% if not reptiles %}
   <div class="card p-8 text-center">
-    <p class="text-sm text-stone-500">No active reptiles yet. Add a reptile before using bulk care.</p>
+    <p class="text-sm text-stone-500">No active reptiles yet. Add a reptile before using quick actions.</p>
   </div>
   {% else %}
   <form method="post" action="/bulk" class="space-y-6">
@@ -62,7 +65,7 @@
 
       <ul class="divide-y divide-stone-100">
         {% for reptile in reptiles %}
-        <li x-show="visible({ id: {{ reptile.id }}, species: {{ reptile.species | tojson }}, enclosureId: {{ reptile.enclosure_id | tojson }} })">
+        <li x-show="visible(window.bulkReptiles[{{ loop.index0 }}])">
           <label class="flex cursor-pointer items-center gap-3 py-2">
             <input type="checkbox" class="reptile-check h-4 w-4 rounded border-stone-300"
                    id="bulk-chk-{{ reptile.id }}" name="reptile_ids" value="{{ reptile.id }}">

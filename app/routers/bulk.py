@@ -251,7 +251,7 @@ def _apply_feeding(
             count=n,
             accepted="accepted",
             feed_type=feed_type,
-            notes=notes or "Bulk feeding (applied from the bulk care page).",
+            notes=notes or "Feeding (applied from the quick actions page).",
             user_id=user.id,
             fed_at=fed_at_utc,
         )

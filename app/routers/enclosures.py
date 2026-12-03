@@ -117,6 +117,10 @@ def _ha_sparklines(db: Session, enclosure: Enclosure) -> dict[str, list[dict]]:
     Read from ``ha_history`` (the background job's output) only — page loads
     never call HA. Points are averaged into 10-minute buckets (see
     ``SPARKLINE_BUCKET_SECONDS``). Empty mappings get an empty list.
+
+    No point is invented between readings: while an entity is
+    unknown/unavailable the writer logs nothing, so the chart's x-axis (a
+    linear time scale) simply runs on with a visible gap.
     """
     points: dict[str, list[dict]] = {}
     for m in enclosure.ha_mappings:
@@ -140,16 +144,6 @@ def _ha_sparklines(db: Session, enclosure: Enclosure) -> dict[str, list[dict]]:
             }
             for bucket, vals in sorted(buckets.items())
         ]
-        # Carry the latest value forward to "now" so the line reaches the right
-        # edge of the chart window instead of stopping at the last reading.
-        if pts:
-            pts.append(
-                {
-                    "t": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
-                    + "Z",
-                    "v": pts[-1]["v"],
-                }
-            )
         points[m.entity_id] = pts
     return points
 
