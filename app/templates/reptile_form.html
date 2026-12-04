@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/share_controls.html" import share_controls %}
 {% block title %}{{ 'Edit reptile' if reptile else 'New reptile' }} · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="mx-auto w-full max-w-lg space-y-6">
@@ -54,6 +55,7 @@
           <label for="status" class="label">Status</label>
           <select id="status" name="status" class="input">
             <option value="active" {% if reptile and reptile.status == 'active' %}selected{% endif %}>Active</option>
+            <option value="sold" {% if reptile and reptile.status == 'sold' %}selected{% endif %}>Sold</option>
             <option value="deceased" {% if reptile and reptile.status == 'deceased' %}selected{% endif %}>Deceased</option>
           </select>
         </div>
@@ -86,5 +88,11 @@
       </div>
     </form>
   </div>
+
+  {% if reptile %}
+  <div class="card p-5">
+    {{ share_controls(shares, other_users, can_manage_shares, owner_name, '/reptiles/' ~ reptile.id ~ '/share', '/reptiles/' ~ reptile.id ~ '/unshare') }}
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

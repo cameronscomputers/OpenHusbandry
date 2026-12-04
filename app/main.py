@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .auth import (
@@ -39,6 +39,7 @@ from .models import (
     User,
     utcnow,
 )
+from .scoping import visible_ids
 from .timeutil import local_today, local_tz
 from . import scheduler
 from .routers import alerts as alerts_router
@@ -201,9 +202,17 @@ def home(
     request: Request,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
+    all_keepers: bool = False,
 ):
     if user is None:
         return home_redirect()
+
+    # Per-keeper scoping: every widget below is limited to the resources the
+    # user owns or is shared with (admins with "All Keepers" see everything —
+    # a ``None`` id set means no restriction).
+    reptile_ids = visible_ids(db, user, Reptile, "reptile", all_keepers)
+    enclosure_ids = visible_ids(db, user, Enclosure, "enclosure", all_keepers)
+    feeder_ids = visible_ids(db, user, FeederItem, "feeder", all_keepers)
 
     now = utcnow()
     today = local_today()
@@ -214,12 +223,23 @@ def home(
         .astimezone(timezone.utc)
     )
 
-    open_alerts = db.scalars(
-        select(Alert).where(Alert.resolved_at.is_(None)).order_by(Alert.created_at.desc())
-    ).all()
-    reptile_count = db.scalar(
+    open_alerts = [
+        a
+        for a in db.scalars(
+            select(Alert)
+            .where(Alert.resolved_at.is_(None))
+            .order_by(Alert.created_at.desc())
+        )
+        if alerts_router._alert_visible(
+            db, user, a, {"reptile": reptile_ids, "enclosure": enclosure_ids, "feeder": feeder_ids}
+        )
+    ]
+    reptile_count_query = (
         select(func.count()).select_from(Reptile).where(Reptile.status == "active")
     )
+    if reptile_ids is not None:
+        reptile_count_query = reptile_count_query.where(Reptile.id.in_(reptile_ids or [-1]))
+    reptile_count = db.scalar(reptile_count_query)
 
     # Schedule-backed alerts only: snooze advances the due date, so it is only
     # offered while the schedule is still active (same rule as the alerts
@@ -238,7 +258,7 @@ def home(
 
     # Tasks due today or overdue: active schedules due on/before end of local
     # today (same text-comparison semantics as the scheduler's overdue check).
-    due_schedules = db.scalars(
+    due_schedule_query = (
         select(Schedule)
         .where(
             Schedule.is_active.is_(True),
@@ -247,7 +267,22 @@ def home(
             <= end_of_today.strftime("%Y-%m-%dT%H:%M:%S") + ".000Z",
         )
         .order_by(Schedule.next_due_at)
-    ).all()
+    )
+    if reptile_ids is not None or enclosure_ids is not None:
+        # A schedule is shown when its target reptile or enclosure is.
+        clauses = []
+        if reptile_ids is not None:
+            clauses.append(
+                (Schedule.target_type == "reptile")
+                & Schedule.target_id.in_(reptile_ids or [-1])
+            )
+        if enclosure_ids is not None:
+            clauses.append(
+                (Schedule.target_type == "enclosure")
+                & Schedule.target_id.in_(enclosure_ids or [-1])
+            )
+        due_schedule_query = due_schedule_query.where(or_(*clauses))
+    due_schedules = db.scalars(due_schedule_query).all()
     reptile_names = dict(
         db.execute(select(Reptile.id, Reptile.name).where(Reptile.status == "active")).all()
     )
@@ -260,47 +295,63 @@ def home(
             else enclosure_names.get(s.target_id)
         ) or "Unknown target"
 
+    enclosure_query = select(Enclosure).order_by(Enclosure.name)
+    if enclosure_ids is not None:
+        enclosure_query = enclosure_query.where(Enclosure.id.in_(enclosure_ids or [-1]))
+    enclosure_readings = _enclosure_readings(db)
     enclosure_cards = []
-    for enc in db.scalars(select(Enclosure).order_by(Enclosure.name)).all():
-        reptiles = db.scalars(
+    for enc in db.scalars(enclosure_query).all():
+        reptile_query = (
             select(Reptile)
             .where(Reptile.enclosure_id == enc.id, Reptile.status == "active")
             .order_by(Reptile.name)
-        ).all()
+        )
+        if reptile_ids is not None:
+            reptile_query = reptile_query.where(Reptile.id.in_(reptile_ids or [-1]))
+        reptiles = db.scalars(reptile_query).all()
         enclosure_cards.append(
             {
                 "id": enc.id,
                 "name": enc.name,
                 "location": enc.location,
                 "reptiles": reptiles,
-                "readings": _enclosure_readings(db).get(enc.id, []),
+                "readings": enclosure_readings.get(enc.id, []),
             }
         )
 
-    low_stock = db.execute(
+    low_stock_query = (
         select(FeederItem.name, FeederSize.name, FeederStock.quantity, FeederStock.low_stock_at)
         .join(FeederSize, FeederSize.feeder_item_id == FeederItem.id)
         .join(FeederStock, FeederStock.feeder_size_id == FeederSize.id)
         .where(FeederStock.quantity <= FeederStock.low_stock_at)
         .order_by(FeederItem.name, FeederSize.name)
-    ).all()
+    )
+    if feeder_ids is not None:
+        low_stock_query = low_stock_query.where(FeederItem.id.in_(feeder_ids or [-1]))
+    low_stock = db.execute(low_stock_query).all()
 
-    feedings = db.scalars(
+    feeding_query = (
         select(Feeding)
         .where(Feeding.fed_at >= (end_of_today - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S"))
         .order_by(Feeding.fed_at.desc())
         .limit(8)
-    ).all()
+    )
+    if reptile_ids is not None:
+        feeding_query = feeding_query.where(Feeding.reptile_id.in_(reptile_ids or [-1]))
+    feedings = db.scalars(feeding_query).all()
     for f in feedings:
         f.reptile_name = reptile_names.get(f.reptile_id, "Unknown reptile")
 
     event_types = ["cleaning", "water_change", "shed_complete", "vet", "medication"]
-    events = db.scalars(
+    event_query = (
         select(Event)
         .where(Event.event_type.in_(event_types))
         .order_by(Event.occurred_at.desc())
         .limit(8)
-    ).all()
+    )
+    if reptile_ids is not None:
+        event_query = event_query.where(Event.reptile_id.in_(reptile_ids or [-1]))
+    events = db.scalars(event_query).all()
     for e in events:
         e.reptile_name = reptile_names.get(e.reptile_id, "Unknown reptile")
 
@@ -322,6 +373,8 @@ def home(
             "feedings": feedings,
             "events": events,
             "today": today,
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
         },
     )
     if request.cookies.get(FLASH_COOKIE):

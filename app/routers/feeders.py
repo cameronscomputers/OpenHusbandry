@@ -22,7 +22,17 @@ from ..auth import (
 )
 from ..config import get_settings
 from ..database import get_db
-from ..models import Alert, FeederItem, FeederSize, FeederStock, StockMovement, User, utcnow
+from ..models import (
+    Alert,
+    FeederItem,
+    FeederSize,
+    FeederStock,
+    ResourceShare,
+    StockMovement,
+    User,
+    utcnow,
+)
+from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -50,6 +60,35 @@ def _get_size_or_none(db: Session, size_id: int) -> FeederSize | None:
     if size is None or size.item is None or not size.item.is_active:
         return None
     return size
+
+
+def _share_context(db: Session, user: User, item: FeederItem) -> dict:
+    """Context for the share controls on the feeder list page.
+
+    Owners, admins and ``edit``-shared users may manage shares; everyone
+    who can view the feeder sees the current share list.
+    """
+    can = can_edit(db, user, item)
+    shares = (
+        db.scalars(
+            select(ResourceShare).where(
+                ResourceShare.resource_type == "feeder",
+                ResourceShare.resource_id == item.id,
+            )
+        ).all()
+        if can_view(db, user, item)
+        else []
+    )
+    return {
+        "shares": shares,
+        "other_users": (
+            db.scalars(select(User).where(User.id != user.id).order_by(User.display_name)).all()
+            if can and can_manage(user)
+            else []
+        ),
+        "can_manage_shares": can and can_manage(user),
+        "owner_name": owner_display_name(db, user, item),
+    }
 
 
 def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
@@ -154,15 +193,32 @@ def _apply_adjustment(
 @router.get("/feeders")
 def feeder_list(
     request: Request,
+    location: str = "",
+    all_keepers: bool = False,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
 ):
     if user is None:
         return _login_redirect()
-    items = db.scalars(select(FeederItem).order_by(FeederItem.name)).all()
-    recent_movements = db.scalars(
-        select(StockMovement).order_by(StockMovement.created_at.desc()).limit(25)
-    ).all()
+    q = select(FeederItem)
+    scope = scoped_filter(FeederItem, user, db, "feeder", all_keepers)
+    if scope is not None:
+        q = q.where(scope)
+    items = db.scalars(q.order_by(FeederItem.name)).all()
+    all_locations = sorted({i.storage_location for i in items if i.storage_location})
+    if location:
+        items = [i for i in items if i.storage_location == location]
+    size_ids = [size.id for item in items for size in item.sizes]
+    recent_movements = (
+        db.scalars(
+            select(StockMovement)
+            .where(StockMovement.feeder_size_id.in_(size_ids))
+            .order_by(StockMovement.created_at.desc())
+            .limit(25)
+        ).all()
+        if size_ids
+        else []
+    )
     return _render(
         request,
         "feeders.html",
@@ -174,6 +230,11 @@ def feeder_list(
             "adjust_kinds": ADJUST_KINDS,
             "adjust_labels": ADJUST_LABELS,
             "recent_movements": recent_movements,
+            "share_contexts": {item.id: _share_context(db, user, item) for item in items},
+            "all_locations": all_locations,
+            "location": location,
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
         },
     )
 
@@ -187,13 +248,21 @@ def feeder_create(
     user: User = Depends(require_writer),
     name: str = Form(""),
     category: str = Form("other"),
+    storage_location: str = Form(""),
 ):
     name = name.strip()
     if not name:
         return flash_redirect("/feeders", "Feeder name is required.")
     if category not in CATEGORIES:
         category = "other"
-    db.add(FeederItem(name=name, category=category))
+    db.add(
+        FeederItem(
+            name=name,
+            category=category,
+            storage_location=storage_location.strip() or None,
+            owner_id=user.id,
+        )
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -210,9 +279,10 @@ def feeder_update(
     name: str = Form(""),
     category: str = Form("other"),
     is_active: bool = Form(True),
+    storage_location: str = Form(""),
 ):
     item = db.get(FeederItem, item_id)
-    if item is None:
+    if item is None or not can_edit(db, user, item):
         return flash_redirect("/feeders", "Feeder not found.")
     name = name.strip()
     if not name:
@@ -222,6 +292,7 @@ def feeder_update(
     item.name = name
     item.category = category
     item.is_active = is_active
+    item.storage_location = storage_location.strip() or None
     try:
         db.commit()
     except IntegrityError:
@@ -236,8 +307,13 @@ def feeder_delete(
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
 ):
+    """Hard delete: removes the item, its sizes, stock, and ledger rows.
+
+    Gated to owners and admins: other keepers can't delete someone else's
+    feeder, and viewers are read-only.
+    """
     item = db.get(FeederItem, item_id)
-    if item is None:
+    if item is None or (item.owner_id != user.id and user.role != "admin"):
         return flash_redirect("/feeders", "Feeder not found.")
     name = item.name
     # Collect size ids before the cascade removes them, then resolve any
@@ -260,7 +336,7 @@ def feeder_size_create(
     low_stock_at: str = Form("5"),
 ):
     item = db.get(FeederItem, item_id)
-    if item is None:
+    if item is None or not can_edit(db, user, item):
         return flash_redirect("/feeders", "Feeder not found.")
     name = name.strip()
     if not name:
@@ -293,9 +369,10 @@ def feeder_size_delete(
     user: User = Depends(require_writer),
 ):
     size = db.get(FeederSize, size_id)
-    if size is None:
+    item = size.item if size is not None else None
+    if size is None or item is None or not can_edit(db, user, item):
         return flash_redirect("/feeders", "Feeder size not found.")
-    item, name = size.item, size.name
+    name = size.name
     # Resolve this size's open low-stock alert before the cascade removes it.
     _clear_size_alerts(db, [size.id])
     db.delete(size)  # cascades to stock row and ledger rows
@@ -316,7 +393,7 @@ def feeder_stock_adjust(
     note: str = Form(""),
 ):
     size = _get_size_or_none(db, size_id)
-    if size is None:
+    if size is None or not can_edit(db, user, size.item):
         return flash_redirect("/feeders", "Feeder size not found.")
     stock = size.stock
     if stock is None:  # defensive; stock rows are created with each size
@@ -338,3 +415,82 @@ def feeder_stock_adjust(
         "/feeders",
         f"{item.name} — {size.name}: {label} {abs(quantity_int)}, now {stock.quantity} in stock.",
     )
+
+
+# ---------- Sharing ----------
+
+
+@router.post("/feeders/{item_id}/share")
+def feeder_share(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    user_id: int = Form(...),
+    permission: str = Form("view"),
+):
+    if user is None:
+        return _login_redirect()
+    if permission not in ("view", "edit"):
+        permission = "view"
+    item = db.get(FeederItem, item_id)
+    if item is None or not can_view(db, user, item):
+        return flash_redirect("/feeders", "Feeder not found.")
+    if not can_edit(db, user, item) or not can_manage(user):
+        return flash_redirect("/feeders", "Only the owner or an admin can manage shares.")
+    target = db.get(User, user_id)
+    if target is None:
+        return flash_redirect("/feeders", "Unknown user.")
+    if target.id == item.owner_id:
+        return flash_redirect(f"/feeders", f"{target.display_name} already owns this feeder.")
+    existing = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "feeder",
+            ResourceShare.resource_id == item.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if existing:
+        existing.permission = permission
+        message = f"Updated share: {target.display_name} can now {permission} this feeder."
+    else:
+        db.add(
+            ResourceShare(
+                resource_type="feeder",
+                resource_id=item.id,
+                shared_with_user_id=user_id,
+                permission=permission,
+            )
+        )
+        message = f"Shared with {target.display_name} ({permission})."
+    db.commit()
+    return flash_redirect("/feeders", message)
+
+
+@router.post("/feeders/{item_id}/unshare")
+def feeder_unshare(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    user_id: int = Form(...),
+):
+    if user is None:
+        return _login_redirect()
+    item = db.get(FeederItem, item_id)
+    if item is None or not can_view(db, user, item):
+        return flash_redirect("/feeders", "Feeder not found.")
+    if not can_edit(db, user, item) or not can_manage(user):
+        return flash_redirect("/feeders", "Only the owner or an admin can manage shares.")
+    share = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "feeder",
+            ResourceShare.resource_id == item.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if share is not None:
+        db.delete(share)
+        db.commit()
+        message = "Share removed."
+    else:
+        message = "No share to remove."
+    return flash_redirect("/feeders", message)

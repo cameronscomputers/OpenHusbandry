@@ -16,6 +16,23 @@
         {% if user %}
         <span class="badge bg-stone-200 capitalize text-stone-700">{{ user.role }}</span>
         {% endif %}
+        {% if user and can_all_keepers %}
+        {# Admin "All Keepers" toggle: flips the all_keepers query param on the
+           current page (per-request state, nothing stored). #}
+        {% set q = request.url.query or '' %}
+        {% if all_keepers %}
+          {# Jinja2 has no `contains` test; loop to drop any all_keepers=* param. #}
+          {% set toggle_qs = [] %}
+          {% for part in q.split('&') %}{% if not part.startswith('all_keepers=') %}{% set _ = toggle_qs.append(part) %}{% endif %}{% endfor %}
+          {% set toggle_qs = toggle_qs | join('&') %}
+        {% else %}
+          {% set toggle_qs = (q ~ '&' if q else '') ~ 'all_keepers=1' %}
+        {% endif %}
+        <a href="{{ request.url.path }}{{ '?' ~ toggle_qs if toggle_qs else '' }}"
+           class="badge cursor-pointer capitalize {{ 'bg-scale-600 text-white' if all_keepers else 'bg-stone-200 text-stone-600 hover:bg-stone-300' }}">
+          All keepers: {{ 'on' if all_keepers else 'off' }}
+        </a>
+        {% endif %}
       </div>
       {% if user %}
       {% set p = request.url.path %}

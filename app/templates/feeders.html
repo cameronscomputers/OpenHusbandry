@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/share_controls.html" import share_controls %}
 {% block title %}Feeders · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="space-y-6" x-data="{ showNew: false }">
@@ -9,6 +10,26 @@
             x-text="showNew ? 'Cancel' : 'New feeder'">New feeder</button>
     {% endif %}
   </div>
+
+  {% if all_locations %}
+  <div class="card p-4">
+    <form method="get" action="/feeders" class="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <div>
+        <label for="location" class="label">Location</label>
+        <select id="location" name="location" class="input">
+          <option value="">All locations</option>
+          {% for loc in all_locations %}
+          <option value="{{ loc }}" {% if loc == location %}selected{% endif %}>{{ loc }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn-secondary">Filter</button>
+      {% if location %}
+      <a href="/feeders" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
+      {% endif %}
+    </form>
+  </div>
+  {% endif %}
 
   <template x-if="showNew">
     <div class="card p-4">
@@ -24,6 +45,10 @@
             <option value="{{ c }}" {% if c == 'other' %}selected{% endif %}>{{ c | capitalize }}</option>
             {% endfor %}
           </select>
+        </div>
+        <div class="flex-1">
+          <label for="new-feeder-location" class="label">Storage location</label>
+          <input type="text" id="new-feeder-location" name="storage_location" class="input" placeholder="e.g. Fridge, Basement" autocomplete="off">
         </div>
         <button type="submit" class="btn-primary">Create</button>
       </form>
@@ -75,6 +100,10 @@
               <option value="{{ c }}" {% if c == item.category %}selected{% endif %}>{{ c | capitalize }}</option>
               {% endfor %}
             </select>
+          </div>
+          <div class="flex-1">
+            <label for="edit-location-{{ item.id }}" class="label">Storage location</label>
+            <input type="text" id="edit-location-{{ item.id }}" name="storage_location" value="{{ item.storage_location or '' }}" class="input" placeholder="e.g. Fridge, Basement" autocomplete="off">
           </div>
           <label class="flex items-center gap-2 pb-2 text-sm text-stone-700">
             <input type="hidden" name="is_active" value="off">
@@ -143,6 +172,11 @@
           </form>
         </template>
         {% endif %}
+      </div>
+
+      <div class="mt-4 border-t border-stone-200 pt-4">
+        {% set sc = share_contexts[item.id] %}
+        {{ share_controls(sc.shares, sc.other_users, sc.can_manage_shares, sc.owner_name, '/feeders/' ~ item.id ~ '/share', '/feeders/' ~ item.id ~ '/unshare') }}
       </div>
     </div>
     {% endfor %}

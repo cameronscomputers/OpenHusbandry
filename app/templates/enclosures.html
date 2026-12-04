@@ -7,6 +7,26 @@
     <a href="/enclosures/new" class="btn-primary">New enclosure</a>
   </div>
 
+  {% if all_locations %}
+  <div class="card p-4">
+    <form method="get" action="/enclosures" class="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <div>
+        <label for="location" class="label">Location</label>
+        <select id="location" name="location" class="input">
+          <option value="">All locations</option>
+          {% for loc in all_locations %}
+          <option value="{{ loc }}" {% if loc == location %}selected{% endif %}>{{ loc }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <button type="submit" class="btn-secondary">Filter</button>
+      {% if location %}
+      <a href="/enclosures" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
+      {% endif %}
+    </form>
+  </div>
+  {% endif %}
+
   {% if enclosures %}
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
     {% for enclosure in enclosures %}
@@ -34,8 +54,10 @@
   </div>
   {% else %}
   <div class="card p-8 text-center">
-    <p class="text-sm text-stone-500">No enclosures yet.</p>
+    <p class="text-sm text-stone-500">{% if location %}No enclosures at this location.{% else %}No enclosures yet.{% endif %}</p>
+    {% if not location %}
     <a href="/enclosures/new" class="btn-primary mt-4 inline-flex">Add your first enclosure</a>
+    {% endif %}
   </div>
   {% endif %}
 </div>

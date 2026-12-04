@@ -27,7 +27,18 @@ from ..auth import (
     require_writer,
 )
 from ..database import get_db
-from ..models import Alert, Schedule, User, utcnow
+from ..models import (
+    Alert,
+    Enclosure,
+    FeederItem,
+    FeederSize,
+    HAEntityMapping,
+    Reptile,
+    Schedule,
+    User,
+    utcnow,
+)
+from ..scoping import can_view, visible_ids
 from .schedules import _advance_due
 
 router = APIRouter()
@@ -49,23 +60,99 @@ def _render(request: Request, template: str, context: dict):
     return response
 
 
+def _alert_reference(db: Session, alert: Alert) -> tuple[str, int] | None:
+    """Resolve an alert to the owned resource it points at.
+
+    Returns ``(resource_type, resource_id)`` for the enclosure, reptile or
+    feeder the alert is about, or ``None`` for global alerts (no reference,
+    e.g. "Home Assistant offline") and when the referenced row has already
+    been deleted — those stay visible to everyone.
+    """
+    if alert.reference_type is None or alert.reference_id is None:
+        return None
+    if alert.reference_type == "schedule":
+        schedule = db.get(Schedule, alert.reference_id)
+        if schedule is None:
+            return None
+        return schedule.target_type, schedule.target_id
+    if alert.reference_type == "feeder_size":
+        size = db.get(FeederSize, alert.reference_id)
+        if size is None:
+            return None
+        return "feeder", size.feeder_item_id
+    if alert.reference_type == "ha_entity_mapping":
+        mapping = db.get(HAEntityMapping, alert.reference_id)
+        if mapping is None:
+            return None
+        return "enclosure", mapping.enclosure_id
+    # Unknown reference type: keep it in the view rather than dropping it.
+    return None
+
+
+def _alert_visible(
+    db: Session,
+    user: User,
+    alert: Alert,
+    ids: dict[str, set[int] | None],
+) -> bool:
+    """Whether ``alert`` should be shown to ``user`` given the visible-id sets."""
+    ref = _alert_reference(db, alert)
+    if ref is None:
+        return True
+    resource_type, resource_id = ref
+    visible = ids.get(resource_type)
+    if visible is None:
+        return True
+    return resource_id in visible
+
+
+def _can_see_alert(db: Session, user: User, alert: Alert) -> bool:
+    """Detail-level check for resolve/snooze (admins always pass)."""
+    ref = _alert_reference(db, alert)
+    if ref is None:
+        return True
+    model = {
+        "reptile": Reptile,
+        "enclosure": Enclosure,
+        "feeder": FeederItem,
+    }.get(ref[0])
+    if model is None:
+        return True
+    resource = db.get(model, ref[1])
+    if resource is None:
+        return True
+    return can_view(db, user, resource)
+
+
 @router.get("/alerts")
 def alerts_page(
     request: Request,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
+    all_keepers: bool = False,
 ):
     if user is None:
         return _login_redirect()
-    open_alerts = db.scalars(
+    # Alerts follow their referenced resource: a schedule alert is visible
+    # if the schedule's target is, a low-stock alert if the feeder item is,
+    # a sensor alert if the mapped enclosure is. Global alerts (no
+    # reference) are visible to everyone.
+    ids = {
+        "reptile": visible_ids(db, user, Reptile, "reptile", all_keepers),
+        "enclosure": visible_ids(db, user, Enclosure, "enclosure", all_keepers),
+        "feeder": visible_ids(db, user, FeederItem, "feeder", all_keepers),
+    }
+    open_rows = db.scalars(
         select(Alert).where(Alert.resolved_at.is_(None)).order_by(Alert.created_at.desc())
     ).all()
-    resolved_alerts = db.scalars(
+    open_alerts = [a for a in open_rows if _alert_visible(db, user, a, ids)]
+    resolved_rows = db.scalars(
         select(Alert)
         .where(Alert.resolved_at.is_not(None))
         .order_by(Alert.resolved_at.desc())
         .limit(RECENT_RESOLVED_LIMIT)
     ).all()
+    resolved_alerts = [a for a in resolved_rows if _alert_visible(db, user, a, ids)]
     # Which open alerts are schedule-based (only those offer snooze).
     schedule_ids = {
         a.reference_id for a in open_alerts if a.reference_type == "schedule"
@@ -84,6 +171,8 @@ def alerts_page(
             "resolved_alerts": resolved_alerts,
             "schedules": schedules,
             "now_ts": utcnow(),
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
         },
     )
 
@@ -97,6 +186,8 @@ def resolve_alert(
     alert = db.get(Alert, alert_id)
     if alert is None or alert.resolved_at is not None:
         return flash_redirect("/alerts", "Alert already resolved or not found.")
+    if not _can_see_alert(db, user, alert):
+        return flash_redirect("/alerts", "Alert not found.")
     alert.resolved_at = utcnow()
     db.commit()
     return flash_redirect("/alerts", "Alert resolved.")
@@ -110,6 +201,8 @@ def snooze_alert(
 ):
     alert = db.get(Alert, alert_id)
     if alert is None:
+        return flash_redirect("/alerts", "Alert not found.")
+    if not _can_see_alert(db, user, alert):
         return flash_redirect("/alerts", "Alert not found.")
     schedule = None
     if alert.reference_type == "schedule" and alert.reference_id is not None:

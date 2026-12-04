@@ -24,16 +24,27 @@
         </select>
       </div>
       {% endif %}
+      {% if all_locations %}
+      <div>
+        <label for="location" class="label">Location</label>
+        <select id="location" name="location" class="input">
+          <option value="">All locations</option>
+          {% for loc in all_locations %}
+          <option value="{{ loc }}" {% if loc == location %}selected{% endif %}>{{ loc }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
       <label class="flex items-center gap-2 text-sm text-stone-600">
-        <input type="checkbox" name="include_deceased" value="true"
-               {% if include_deceased %}checked{% endif %}
+        <input type="checkbox" name="include_inactive" value="true"
+               {% if include_inactive %}checked{% endif %}
                class="h-4 w-4 rounded border-stone-300 text-scale-600"
                hx-get="/reptiles" hx-include="#reptile-search-form"
                hx-target="#reptile-search-card" hx-swap="outerHTML">
-        Show deceased
+        Include sold / deceased
       </label>
       <button type="submit" class="btn-secondary">Filter</button>
-      {% if q or species or include_deceased %}
+      {% if q or species or location or include_inactive %}
       <a href="/reptiles" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
       {% endif %}
     </form>
@@ -53,7 +64,9 @@
       <div class="p-4">
         <div class="flex items-center justify-between gap-2">
           <a href="/reptiles/{{ reptile.id }}" class="text-base font-semibold text-stone-900 hover:text-scale-700">{{ reptile.name }}</a>
-          {% if reptile.status != 'active' %}
+          {% if reptile.status == 'sold' %}
+          <span class="badge bg-amber-100 text-amber-800">sold</span>
+          {% elif reptile.status == 'deceased' %}
           <span class="badge bg-stone-200 text-stone-600">deceased</span>
           {% endif %}
         </div>
@@ -65,7 +78,7 @@
   {% else %}
   <div class="card p-8 text-center">
     <p class="text-sm text-stone-500">No reptiles found.</p>
-    {% if not q and not species %}
+    {% if not q and not species and not location and not include_inactive %}
     <a href="/reptiles/new" class="btn-primary mt-4 inline-flex">Add your first reptile</a>
     {% endif %}
   </div>

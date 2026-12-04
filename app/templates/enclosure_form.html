@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/share_controls.html" import share_controls %}
 {% block title %}{{ 'Edit enclosure' if enclosure else 'New enclosure' }} · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="mx-auto w-full max-w-md space-y-6">
@@ -29,5 +30,11 @@
       </div>
     </form>
   </div>
+
+  {% if enclosure %}
+  <div class="card p-5">
+    {{ share_controls(shares, other_users, can_manage_shares, owner_name, '/enclosures/' ~ enclosure.id ~ '/share', '/enclosures/' ~ enclosure.id ~ '/unshare') }}
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/share_controls.html" import share_controls %}
 {% block title %}{{ reptile.name }} · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div x-data="{ tab: 'feedings' }" class="space-y-6">
@@ -12,7 +13,9 @@
       <div>
         <div class="flex items-center gap-2">
           <h1 class="text-xl font-semibold text-stone-900">{{ reptile.name }}</h1>
-          {% if reptile.status != 'active' %}
+          {% if reptile.status == 'sold' %}
+          <span class="badge bg-amber-100 text-amber-800">sold</span>
+          {% elif reptile.status == 'deceased' %}
           <span class="badge bg-stone-200 text-stone-600">deceased</span>
           {% endif %}
         </div>
@@ -450,14 +453,62 @@
   </div>
 
   {% if user.role != 'viewer' %}
-  <div class="flex flex-wrap justify-end gap-2">
-    <form method="post" action="/reptiles/{{ reptile.id }}/archive">
-      <button type="submit" class="btn-secondary">{{ 'Mark active' if reptile.status == 'deceased' else 'Mark deceased' }}</button>
+  <div class="card p-5">
+    <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Status</h2>
+    {% if reptile.status != 'active' %}
+    {% set _months = {'01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr', '05': 'May', '06': 'Jun', '07': 'Jul', '08': 'Aug', '09': 'Sep', '10': 'Oct', '11': 'Nov', '12': 'Dec'} %}
+    {% set _sp = reptile.status_date.split('-') if reptile.status_date else [] %}
+    <p class="mt-2 text-sm text-stone-600">
+      <span class="font-medium text-stone-900">{{ reptile.status | capitalize }}</span>
+      {% if _sp and _months.get(_sp[1]) %} on {{ _months[_sp[1]] }} {{ _sp[2] }}, {{ _sp[0] }}{% endif %}
+    </p>
+    {% if reptile.status_notes %}
+    <p class="mt-1 text-sm text-stone-500">{{ reptile.status_notes }}</p>
+    {% endif %}
+    <form method="post" action="/reptiles/{{ reptile.id }}/archive" class="mt-4">
+      <button type="submit" class="btn-secondary">Mark active</button>
     </form>
-    <form method="post" action="/reptiles/{{ reptile.id }}/delete" onsubmit="return confirm('Delete {{ reptile.name }} and their photo? This cannot be undone.');">
-      <button type="submit" class="btn-danger">Delete</button>
+    {% else %}
+    <div class="mt-4 grid gap-4 sm:grid-cols-2">
+      <form method="post" action="/reptiles/{{ reptile.id }}/mark-sold" class="space-y-2">
+        <p class="text-sm font-medium text-stone-700">Mark sold</p>
+        <input type="date" name="date" class="input" max="{{ today }}">
+        <input type="text" name="notes" class="input" placeholder="Buyer / notes (optional)">
+        <button type="submit" class="btn-secondary">Mark sold</button>
+      </form>
+      <form method="post" action="/reptiles/{{ reptile.id }}/mark-deceased" class="space-y-2">
+        <p class="text-sm font-medium text-stone-700">Mark deceased</p>
+        <input type="date" name="date" class="input" max="{{ today }}">
+        <input type="text" name="notes" class="input" placeholder="Notes (optional)">
+        <button type="submit" class="btn-secondary">Mark deceased</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if can_transfer %}
+  <div class="card p-5">
+    <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Transfer ownership</h2>
+    <form method="post" action="/reptiles/{{ reptile.id }}/transfer" class="mt-3 flex flex-wrap items-end gap-3">
+      <select name="target_user_id" class="input">
+        {% for u in transfer_users %}
+        <option value="{{ u.id }}">{{ u.display_name or u.email }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn-primary">Transfer</button>
     </form>
   </div>
+  {% endif %}
+
+  <div class="card p-5">
+    {{ share_controls(shares, other_users, can_manage_shares, owner_name, '/reptiles/' ~ reptile.id ~ '/share', '/reptiles/' ~ reptile.id ~ '/unshare') }}
+  </div>
+
+  {% if user.role != 'viewer' %}
+  <form method="post" action="/reptiles/{{ reptile.id }}/delete" onsubmit="return confirm('Delete {{ reptile.name }} and their photo? This cannot be undone.');">
+    <button type="submit" class="btn-danger">Delete</button>
+  </form>
   {% endif %}
 </div>
 {% endblock %}

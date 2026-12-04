@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session
 from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash, require_writer
 from ..config import get_settings
 from ..database import get_db
-from ..models import Enclosure, Reptile, User
+from ..models import Enclosure, Event, Reptile, ResourceShare, User
+from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
 from ..timeutil import local_today
 
 router = APIRouter()
@@ -87,15 +88,42 @@ def _save_photo(upload: UploadFile) -> str | None:
     return filename
 
 
-def _reptiles_query(q: str, species: str, include_deceased: bool):
+def _share_context(db: Session, user: User, reptile: Reptile) -> dict:
+    """Context for the share controls on detail/edit pages."""
+    can = can_edit(db, user, reptile)
+    shares = (
+        db.scalars(
+            select(ResourceShare).where(
+                ResourceShare.resource_type == "reptile",
+                ResourceShare.resource_id == reptile.id,
+            )
+        ).all()
+        if can_view(db, user, reptile)
+        else []
+    )
+    return {
+        "shares": shares,
+        "other_users": (
+            db.scalars(select(User).where(User.id != user.id).order_by(User.display_name)).all()
+            if can and can_manage(user)
+            else []
+        ),
+        "can_manage_shares": can and can_manage(user),
+        "owner_name": owner_display_name(db, user, reptile),
+    }
+
+
+def _reptiles_query(q: str, species: str, include_inactive: bool, scope=None):
     query = select(Reptile)
     if q:
         like = f"%{q.strip()}%"
         query = query.where(or_(Reptile.name.ilike(like), Reptile.species.ilike(like)))
     if species:
         query = query.where(func.lower(Reptile.species) == species.lower())
-    if not include_deceased:
+    if not include_inactive:
         query = query.where(Reptile.status == "active")
+    if scope is not None:
+        query = query.where(scope)
     return query.order_by(Reptile.name)
 
 
@@ -106,11 +134,34 @@ def reptile_list(
     user: User | None = Depends(get_current_user),
     q: str = "",
     species: str = "",
-    include_deceased: bool = False,
+    location: str = "",
+    include_inactive: bool = False,
+    all_keepers: bool = False,
 ):
     if user is None:
         return _login_redirect()
-    reptiles = db.scalars(_reptiles_query(q, species, include_deceased)).all()
+    scope = scoped_filter(Reptile, user, db, "reptile", all_keepers)
+    reptiles = db.scalars(_reptiles_query(q, species, include_inactive, scope)).all()
+    # Enclosure locations of the visible reptiles drive the filter dropdown.
+    locations = sorted(
+        {
+            enc.location
+            for enc in db.scalars(
+                select(Enclosure).where(Enclosure.id.is_not(None))
+            ).all()
+            if enc.location and any(r.enclosure_id == enc.id for r in reptiles)
+        }
+    )
+    if location:
+        loc_ids = {
+            e.id
+            for e in db.scalars(
+                select(Enclosure).where(Enclosure.location == location)
+            ).all()
+        }
+        reptiles = [
+            r for r in reptiles if r.enclosure_id in loc_ids or r.enclosure_id is None
+        ]
     all_species = [
         row[0]
         for row in db.execute(
@@ -129,8 +180,12 @@ def reptile_list(
             "reptiles": reptiles,
             "q": q,
             "species": species,
+            "location": location,
+            "all_locations": locations,
+            "include_inactive": include_inactive,
             "all_species": all_species,
-            "include_deceased": include_deceased,
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
         },
     )
 
@@ -143,7 +198,11 @@ def reptile_new(
 ):
     if user is None:
         return _login_redirect()
-    enclosures = db.scalars(select(Enclosure).order_by(Enclosure.name)).all()
+    q = select(Enclosure)
+    scope = scoped_filter(Enclosure, user, db, "enclosure")
+    if scope is not None:
+        q = q.where(scope)
+    enclosures = db.scalars(q.order_by(Enclosure.name)).all()
     return _render(
         request,
         "reptile_form.html",
@@ -180,7 +239,7 @@ def reptile_create(
         return flash_redirect("/reptiles/new", "Name and species are required.")
     if sex not in SEXES:
         sex = "unknown"
-    if status not in ("active", "deceased"):
+    if status not in ("active", "sold", "deceased"):
         status = "active"
     enc_id = int(enclosure_id) if enclosure_id.isdigit() else None
     try:
@@ -195,6 +254,7 @@ def reptile_create(
         hatch_date=hatch_date or None,
         acquired_date=acquired_date or None,
         enclosure_id=enc_id,
+        owner_id=user.id,
         photo_path=photo_path,
         status=status,
         notes=notes.strip() or None,
@@ -219,7 +279,7 @@ def reptile_detail(
     if user is None:
         return _login_redirect()
     reptile = db.get(Reptile, reptile_id)
-    if reptile is None:
+    if reptile is None or not can_view(db, user, reptile):
         return flash_redirect("/reptiles", "Reptile not found.")
     # Per-row change vs the previous chronological entry (the stats card above
     # covers change since the first entry).
@@ -232,6 +292,19 @@ def reptile_detail(
             pct = round(diff / prev.grams * 100, 1) if prev.grams else None
             weight_deltas[w.id] = (diff, pct)
         prev = w
+    transfer_users = (
+        db.scalars(
+            select(User)
+            .where(
+                User.role.in_(("keeper", "admin")),
+                User.id != user.id,
+                User.id != reptile.owner_id,
+            )
+            .order_by(User.display_name)
+        ).all()
+        if can_edit(db, user, reptile) and can_manage(user)
+        else []
+    )
     return _render(
         request,
         "reptile_detail.html",
@@ -241,6 +314,9 @@ def reptile_detail(
             "reptile": reptile,
             "today": local_today(),
             "weight_deltas": weight_deltas,
+            "transfer_users": transfer_users,
+            "can_transfer": bool(transfer_users),
+            **_share_context(db, user, reptile),
         },
     )
 
@@ -255,9 +331,13 @@ def reptile_edit(
     if user is None:
         return _login_redirect()
     reptile = db.get(Reptile, reptile_id)
-    if reptile is None:
+    if reptile is None or not can_view(db, user, reptile):
         return flash_redirect("/reptiles", "Reptile not found.")
-    enclosures = db.scalars(select(Enclosure).order_by(Enclosure.name)).all()
+    q = select(Enclosure)
+    scope = scoped_filter(Enclosure, user, db, "enclosure")
+    if scope is not None:
+        q = q.where(scope)
+    enclosures = db.scalars(q.order_by(Enclosure.name)).all()
     return _render(
         request,
         "reptile_form.html",
@@ -267,6 +347,8 @@ def reptile_edit(
             "reptile": reptile,
             "enclosures": enclosures,
             "error": None,
+            "can_edit_reptile": can_edit(db, user, reptile),
+            **_share_context(db, user, reptile),
         },
     )
 
@@ -291,7 +373,7 @@ def reptile_update(
     if user is None:
         return _login_redirect()
     reptile = db.get(Reptile, reptile_id)
-    if reptile is None:
+    if reptile is None or not can_edit(db, user, reptile):
         return flash_redirect("/reptiles", "Reptile not found.")
     name = name.strip()
     species = species.strip()
@@ -301,8 +383,17 @@ def reptile_update(
         )
     if sex not in SEXES:
         sex = "unknown"
-    if status not in ("active", "deceased"):
+    if status not in ("active", "sold", "deceased"):
         status = "active"
+    if status != reptile.status:
+        # Lifecycle transitions keep housing and status metadata consistent:
+        # leaving "active" unhouses the reptile and records when it happened.
+        if status in ("sold", "deceased"):
+            reptile.enclosure_id = None
+            reptile.status_date = reptile.status_date or local_today()
+        elif status == "active":
+            reptile.status_date = None
+            reptile.status_notes = None
 
     # Photo handling: replace > keep > remove
     if photo is not None:
@@ -343,18 +434,199 @@ def reptile_archive(
 ):
     """Toggle active <-> deceased; photo and history are kept.
 
-    Gated to admin/keeper (M5): viewers are read-only.
+    Gated to owners, admins and edit-shared users (M5): viewers and
+    read-only users cannot change a reptile's status.
     """
     reptile = db.get(Reptile, reptile_id)
-    if reptile is None:
+    if reptile is None or not can_edit(db, user, reptile):
         return flash_redirect("/reptiles", "Reptile not found.")
     if reptile.status == "active":
         reptile.status = "deceased"
+        reptile.enclosure_id = None
+        reptile.status_date = reptile.status_date or local_today()
         message = f"Marked {reptile.name} as deceased."
     else:
         reptile.status = "active"
+        reptile.status_date = None
+        reptile.status_notes = None
         message = f"Marked {reptile.name} as active."
     db.commit()
+    return flash_redirect(f"/reptiles/{reptile_id}", message)
+
+
+def _mark_status(reptile_id: int, db: Session, user: User, status: str, date: str, notes: str):
+    """Shared body for mark-sold / mark-deceased: unhouses the reptile and
+    records when (and why) it happened."""
+    reptile = db.get(Reptile, reptile_id)
+    if reptile is None or not can_edit(db, user, reptile):
+        return flash_redirect("/reptiles", "Reptile not found.")
+    reptile.status = status
+    reptile.enclosure_id = None
+    reptile.status_date = date.strip() or local_today()
+    reptile.status_notes = notes.strip() or None
+    db.commit()
+    return flash_redirect(f"/reptiles/{reptile_id}", f"Marked {reptile.name} as {status}.")
+
+
+@router.post("/reptiles/{reptile_id}/mark-sold")
+def reptile_mark_sold(
+    reptile_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    date: str = Form(""),
+    notes: str = Form(""),
+):
+    """Mark sold with an optional date and buyer note. Gated to owners,
+    admins and edit-shared users (M5)."""
+    return _mark_status(reptile_id, db, user, "sold", date, notes)
+
+
+@router.post("/reptiles/{reptile_id}/mark-deceased")
+def reptile_mark_deceased(
+    reptile_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    date: str = Form(""),
+    notes: str = Form(""),
+):
+    """Mark deceased with an optional date and note. Gated to owners, admins
+    and edit-shared users (M5)."""
+    return _mark_status(reptile_id, db, user, "deceased", date, notes)
+
+
+@router.post("/reptiles/{reptile_id}/transfer")
+def reptile_transfer(
+    reptile_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    target_user_id: int = Form(...),
+):
+    """Transfer ownership to another keeper or admin; logs a care event.
+
+    If the new owner can't access the current enclosure (not the owner, no
+    share, not admin) the reptile is unhoused.
+    """
+    reptile = db.get(Reptile, reptile_id)
+    if reptile is None or not can_edit(db, user, reptile) or not can_manage(user):
+        return flash_redirect("/reptiles", "Reptile not found.")
+    target = db.get(User, target_user_id)
+    if target is None or target.role not in ("keeper", "admin"):
+        return flash_redirect(f"/reptiles/{reptile_id}", "Transfer needs a keeper or admin.")
+    target_name = target.display_name or target.email
+    if target.id == reptile.owner_id:
+        return flash_redirect(
+            f"/reptiles/{reptile_id}", f"{target_name} already owns this reptile."
+        )
+    enclosure_id = reptile.enclosure_id
+    if enclosure_id is not None and target.role != "admin":
+        enclosure = db.get(Enclosure, enclosure_id)
+        has_access = enclosure is not None and (
+            enclosure.owner_id == target.id
+            or db.scalar(
+                select(ResourceShare.id).where(
+                    ResourceShare.resource_type == "enclosure",
+                    ResourceShare.resource_id == enclosure.id,
+                    ResourceShare.shared_with_user_id == target.id,
+                )
+            ) is not None
+        )
+        if not has_access:
+            enclosure_id = None
+    reptile.enclosure_id = enclosure_id
+    actor_name = user.display_name or user.email
+    db.add(
+        Event(
+            reptile_id=reptile.id,
+            event_type="transfer",
+            notes=f"Ownership transferred to {target_name} by {actor_name}.",
+            user_id=user.id,
+        )
+    )
+    reptile.owner_id = target.id
+    db.commit()
+    return flash_redirect(f"/reptiles/{reptile_id}", f"Transferred {reptile.name} to {target_name}.")
+
+
+@router.post("/reptiles/{reptile_id}/share")
+def reptile_share(
+    reptile_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    user_id: int = Form(...),
+    permission: str = Form("view"),
+):
+    if user is None:
+        return _login_redirect()
+    if permission not in ("view", "edit"):
+        permission = "view"
+    reptile = db.get(Reptile, reptile_id)
+    if reptile is None or not can_view(db, user, reptile):
+        return flash_redirect("/reptiles", "Reptile not found.")
+    if not can_edit(db, user, reptile) or not can_manage(user):
+        return flash_redirect(
+            f"/reptiles/{reptile_id}", "Only the owner or an admin can manage shares."
+        )
+    target = db.get(User, user_id)
+    if target is None:
+        return flash_redirect(f"/reptiles/{reptile_id}", "Unknown user.")
+    if target.id == reptile.owner_id:
+        return flash_redirect(
+            f"/reptiles/{reptile_id}",
+            f"{target.display_name or target.email} already owns this reptile.",
+        )
+    existing = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "reptile",
+            ResourceShare.resource_id == reptile.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if existing:
+        existing.permission = permission
+        message = f"Updated share: {target.display_name or target.email} can now {permission} this reptile."
+    else:
+        db.add(
+            ResourceShare(
+                resource_type="reptile",
+                resource_id=reptile.id,
+                shared_with_user_id=user_id,
+                permission=permission,
+            )
+        )
+        message = f"Shared with {target.display_name or target.email} ({permission})."
+    db.commit()
+    return flash_redirect(f"/reptiles/{reptile_id}", message)
+
+
+@router.post("/reptiles/{reptile_id}/unshare")
+def reptile_unshare(
+    reptile_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    user_id: int = Form(...),
+):
+    if user is None:
+        return _login_redirect()
+    reptile = db.get(Reptile, reptile_id)
+    if reptile is None or not can_view(db, user, reptile):
+        return flash_redirect("/reptiles", "Reptile not found.")
+    if not can_edit(db, user, reptile) or not can_manage(user):
+        return flash_redirect(
+            f"/reptiles/{reptile_id}", "Only the owner or an admin can manage shares."
+        )
+    share = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "reptile",
+            ResourceShare.resource_id == reptile.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if share is not None:
+        db.delete(share)
+        db.commit()
+        message = "Share removed."
+    else:
+        message = "No share to remove."
     return flash_redirect(f"/reptiles/{reptile_id}", message)
 
 
@@ -366,10 +638,11 @@ def reptile_delete(
 ):
     """Hard delete: removes the record and its photo.
 
-    Gated to admin/keeper (M5): viewers are read-only.
+    Gated to owners and admins: other keepers can't delete someone else's
+    reptile, and viewers are read-only.
     """
     reptile = db.get(Reptile, reptile_id)
-    if reptile is None:
+    if reptile is None or (reptile.owner_id != user.id and user.role != "admin"):
         return flash_redirect("/reptiles", "Reptile not found.")
     name = reptile.name
     photo_path = reptile.photo_path

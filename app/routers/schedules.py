@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -51,6 +51,7 @@ from ..models import (
     Weight,
     utcnow,
 )
+from ..scoping import can_edit, can_view, scoped_filter, visible_ids
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -195,12 +196,38 @@ def schedule_list(
     request: Request,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
+    all_keepers: bool = False,
 ):
     if user is None:
         return _login_redirect()
-    schedules = db.scalars(select(Schedule).order_by(Schedule.next_due_at.asc(), Schedule.id)).all()
-    reptiles = {r.id: r.name for r in db.scalars(select(Reptile)).all()}
-    enclosures = {e.id: e.name for e in db.scalars(select(Enclosure)).all()}
+    # A schedule is visible when its target reptile or enclosure is.
+    query = select(Schedule)
+    reptile_ids = visible_ids(db, user, Reptile, "reptile", all_keepers)
+    enclosure_ids = visible_ids(db, user, Enclosure, "enclosure", all_keepers)
+    if reptile_ids is not None or enclosure_ids is not None:
+        clauses = []
+        if reptile_ids is not None:
+            clauses.append(
+                (Schedule.target_type == "reptile")
+                & Schedule.target_id.in_(reptile_ids or [-1])
+            )
+        if enclosure_ids is not None:
+            clauses.append(
+                (Schedule.target_type == "enclosure")
+                & Schedule.target_id.in_(enclosure_ids or [-1])
+            )
+        query = query.where(or_(*clauses))
+    schedules = db.scalars(query.order_by(Schedule.next_due_at.asc(), Schedule.id)).all()
+    visible_reptile_ids = {s.target_id for s in schedules if s.target_type == "reptile"}
+    visible_enclosure_ids = {s.target_id for s in schedules if s.target_type == "enclosure"}
+    reptiles = {
+        r.id: r.name
+        for r in db.scalars(select(Reptile).where(Reptile.id.in_(visible_reptile_ids or [-1]))).all()
+    }
+    enclosures = {
+        e.id: e.name
+        for e in db.scalars(select(Enclosure).where(Enclosure.id.in_(visible_enclosure_ids or [-1]))).all()
+    }
     last_runs: dict[int, ScheduleRun] = {}
     for run in db.scalars(select(ScheduleRun).order_by(ScheduleRun.created_at.desc(), ScheduleRun.id.desc())).all():
         last_runs.setdefault(run.schedule_id, run)
@@ -216,6 +243,8 @@ def schedule_list(
             "last_runs": last_runs,
             "kind_labels": KIND_LABELS,
             "now_ts": utcnow(),
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
         },
     )
 
@@ -223,9 +252,17 @@ def schedule_list(
 # ---------- Create ----------
 
 
-def _target_options(db: Session):
-    reptiles = [(r.id, r.name) for r in db.scalars(select(Reptile).where(Reptile.status == "active").order_by(Reptile.name)).all()]
-    enclosures = [(e.id, e.name) for e in db.scalars(select(Enclosure).order_by(Enclosure.name)).all()]
+def _target_options(db: Session, user: User, all_keepers: bool = False):
+    reptile_scope = scoped_filter(Reptile, user, db, "reptile", all_keepers)
+    query = select(Reptile).where(Reptile.status == "active").order_by(Reptile.name)
+    if reptile_scope is not None:
+        query = query.where(reptile_scope)
+    reptiles = [(r.id, r.name) for r in db.scalars(query).all()]
+    enclosure_scope = scoped_filter(Enclosure, user, db, "enclosure", all_keepers)
+    query = select(Enclosure).order_by(Enclosure.name)
+    if enclosure_scope is not None:
+        query = query.where(enclosure_scope)
+    enclosures = [(e.id, e.name) for e in db.scalars(query).all()]
     return reptiles, enclosures
 
 
@@ -241,10 +278,11 @@ def schedule_new(
     request: Request,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
+    all_keepers: bool = False,
 ):
     if user is None:
         return _login_redirect()
-    reptiles, enclosures = _target_options(db)
+    reptiles, enclosures = _target_options(db, user, all_keepers)
     return _render(
         request,
         "schedules_form.html",
@@ -258,6 +296,8 @@ def schedule_new(
             "sizes": _size_options(db),
             "today": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "error": None,
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
         },
     )
 
@@ -295,10 +335,16 @@ def schedule_create(
     target_id_int = int(target_id) if target_id.strip() else None
     if target_id_int is None:
         return flash_redirect("/schedules/new", "Choose a target.")
-    if target_type == "reptile" and db.get(Reptile, target_id_int) is None:
-        return flash_redirect("/schedules/new", "Reptile not found.")
-    if target_type == "enclosure" and db.get(Enclosure, target_id_int) is None:
-        return flash_redirect("/schedules/new", "Enclosure not found.")
+    target = (
+        db.get(Reptile, target_id_int)
+        if target_type == "reptile"
+        else db.get(Enclosure, target_id_int)
+    )
+    if target is None:
+        label = "Reptile" if target_type == "reptile" else "Enclosure"
+        return flash_redirect("/schedules/new", f"{label} not found.")
+    if not can_view(db, user, target):
+        return flash_redirect("/schedules/new", "You don't have access to that target.")
 
     size: FeederSize | None = None
     size_id = int(feeder_size_id) if feeder_size_id.strip() else None
@@ -336,9 +382,21 @@ def schedule_create(
 # ---------- Mark done ----------
 
 
-def _load_schedule(db: Session, schedule_id: int) -> tuple[Schedule | None, RedirectResponse | None]:
+def _target_resource(db: Session, schedule: Schedule):
+    """The reptile or enclosure a schedule points at (or None if gone)."""
+    if schedule.target_type == "reptile":
+        return db.get(Reptile, schedule.target_id)
+    return db.get(Enclosure, schedule.target_id)
+
+
+def _load_schedule(
+    db: Session, user: User, schedule_id: int
+) -> tuple[Schedule | None, RedirectResponse | None]:
     schedule = db.get(Schedule, schedule_id)
     if schedule is None:
+        return None, flash_redirect("/schedules", "Schedule not found.")
+    target = _target_resource(db, schedule)
+    if target is None or not can_view(db, user, target):
         return None, flash_redirect("/schedules", "Schedule not found.")
     if not schedule.is_active:
         return None, flash_redirect("/schedules", "That schedule is paused — resume it first.")
@@ -352,7 +410,7 @@ def schedule_done(
     user: User = Depends(require_writer),
 ):
     """One-click done for feeding/cleaning/supplement/custom schedules."""
-    schedule, err = _load_schedule(db, schedule_id)
+    schedule, err = _load_schedule(db, user, schedule_id)
     if err is not None:
         return err
     if schedule.kind == "weighing":
@@ -464,7 +522,7 @@ def schedule_done_weighing(
     notes: str = Form(""),
 ):
     """Weighing schedules: capture the weight, then finish the cycle."""
-    schedule, err = _load_schedule(db, schedule_id)
+    schedule, err = _load_schedule(db, user, schedule_id)
     if err is not None:
         return err
     if schedule.kind != "weighing":
@@ -512,6 +570,9 @@ def schedule_toggle(
     schedule = db.get(Schedule, schedule_id)
     if schedule is None:
         return flash_redirect("/schedules", "Schedule not found.")
+    target = _target_resource(db, schedule)
+    if target is None or not can_edit(db, user, target):
+        return flash_redirect("/schedules", "Schedule not found.")
     schedule.is_active = not schedule.is_active
     db.commit()
     state = "resumed" if schedule.is_active else "paused"
@@ -526,6 +587,9 @@ def schedule_delete(
 ):
     schedule = db.get(Schedule, schedule_id)
     if schedule is None:
+        return flash_redirect("/schedules", "Schedule not found.")
+    target = _target_resource(db, schedule)
+    if target is None or not can_edit(db, user, target):
         return flash_redirect("/schedules", "Schedule not found.")
     name = schedule.name
     db.delete(schedule)

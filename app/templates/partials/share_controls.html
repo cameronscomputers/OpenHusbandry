@@ -1,0 +1,52 @@
+{% macro share_controls(shares, other_users, can_manage_shares, owner_name, share_action, unshare_action) %}
+<section class="space-y-3">
+  <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Sharing</h2>
+  <p class="text-sm text-stone-600">
+    Owner: <span class="font-medium text-stone-900">{{ owner_name or 'Unassigned' }}</span>
+  </p>
+  {% if shares %}
+  <ul class="divide-y divide-stone-100">
+    {% for share in shares %}
+    <li class="flex items-center justify-between gap-2 py-2">
+      <span class="text-sm text-stone-900">{{ share.shared_with.display_name if share.shared_with else 'Unknown user' }}</span>
+      <span class="flex items-center gap-3">
+        <span class="badge bg-stone-100 text-stone-600">{{ share.permission }}</span>
+        {% if can_manage_shares %}
+        <form method="post" action="{{ unshare_action }}">
+          <input type="hidden" name="user_id" value="{{ share.shared_with_user_id }}">
+          <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Remove</button>
+        </form>
+        {% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% elif not can_manage_shares %}
+  <p class="text-xs text-stone-400">Private — only you can access this.</p>
+  {% endif %}
+  {% if can_manage_shares %}
+  {% if other_users %}
+  <form method="post" action="{{ share_action }}" class="flex flex-col gap-2 rounded-lg bg-stone-50 p-3 sm:flex-row sm:items-end">
+    <div class="flex-1">
+      <label for="share-user" class="label">Share with</label>
+      <select id="share-user" name="user_id" class="input">
+        {% for u in other_users %}
+        <option value="{{ u.id }}">{{ u.display_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="share-permission" class="label">Permission</label>
+      <select id="share-permission" name="permission" class="input">
+        <option value="view">view</option>
+        <option value="edit">edit</option>
+      </select>
+    </div>
+    <button type="submit" class="btn-secondary">Share</button>
+  </form>
+  {% else %}
+  <p class="text-xs text-stone-400">No other users to share with.</p>
+  {% endif %}
+  {% endif %}
+</section>
+{% endmacro %}

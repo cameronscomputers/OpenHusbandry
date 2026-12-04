@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash
 from ..config import get_settings
 from ..database import get_db
-from ..models import HACache, HAHistory, Enclosure, User
+from ..models import HACache, HAHistory, Enclosure, ResourceShare, Reptile, User
+from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
 from ..timeutil import local_today, local_tz
 
 router = APIRouter()
@@ -148,23 +149,67 @@ def _ha_sparklines(db: Session, enclosure: Enclosure) -> dict[str, list[dict]]:
     return points
 
 
+def _share_context(db: Session, user: User, enclosure: Enclosure) -> dict:
+    """Context for the share controls on detail/edit pages.
+
+    Owners, admins and ``edit``-shared users may manage shares; everyone
+    who can view the enclosure sees the current share list.
+    """
+    can = can_edit(db, user, enclosure)
+    shares = (
+        db.scalars(
+            select(ResourceShare).where(
+                ResourceShare.resource_type == "enclosure",
+                ResourceShare.resource_id == enclosure.id,
+            )
+        ).all()
+        if can_view(db, user, enclosure)
+        else []
+    )
+    return {
+        "shares": shares,
+        "other_users": (
+            db.scalars(select(User).where(User.id != user.id).order_by(User.display_name)).all()
+            if can and can_manage(user)
+            else []
+        ),
+        "can_manage_shares": can and can_manage(user),
+        "owner_name": owner_display_name(db, user, enclosure),
+    }
+
+
 @router.get("/enclosures")
 def enclosure_list(
     request: Request,
+    location: str = "",
+    all_keepers: bool = False,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
 ):
     if user is None:
         return _login_redirect()
-    enclosures = db.scalars(select(Enclosure).order_by(Enclosure.name)).all()
+    q = select(Enclosure)
+    scope = scoped_filter(Enclosure, user, db, "enclosure", all_keepers)
+    if scope is not None:
+        q = q.where(scope)
+    visible = db.scalars(q.order_by(Enclosure.name)).all()
+    locations = sorted(
+        {e.location for e in visible if e.location},
+    )
+    if location:
+        visible = [e for e in visible if e.location == location]
     return _render(
         request,
         "enclosures.html",
         {
             "user": user,
             "settings": get_settings(),
-            "enclosures": enclosures,
-            "tiles": _ha_tiles(db, enclosures),
+            "enclosures": visible,
+            "tiles": _ha_tiles(db, visible),
+            "all_locations": locations,
+            "location": location,
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
         },
     )
 
@@ -197,7 +242,10 @@ def enclosure_create(
     if not name:
         return flash_redirect("/enclosures/new", "Enclosure name is required.")
     enclosure = Enclosure(
-        name=name, location=location.strip() or None, notes=notes.strip() or None
+        name=name,
+        location=location.strip() or None,
+        notes=notes.strip() or None,
+        owner_id=user.id,
     )
     db.add(enclosure)
     try:
@@ -218,9 +266,9 @@ def enclosure_detail(
     if user is None:
         return _login_redirect()
     enclosure = db.get(Enclosure, enclosure_id)
-    if enclosure is None:
+    if enclosure is None or not can_view(db, user, enclosure):
         return flash_redirect("/enclosures", "Enclosure not found.")
-    reptiles = enclosure.reptiles
+    reptiles = [r for r in enclosure.reptiles if can_view(db, user, r)]
     reptiles.sort(key=lambda r: (r.status != "active", r.name.lower()))
     tiles = _ha_tiles(db, [enclosure])
     return _render(
@@ -235,6 +283,7 @@ def enclosure_detail(
             "tiles": tiles,
             "unit_for": {t["entity_id"]: t["value"] for t in tiles.get(enclosure.id, [])},
             "sparklines": _ha_sparklines(db, enclosure),
+            **_share_context(db, user, enclosure),
         },
     )
 
@@ -249,12 +298,18 @@ def enclosure_edit(
     if user is None:
         return _login_redirect()
     enclosure = db.get(Enclosure, enclosure_id)
-    if enclosure is None:
+    if enclosure is None or not can_view(db, user, enclosure):
         return flash_redirect("/enclosures", "Enclosure not found.")
     return _render(
         request,
         "enclosure_form.html",
-        {"user": user, "settings": get_settings(), "enclosure": enclosure, "error": None},
+        {
+            "user": user,
+            "settings": get_settings(),
+            "enclosure": enclosure,
+            "error": None,
+            **_share_context(db, user, enclosure),
+        },
     )
 
 
@@ -270,7 +325,7 @@ def enclosure_update(
     if user is None:
         return _login_redirect()
     enclosure = db.get(Enclosure, enclosure_id)
-    if enclosure is None:
+    if enclosure is None or not can_edit(db, user, enclosure):
         return flash_redirect("/enclosures", "Enclosure not found.")
     name = name.strip()
     if not name:
@@ -299,7 +354,9 @@ def enclosure_delete(
     if user is None:
         return _login_redirect()
     enclosure = db.get(Enclosure, enclosure_id)
-    if enclosure is None:
+    if enclosure is None or (
+        enclosure.owner_id != user.id and user.role != "admin"
+    ):
         return flash_redirect("/enclosures", "Enclosure not found.")
     name = enclosure.name
     housed = len(enclosure.reptiles)
@@ -309,3 +366,85 @@ def enclosure_delete(
     if housed:
         message += f" Its {housed} reptile{'s' if housed != 1 else ''} are now unhoused."
     return flash_redirect("/enclosures", message)
+
+
+@router.post("/enclosures/{enclosure_id}/share")
+def enclosure_share(
+    enclosure_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    user_id: int = Form(...),
+    permission: str = Form("view"),
+):
+    if user is None:
+        return _login_redirect()
+    if permission not in ("view", "edit"):
+        permission = "view"
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not can_view(db, user, enclosure):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    if not can_edit(db, user, enclosure) or not can_manage(user):
+        return flash_redirect(
+            f"/enclosures/{enclosure_id}", "Only the owner or an admin can manage shares."
+        )
+    target = db.get(User, user_id)
+    if target is None:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Unknown user.")
+    if target.id == enclosure.owner_id:
+        return flash_redirect(
+            f"/enclosures/{enclosure_id}", f"{target.display_name} already owns this enclosure."
+        )
+    existing = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "enclosure",
+            ResourceShare.resource_id == enclosure.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if existing:
+        existing.permission = permission
+        message = f"Updated share: {target.display_name} can now {permission} this enclosure."
+    else:
+        db.add(
+            ResourceShare(
+                resource_type="enclosure",
+                resource_id=enclosure.id,
+                shared_with_user_id=user_id,
+                permission=permission,
+            )
+        )
+        message = f"Shared with {target.display_name} ({permission})."
+    db.commit()
+    return flash_redirect(f"/enclosures/{enclosure_id}", message)
+
+
+@router.post("/enclosures/{enclosure_id}/unshare")
+def enclosure_unshare(
+    enclosure_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    user_id: int = Form(...),
+):
+    if user is None:
+        return _login_redirect()
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not can_view(db, user, enclosure):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    if not can_edit(db, user, enclosure) or not can_manage(user):
+        return flash_redirect(
+            f"/enclosures/{enclosure_id}", "Only the owner or an admin can manage shares."
+        )
+    share = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "enclosure",
+            ResourceShare.resource_id == enclosure.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if share is not None:
+        db.delete(share)
+        db.commit()
+        message = "Share removed."
+    else:
+        message = "No share to remove."
+    return flash_redirect(f"/enclosures/{enclosure_id}", message)

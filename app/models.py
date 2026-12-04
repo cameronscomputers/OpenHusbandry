@@ -65,11 +65,15 @@ class Enclosure(Base):
     id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
     name: Mapped[str] = mapped_column(Text, unique=True)
     location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
     )
 
+    owner: Mapped["User | None"] = relationship()
     reptiles: Mapped[list["Reptile"]] = relationship(back_populates="enclosure")
     ha_mappings: Mapped[list["HAEntityMapping"]] = relationship(
         back_populates="enclosure", cascade="all, delete-orphan"
@@ -89,10 +93,15 @@ class Reptile(Base):
     enclosure_id: Mapped[int | None] = mapped_column(
         INTEGER, ForeignKey("enclosures.id", ondelete="SET NULL"), nullable=True
     )
+    owner_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     photo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         Text, default="active", server_default=text("'active'")
     )
+    status_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status_date: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     # NOTE: schema.sql intentionally uses %F (date only) here — preserved verbatim.
     created_at: Mapped[str] = mapped_column(
@@ -101,10 +110,11 @@ class Reptile(Base):
 
     __table_args__ = (
         CheckConstraint("sex IN ('male','female','unknown')"),
-        CheckConstraint("status IN ('active','deceased')"),
+        CheckConstraint("status IN ('active','sold','deceased')"),
         Index("idx_reptiles_enclosure", "enclosure_id", sqlite_where=text("status = 'active'")),
     )
 
+    owner: Mapped["User | None"] = relationship()
     enclosure: Mapped["Enclosure | None"] = relationship(back_populates="reptiles")
     feedings: Mapped[list["Feeding"]] = relationship(
         back_populates="reptile", cascade="all, delete-orphan"
@@ -125,6 +135,10 @@ class FeederItem(Base):
     category: Mapped[str] = mapped_column(
         Text, default="other", server_default=text("'other'")
     )
+    owner_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    storage_location: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("1")
     )
@@ -136,6 +150,7 @@ class FeederItem(Base):
         CheckConstraint("category IN ('rodent','roach','insect','worm','other')"),
     )
 
+    owner: Mapped["User | None"] = relationship()
     sizes: Mapped[list["FeederSize"]] = relationship(
         back_populates="item", cascade="all, delete-orphan"
     )
@@ -303,7 +318,7 @@ class Event(Base):
         CheckConstraint(
             "event_type IN ('shed_pre','shed_complete','shed_incomplete',"
             "'substrate_change','fecal','vet','health_note','medication',"
-            "'cleaning','handling','water_change')"
+            "'cleaning','handling','water_change','transfer')"
         ),
         Index("idx_events_reptile_time", column("reptile_id"), column("occurred_at").desc()),
     )
@@ -509,3 +524,39 @@ class HAHistory(Base):
         UniqueConstraint("entity_id", "started_at"),
         Index("idx_ha_history_entity_started", "entity_id", "started_at"),
     )
+
+
+class ResourceShare(Base):
+    """Grants a user access to a resource they don't own.
+
+    ``resource_type`` is one of ``enclosure`` / ``reptile`` / ``feeder`` and
+    ``resource_id`` references the owning table. ``permission`` is ``view``
+    (read-only) or ``edit`` (full write access). The owner of a resource is
+    always implicitly an editor — shares only grant access to others.
+    """
+
+    __tablename__ = "resource_shares"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    resource_type: Mapped[str] = mapped_column(Text)
+    resource_id: Mapped[int] = mapped_column(INTEGER)
+    shared_with_user_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="CASCADE")
+    )
+    permission: Mapped[str] = mapped_column(
+        Text, default="view", server_default=text("'view'")
+    )
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    shared_with: Mapped["User"] = relationship("User")
+
+    __table_args__ = (
+        CheckConstraint("resource_type IN ('enclosure','reptile','feeder')"),
+        CheckConstraint("permission IN ('view','edit')"),
+        UniqueConstraint("resource_type", "resource_id", "shared_with_user_id"),
+        Index("idx_resource_shares_user", "shared_with_user_id"),
+    )
+
+    user: Mapped["User"] = relationship()
