@@ -242,6 +242,9 @@ def schedule_list(
             "enclosure_names": enclosures,
             "last_runs": last_runs,
             "kind_labels": KIND_LABELS,
+            "quick_log_prefills": _quick_log_prefills(db, list(schedules)),
+            "quick_log_statuses": QUICK_LOG_STATUSES,
+            "size_options": _size_options(db),
             "now_ts": utcnow(),
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
@@ -271,6 +274,51 @@ def _size_options(db: Session) -> list[tuple[int, str]]:
         select(FeederSize).order_by(FeederSize.feeder_item_id, FeederSize.sort_order, FeederSize.name)
     ).all()
     return [(s.id, f"{s.item.name} — {s.name}") for s in sizes]
+
+
+# The quick-log feeding form offers a third status the full feeding form
+# doesn't: "regurgitated" (widened the feedings CHECK constraint in 0011).
+QUICK_LOG_STATUSES = ["accepted", "refused", "regurgitated"]
+
+
+def _quick_log_prefills(db: Session, schedules: list[Schedule]) -> dict[int, dict]:
+    """Prefill data for the quick-log feeding forms.
+
+    Size defaults to the target reptile's last logged feeding, then the
+    schedule's attached size, then the first size in the list. Quantity
+    defaults to the last quantity or 1. Status always starts at
+    "accepted" with "deduct from stock" checked.
+    """
+    sizes = _size_options(db)
+    valid_ids = {sid for sid, _ in sizes}
+    feeding_targets = {
+        s.target_id for s in schedules if s.kind == "feeding" and s.target_type == "reptile"
+    }
+    last_by_reptile: dict[int, Feeding] = {}
+    if feeding_targets:
+        for f in db.scalars(select(Feeding).where(Feeding.reptile_id.in_(feeding_targets))).all():
+            current = last_by_reptile.get(f.reptile_id)
+            if current is None or (f.fed_at, f.id) >= (current.fed_at, current.id):
+                last_by_reptile[f.reptile_id] = f
+    prefills: dict[int, dict] = {}
+    for s in schedules:
+        if s.kind != "feeding":
+            continue
+        last = last_by_reptile.get(s.target_id) if s.target_type == "reptile" else None
+        size_id = None
+        if last is not None and last.feeder_size_id in valid_ids:
+            size_id = last.feeder_size_id
+        elif s.feeder_size_id in valid_ids:
+            size_id = s.feeder_size_id
+        elif sizes:
+            size_id = sizes[0][0]
+        prefills[s.id] = {
+            "size_id": size_id,
+            "count": (last.count if last is not None and last.count else 1),
+            "accepted": "accepted",
+            "deduct": True,
+        }
+    return prefills
 
 
 @router.get("/schedules/new")
@@ -416,6 +464,11 @@ def schedule_done(
     if schedule.kind == "weighing":
         # Weighing needs a weight value — use the inline grams form instead.
         return flash_redirect("/schedules", "Use the weight form on that schedule to log the weigh-in.")
+    if schedule.kind == "feeding" and schedule.target_type == "reptile":
+        # Feeding needs size/quantity/status — use the quick-log form instead.
+        return flash_redirect(
+            "/schedules", "Use the feeding form on that schedule to log the feeding."
+        )
 
     now = utcnow()
     message = ""
@@ -424,74 +477,31 @@ def schedule_done(
     record_kind: str | None = None
 
     if schedule.kind == "feeding":
-        reptile = (
-            db.get(Reptile, schedule.target_id) if schedule.target_type == "reptile" else None
-        )
-        if reptile is not None:
-            feeding = Feeding(
-                reptile_id=reptile.id,
-                feeder_size_id=schedule.feeder_size_id,
-                count=1,
-                accepted="accepted",
-                feed_type=None,
-                notes="Scheduled feeding (marked done from schedules).",
-                user_id=user.id,
-                fed_at=now,
+        # Enclosure target: no single reptile to log a Feeding against.
+        if schedule.feeder_size_id is not None:
+            size = schedule.feeder_size
+            stock = size.stock
+            if stock is None:
+                stock = FeederStock(feeder_size_id=size.id)
+                db.add(stock)
+            if stock.quantity < 1:
+                db.rollback()
+                return flash_redirect(
+                    "/schedules",
+                    f"Out of stock for {size.item.name} — {size.name}; restock first.",
+                )
+            stock.quantity -= 1
+            stock.updated_at = now
+            db.add(
+                StockMovement(
+                    feeder_size_id=size.id,
+                    delta=-1,
+                    reason="feeding",
+                    feeding_id=None,
+                    user_id=user.id,
+                )
             )
-            db.add(feeding)
-            db.flush()  # get feeding.id for the ledger link, still uncommitted
-            record, record_id, record_kind = feeding, feeding.id, "feeding"
-            if schedule.feeder_size_id is not None:
-                size = schedule.feeder_size
-                stock = size.stock
-                if stock is None:
-                    stock = FeederStock(feeder_size_id=size.id)
-                    db.add(stock)
-                if stock.quantity < 1:
-                    db.rollback()
-                    return flash_redirect(
-                        "/schedules",
-                        f"Out of stock for {size.item.name} — {size.name}; restock first, "
-                        f"or log the feeding from the reptile page with 'deduct from stock' unchecked.",
-                    )
-                stock.quantity -= 1
-                stock.updated_at = now
-                db.add(
-                    StockMovement(
-                        feeder_size_id=size.id,
-                        delta=-1,
-                        reason="feeding",
-                        feeding_id=feeding.id,
-                        user_id=user.id,
-                    )
-                )
-            message = f"Feeding logged for {reptile.name}."
-        else:
-            # Enclosure target: no single reptile to log a Feeding against.
-            if schedule.feeder_size_id is not None:
-                size = schedule.feeder_size
-                stock = size.stock
-                if stock is None:
-                    stock = FeederStock(feeder_size_id=size.id)
-                    db.add(stock)
-                if stock.quantity < 1:
-                    db.rollback()
-                    return flash_redirect(
-                        "/schedules",
-                        f"Out of stock for {size.item.name} — {size.name}; restock first.",
-                    )
-                stock.quantity -= 1
-                stock.updated_at = now
-                db.add(
-                    StockMovement(
-                        feeder_size_id=size.id,
-                        delta=-1,
-                        reason="feeding",
-                        feeding_id=None,
-                        user_id=user.id,
-                    )
-                )
-            message = "Enclosure feeding cycle recorded (no reptile feeding entry)."
+        message = "Enclosure feeding cycle recorded (no reptile feeding entry)."
     else:
         event_type = KIND_EVENT_TYPE[schedule.kind]
         if schedule.target_type == "reptile":
@@ -554,6 +564,99 @@ def schedule_done_weighing(
         weight.id,
         None,
         f"Weighed at {grams_float:g} g.",
+    )
+
+
+@router.post("/schedules/{schedule_id}/done-feeding")
+def schedule_done_feeding(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    feeder_size_id: str = Form(""),
+    count: str = Form("1"),
+    accepted: str = Form("accepted"),
+    deduct_stock: str = Form(""),
+):
+    """Quick-log feeding form: log the Feeding row (deducting stock when
+    checked), then finish the schedule cycle — all in one transaction."""
+    schedule, err = _load_schedule(db, user, schedule_id)
+    if err is not None:
+        return err
+    if schedule.kind != "feeding":
+        return flash_redirect("/schedules", "That schedule isn't a feeding.")
+    if schedule.target_type != "reptile":
+        # Enclosure feedings have no single reptile to log a Feeding against;
+        # the one-click done handles their stock deduction.
+        return flash_redirect("/schedules", "Use the done button for that enclosure feeding.")
+    reptile = db.get(Reptile, schedule.target_id)
+    if reptile is None:
+        return flash_redirect("/schedules", "The reptile for that schedule is gone.")
+
+    if accepted not in QUICK_LOG_STATUSES:
+        accepted = "accepted"
+    try:
+        count_int = int(count)
+    except ValueError:
+        return flash_redirect("/schedules", "Quantity must be a whole number.")
+    if count_int <= 0:
+        return flash_redirect("/schedules", "Quantity must be at least 1.")
+    size: FeederSize | None = None
+    size_id = int(feeder_size_id) if feeder_size_id.strip() else None
+    if size_id is not None:
+        size = db.get(FeederSize, size_id)
+        if size is None:
+            return flash_redirect("/schedules", "Feeder size not found.")
+
+    # Explicit checkbox wins: present with a truthy value → deduct; absent → no.
+    should_deduct = deduct_stock.strip().lower() in ("on", "1", "true", "yes")
+    if should_deduct and size is None:
+        should_deduct = False
+
+    now = utcnow()
+    feeding = Feeding(
+        reptile_id=reptile.id,
+        feeder_size_id=size.id if size else None,
+        count=count_int,
+        accepted=accepted,
+        feed_type=None,
+        notes="Scheduled feeding (quick log from schedules).",
+        user_id=user.id,
+        fed_at=now,
+    )
+    db.add(feeding)
+    db.flush()  # get feeding.id for the ledger link, still uncommitted
+    if should_deduct and size is not None:
+        stock = size.stock
+        if stock is None:
+            stock = FeederStock(feeder_size_id=size.id)
+            db.add(stock)
+        if stock.quantity < count_int:
+            db.rollback()
+            return flash_redirect(
+                "/schedules",
+                f"Only {stock.quantity} of {size.item.name} — {size.name} in stock, "
+                f"can't deduct {count_int}. Restock or correct first, or uncheck "
+                f"'deduct from stock' and log without deducting.",
+            )
+        stock.quantity -= count_int
+        stock.updated_at = now
+        db.add(
+            StockMovement(
+                feeder_size_id=size.id,
+                delta=-count_int,
+                reason="feeding",
+                feeding_id=feeding.id,
+                user_id=user.id,
+            )
+        )
+    return _finish_cycle(
+        db,
+        schedule,
+        user,
+        feeding,
+        feeding.id,
+        "feeding",
+        f"Feeding logged for {reptile.name} ({accepted}).",
     )
 
 

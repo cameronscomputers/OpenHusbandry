@@ -22,7 +22,15 @@
         <p class="text-sm text-stone-500">{{ reptile.species }}{% if reptile.morph %} — {{ reptile.morph }}{% endif %}</p>
       </div>
     </div>
-    <a href="/reptiles/{{ reptile.id }}/edit" class="btn-secondary shrink-0">Edit</a>
+    <div class="flex shrink-0 items-center gap-2">
+      <form method="post" action="/reptiles/{{ reptile.id }}/notify">
+        <input type="hidden" name="enabled" value="{{ '1' if notify_enabled else '0' }}">
+        <button type="submit" class="btn-secondary" title="Toggle alerts for this reptile (affects you only)">
+          {% if notify_enabled %}Mute my alerts{% else %}Unmute my alerts{% endif %}
+        </button>
+      </form>
+      <a href="/reptiles/{{ reptile.id }}/edit" class="btn-secondary">Edit</a>
+    </div>
   </div>
 
   <div class="card p-5">

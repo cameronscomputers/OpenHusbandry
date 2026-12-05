@@ -8,7 +8,15 @@
       <p class="text-xs uppercase tracking-wide text-stone-400">Enclosure</p>
       <h1 class="text-xl font-semibold text-stone-900">{{ enclosure.name }}</h1>
     </div>
-    <a href="/enclosures/{{ enclosure.id }}/edit" class="btn-secondary">Edit</a>
+    <div class="flex items-center gap-2">
+      <form method="post" action="/enclosures/{{ enclosure.id }}/notify">
+        <input type="hidden" name="enabled" value="{{ '1' if notify_enabled else '0' }}">
+        <button type="submit" class="btn-secondary" title="Toggle alerts for this enclosure (affects you only)">
+          {% if notify_enabled %}Mute my alerts{% else %}Unmute my alerts{% endif %}
+        </button>
+      </form>
+      <a href="/enclosures/{{ enclosure.id }}/edit" class="btn-secondary">Edit</a>
+    </div>
   </div>
 
   {% if enclosure.location or enclosure.notes %}

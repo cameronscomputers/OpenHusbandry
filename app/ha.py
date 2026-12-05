@@ -159,14 +159,26 @@ def ha_history_period(
 
 
 def ha_notify_services(base_url: str, token: str) -> list[str]:
-    """GET /api/services → sorted full service ids in the notify domain."""
+    """GET /api/services → sorted full service ids in the notify domain.
+
+    HA has returned two shapes for this endpoint: a ``{domain: {service: ...}}``
+    mapping (old) and a list of ``{"domain": ..., "services": {...}}`` objects
+    (newer releases). Both are handled.
+    """
     with _client(base_url, token) as client:
         data = _raise_for_status(client.get("/api/services"))
-    if not isinstance(data, dict):
-        raise HAError("Unexpected /api/services response (expected a mapping).")
-    services = data.get("notify")
-    if not isinstance(services, dict):
-        return []
+    services: dict = {}
+    if isinstance(data, dict):
+        raw = data.get("notify")
+        if isinstance(raw, dict):
+            services = raw
+    elif isinstance(data, list):
+        for entry in data:
+            if isinstance(entry, dict) and entry.get("domain") == "notify":
+                raw = entry.get("services")
+                if isinstance(raw, dict):
+                    services = raw
+                break
     return sorted(f"notify.{name}" for name in services)
 
 
@@ -187,11 +199,15 @@ def ha_notify_push(
     domain, _, name = service.partition(".")
     if not domain or not name:
         raise HAError(f"Not a valid service id: {service!r}")
+    payload = {"title": title, "message": message, "data": {"tag": tag}}
     with _client(base_url, token) as client:
-        resp = client.post(
-            f"/api/services/{domain}/{name}/call",
-            json={"title": title, "message": message, "data": {"tag": tag}},
-        )
+        # HA 2026.x removed the "/call" suffix from the service-call endpoint
+        # (POST /api/services/{domain}/{service}); a 404 there means an older
+        # HA that still expects the legacy path, so fall back to it. A missing
+        # service itself is a 400 on both, so the retry is only for the route.
+        resp = client.post(f"/api/services/{domain}/{name}", json=payload)
+        if resp.status_code == 404:
+            resp = client.post(f"/api/services/{domain}/{name}/call", json=payload)
     _raise_for_status(resp)
 
 

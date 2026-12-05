@@ -50,5 +50,45 @@
       <button type="submit" class="btn-primary">Save</button>
     </form>
   </div>
+
+  <div class="card p-5">
+    <h2 class="text-sm font-semibold text-stone-700">Home Assistant notifications</h2>
+    <p class="mt-1 text-xs text-stone-500">
+      Your personal <code>notify.*</code> service for schedule, stock and sensor alerts.
+      Leave blank to use the global service from Settings → Home Assistant.
+    </p>
+    {% if ha_error %}
+    <div class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800 ring-1 ring-amber-200">
+      {{ ha_error }}
+    </div>
+    {% endif %}
+    {% if not ha_connected %}
+    <p class="mt-3 text-xs text-stone-500">
+      Home Assistant isn't connected yet — enter a service id manually
+      (for example <code>notify.mobile_app_phone</code>), or ask an admin to set up the connection.
+    </p>
+    {% endif %}
+    {% set services = (notify_services if (not user.ha_notify_service or user.ha_notify_service in notify_services) else [user.ha_notify_service] + notify_services) %}
+    <form method="post" action="/profile" class="mt-3 space-y-4">
+      <input type="hidden" name="display_name" value="{{ user.display_name }}">
+      <div>
+        <label for="ha_notify_service" class="label">Notify service</label>
+        {% if services %}
+        <select name="ha_notify_service" id="ha_notify_service" class="input">
+          <option value="">— global (Settings → Home Assistant) —</option>
+          {% for svc in services %}
+          <option value="{{ svc }}" {% if user.ha_notify_service == svc %}selected{% endif %}>{{ svc }}</option>
+          {% endfor %}
+        </select>
+        {% else %}
+        <input type="text" name="ha_notify_service" id="ha_notify_service" class="input" placeholder="notify.mobile_app_phone" value="{{ user.ha_notify_service or '' }}">
+        {% endif %}
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="submit" class="btn-primary">Save</button>
+        <button type="submit" formaction="/profile/ha-test" class="btn-secondary">Test notification</button>
+      </div>
+    </form>
+  </div>
 </div>
 {% endblock %}

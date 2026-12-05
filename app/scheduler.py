@@ -48,7 +48,10 @@ from .models import (
     HAHistory,
     HASettings,
     Reptile,
+    ResourceShare,
     Schedule,
+    User,
+    UserNotificationPref,
     utcnow,
 )
 
@@ -137,35 +140,134 @@ def _low_stock(db: Session) -> list[FeederStock]:
     )
 
 
-def _push_ha(ha: HASettings | None, alerts: list[Alert]) -> None:
-    """Push newly raised alerts to Home Assistant (M6).
+def _alert_resource(
+    db: Session, alert: Alert
+) -> tuple[str, int] | None:
+    """The (resource_type, resource_id) an alert is about, or None when it is
+    global (low stock, HA offline — nothing per-resource to mute against).
 
-    Skipped silently until an ``ha_settings`` row exists or no notify target
-    is configured. The ``tag`` (the alert's dedupe key) makes HA mobile-app
-    notifications replace in place when the same alert re-raises.
+    - schedule alerts belong to the schedule's target (reptile/enclosure);
+    - sensor alerts belong to the mapped enclosure;
+    - low stock is room-wide and has no single resource.
     """
-    if ha is None or not alerts or not ha.notify_service:
-        return
-    token: str | None = None
-    for alert in alerts:
-        try:
-            if token is None:
-                token = decrypt_token(ha.token_ciphertext)
-            ha_notify_push(
-                ha.base_url,
-                token,
-                ha.notify_service,
-                NOTIFY_TITLE,
-                alert.message,
-                alert.dedupe_key,
+    if alert.reference_type == "schedule":
+        schedule = db.get(Schedule, alert.reference_id or 0)
+        if schedule is None or schedule.target_type not in ("reptile", "enclosure"):
+            return None
+        return schedule.target_type, schedule.target_id
+    if alert.reference_type == "ha_entity_mapping":
+        mapping = db.get(HAEntityMapping, alert.reference_id or 0)
+        if mapping is None:
+            return None
+        return "enclosure", mapping.enclosure_id
+    return None
+
+
+def _resource_recipients(db: Session, resource_type: str, resource_id: int) -> list[User]:
+    """Users to notify about a resource: its owner, everyone it is shared
+    with, and admins (who can see everything)."""
+    model = Reptile if resource_type == "reptile" else Enclosure
+    recipients: dict[int, User] = {}
+    target = db.get(model, resource_id)
+    if target is not None:
+        if target.owner_id is not None:
+            owner = db.get(User, target.owner_id)
+            if owner is not None:
+                recipients[owner.id] = owner
+        for share in db.scalars(
+            select(ResourceShare).where(
+                ResourceShare.resource_type == resource_type,
+                ResourceShare.resource_id == resource_id,
             )
-        except InvalidToken:
-            logger.error("HA token no longer decrypts (key changed?) — notify skipped")
-            break
-        except Exception as exc:
-            # Degrade to in-app-only: a notify failure must never break the
-            # alert engine (the alert row is already committed).
-            logger.warning("HA notify push failed: %s", exc)
+        ):
+            user = db.get(User, share.shared_with_user_id)
+            if user is not None:
+                recipients[user.id] = user
+    for user in db.scalars(select(User).where(User.role == "admin")):
+        recipients[user.id] = user
+    return list(recipients.values())
+
+
+def _muted(db: Session, user: User, resource: tuple[str, int] | None) -> bool:
+    """True when this user explicitly muted this resource (an enabled=0 row).
+    No row means enabled — only an explicit opt-out suppresses."""
+    if resource is None:
+        return False
+    resource_type, resource_id = resource
+    return (
+        db.scalar(
+            select(UserNotificationPref.id).where(
+                UserNotificationPref.user_id == user.id,
+                UserNotificationPref.resource_type == resource_type,
+                UserNotificationPref.resource_id == resource_id,
+                UserNotificationPref.enabled.is_(False),
+            )
+        )
+        is not None
+    )
+
+
+def _push_ha(ha: HASettings | None, alerts: list[Alert]) -> None:
+    """Fan newly raised alerts out to Home Assistant (M6 + per-keeper targets).
+
+    Each alert goes to the users it is relevant to — the schedule target's
+    owner/share-holders/admins for schedules, the mapped enclosure's
+    viewers for sensor alerts, and every user for room-wide ones (low stock,
+    HA offline). A per-resource mute (``user_notification_prefs`` with
+    enabled=0) suppresses a recipient; everyone else is pushed to their own
+    ``users.ha_notify_service``, falling back to the global
+    ``ha_settings.notify_service``. The ``tag`` (the alert's dedupe key)
+    makes HA mobile-app notifications replace in place when the same alert
+    re-raises, and identical (service, tag) pairs are pushed only once so a
+    group of keepers sharing one global service gets a single notification.
+
+    Skipped silently until an ``ha_settings`` row exists. A notify failure
+    never breaks the alert engine (the alert rows are already committed).
+    """
+    if ha is None or not alerts:
+        return
+    try:
+        token = decrypt_token(ha.token_ciphertext)
+    except InvalidToken:
+        logger.error("HA token no longer decrypts (key changed?) — notify skipped")
+        return
+    # Callers have already committed; a fresh session keeps the recipient
+    # lookups independent of their (possibly closed) sessions.
+    with SessionLocal() as db:
+        pushed: set[tuple[str, str]] = set()
+        for alert in alerts:
+            resource = _alert_resource(db, alert)
+            if resource is None:
+                # Room-wide alert: every user is a recipient.
+                recipients = list(db.scalars(select(User).order_by(User.id)).all())
+            else:
+                recipients = _resource_recipients(db, resource[0], resource[1])
+            for user in recipients:
+                if _muted(db, user, resource):
+                    continue
+                service = user.ha_notify_service or ha.notify_service
+                if not service:
+                    continue
+                key = (service, alert.dedupe_key)
+                if key in pushed:
+                    continue
+                pushed.add(key)
+                try:
+                    ha_notify_push(
+                        ha.base_url,
+                        token,
+                        service,
+                        NOTIFY_TITLE,
+                        alert.message,
+                        alert.dedupe_key,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "HA notify push failed (user %d, %s): %s",
+                        user.id,
+                        alert.dedupe_key,
+                        exc,
+                    )
 
 
 def run_check_now(db: Session) -> dict:

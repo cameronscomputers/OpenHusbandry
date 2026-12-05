@@ -23,7 +23,8 @@ from ..auth import (
 )
 from ..config import get_settings
 from ..database import get_db
-from ..models import User
+from ..ha import HAError, decrypt_token, ha_notify_push, ha_notify_services
+from ..models import HASettings, User
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -273,9 +274,43 @@ def admin_set_role(
 # ---------- Profile ----------
 
 
+def _ha_notify_context(db: Session) -> dict:
+    """HA notify dropdown data for the profile page.
+
+    Calls HA only when the global HA row (id=1) has a base URL and stored
+    token. Page loads normally must never call HA — this dropdown is the one
+    accepted exception (guarded so the page still renders when HA is
+    unreachable; the free-text input is the fallback either way).
+    """
+    ctx = {
+        "ha_connected": False,
+        "notify_services": [],
+        "global_notify_service": None,
+        "ha_error": None,
+    }
+    ha = db.get(HASettings, 1)
+    if ha is None or not ha.base_url:
+        return ctx
+    ctx["global_notify_service"] = ha.notify_service
+    try:
+        token = decrypt_token(ha.token_ciphertext)
+    except Exception:
+        ctx["ha_error"] = "The stored HA token can't be decrypted — check Settings → Home Assistant."
+        return ctx
+    ctx["ha_connected"] = True
+    try:
+        ctx["notify_services"] = ha_notify_services(ha.base_url, token)
+    except HAError as exc:
+        ctx["ha_error"] = str(exc)
+    except Exception as exc:  # connection refused, DNS, timeout
+        ctx["ha_error"] = f"Could not reach Home Assistant ({type(exc).__name__})."
+    return ctx
+
+
 @router.get("/profile")
 def profile_page(
     request: Request,
+    db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
 ):
     if user is None:
@@ -284,7 +319,13 @@ def profile_page(
     response = templates.TemplateResponse(
         request,
         "profile.html",
-        {"user": user, "settings": get_settings(), "flash": flash, "error": None},
+        {
+            "user": user,
+            "settings": get_settings(),
+            "flash": flash,
+            "error": None,
+            **_ha_notify_context(db),
+        },
     )
     if request.cookies.get(FLASH_COOKIE):
         response.delete_cookie(FLASH_COOKIE)
@@ -297,6 +338,7 @@ def profile_update(
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
     display_name: str = Form(...),
+    ha_notify_service: str = Form(""),
     current_password: str = Form(""),
     new_password: str = Form(""),
 ):
@@ -304,27 +346,79 @@ def profile_update(
         return RedirectResponse("/login", status_code=303)
     display_name = display_name.strip()
     if not display_name:
-        return _profile_render(request, user, "Display name cannot be empty.")
+        return _profile_render(request, user, db, "Display name cannot be empty.")
     if new_password:
         if len(new_password) < 8:
             return _profile_render(
-                request, user, "New password must be at least 8 characters."
+                request, user, db, "New password must be at least 8 characters."
             )
         if not verify_password(user.password_hash, current_password):
-            return _profile_render(request, user, "Current password is incorrect.")
+            return _profile_render(request, user, db, "Current password is incorrect.")
         user.password_hash = hash_password(new_password)
         message = "Password updated."
     else:
         message = "Profile updated."
     user.display_name = display_name
+    service = ha_notify_service.strip()
+    user.ha_notify_service = service if service else None
     db.commit()
     return flash_redirect("/profile", message)
 
 
-def _profile_render(request: Request, user: User, error: str):
+@router.post("/profile/ha-test")
+def profile_ha_test(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    """Send a test push to the user's own notify service (or the global one)."""
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    ha = db.get(HASettings, 1)
+    if ha is None or not ha.base_url:
+        return flash_redirect(
+            "/profile",
+            "No Home Assistant connection is configured. An admin must set it up under Settings → Home Assistant.",
+        )
+    service = (user.ha_notify_service or ha.notify_service or "").strip()
+    if not service:
+        return flash_redirect(
+            "/profile", "Set a notify service above first, then test it."
+        )
+    try:
+        token = decrypt_token(ha.token_ciphertext)
+    except Exception:
+        return flash_redirect(
+            "/profile", "The stored HA token can't be decrypted — an admin must re-enter it."
+        )
+    try:
+        ha_notify_push(
+            ha.base_url,
+            token,
+            service,
+            "Reptile Keeper",
+            "Test notification from your profile page.",
+            tag=f"keeper-test:user:{user.id}",
+        )
+    except HAError as exc:
+        return flash_redirect("/profile", f"Test failed: {exc}")
+    except Exception as exc:  # connection refused, DNS, timeout
+        return flash_redirect(
+            "/profile", f"Test failed: could not reach {ha.base_url} ({type(exc).__name__})"
+        )
+    return flash_redirect("/profile", f"Test notification sent via {service}.")
+
+
+def _profile_render(request: Request, user: User, db: Session, error: str):
     return templates.TemplateResponse(
         request,
         "profile.html",
-        {"user": user, "settings": get_settings(), "flash": None, "error": error},
+        {
+            "user": user,
+            "settings": get_settings(),
+            "flash": None,
+            "error": error,
+            **_ha_notify_context(db),
+        },
         status_code=400,
     )

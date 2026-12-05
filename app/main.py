@@ -294,6 +294,7 @@ def home(
             if s.target_type == "reptile"
             else enclosure_names.get(s.target_id)
         ) or "Unknown target"
+    quick_log_prefills = schedules_router._quick_log_prefills(db, list(due_schedules))
 
     enclosure_query = select(Enclosure).order_by(Enclosure.name)
     if enclosure_ids is not None:
@@ -368,6 +369,9 @@ def home(
             "kind_labels": KIND_LABELS,
             "event_labels": EVENT_LABELS,
             "due_schedules": due_schedules,
+            "quick_log_prefills": quick_log_prefills,
+            "quick_log_statuses": schedules_router.QUICK_LOG_STATUSES,
+            "size_options": schedules_router._size_options(db),
             "enclosure_cards": enclosure_cards,
             "low_stock": low_stock,
             "feedings": feedings,

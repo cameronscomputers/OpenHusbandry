@@ -54,17 +54,41 @@
         </div>
         {% if user.role != 'viewer' and s.is_active %}
         <div class="flex shrink-0 flex-col items-end gap-2">
-          {% if s.kind != 'weighing' %}
-          <form method="post" action="/schedules/{{ s.id }}/done">
-            <button type="submit" class="btn-primary">Mark done</button>
-          </form>
-          {% else %}
+          {% if s.kind == 'weighing' %}
           <form method="post" action="/schedules/{{ s.id }}/done-weighing"
                 class="flex items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
             <input type="number" name="grams" class="input w-24" min="0" step="any" required
                    placeholder="grams" aria-label="Weight in grams">
             <input type="text" name="notes" class="input w-28" placeholder="notes" aria-label="Notes">
             <button type="submit" class="btn-primary">Log</button>
+          </form>
+          {% elif s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id) %}
+          {% set prefill = quick_log_prefills[s.id] %}
+          <form method="post" action="/schedules/{{ s.id }}/done-feeding"
+                class="flex w-full flex-wrap items-center justify-end gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
+            <select name="feeder_size_id" class="input max-w-52 flex-1" aria-label="Feeder size for {{ s.name }}">
+              {% for size_id, size_label in size_options %}
+              <option value="{{ size_id }}" {% if size_id == prefill.size_id %}selected{% endif %}>{{ size_label }}</option>
+              {% endfor %}
+            </select>
+            <input type="number" name="count" class="input w-16" min="1" step="1"
+                   value="{{ prefill.count }}" aria-label="Quantity for {{ s.name }}">
+            <select name="accepted" class="input" aria-label="Feeding result for {{ s.name }}">
+              {% for status in quick_log_statuses %}
+              <option value="{{ status }}" {% if status == prefill.accepted %}selected{% endif %}>{{ status | title }}</option>
+              {% endfor %}
+            </select>
+            <label class="flex items-center gap-1.5 text-xs text-stone-600">
+              <input type="checkbox" name="deduct_stock" value="on"
+                     {% if prefill.deduct %}checked{% endif %}
+                     class="h-3.5 w-3.5 rounded border-stone-300 text-scale-600">
+              Deduct stock
+            </label>
+            <button type="submit" class="btn-primary">Log</button>
+          </form>
+          {% else %}
+          <form method="post" action="/schedules/{{ s.id }}/done">
+            <button type="submit" class="btn-primary">Mark done</button>
           </form>
           {% endif %}
         </div>

@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash, require_writer
 from ..config import get_settings
 from ..database import get_db
-from ..models import Enclosure, Event, Reptile, ResourceShare, User
+from ..models import Enclosure, Event, Reptile, ResourceShare, User, UserNotificationPref
 from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
 from ..timeutil import local_today
 
@@ -111,6 +111,22 @@ def _share_context(db: Session, user: User, reptile: Reptile) -> dict:
         "can_manage_shares": can and can_manage(user),
         "owner_name": owner_display_name(db, user, reptile),
     }
+
+
+def _notify_enabled(db: Session, user: User, resource_type: str, resource_id: int) -> bool:
+    """Effective per-resource notify state for this user.
+
+    No row (or a row with enabled=1) means enabled; only an explicit
+    enabled=0 row suppresses alerts.
+    """
+    pref = db.scalar(
+        select(UserNotificationPref).where(
+            UserNotificationPref.user_id == user.id,
+            UserNotificationPref.resource_type == resource_type,
+            UserNotificationPref.resource_id == resource_id,
+        )
+    )
+    return pref is None or pref.enabled
 
 
 def _reptiles_query(q: str, species: str, include_inactive: bool, scope=None):
@@ -316,6 +332,7 @@ def reptile_detail(
             "weight_deltas": weight_deltas,
             "transfer_users": transfer_users,
             "can_transfer": bool(transfer_users),
+            "notify_enabled": _notify_enabled(db, user, "reptile", reptile.id),
             **_share_context(db, user, reptile),
         },
     )
@@ -650,3 +667,48 @@ def reptile_delete(
     db.commit()
     _remove_photo_file(photo_path)
     return flash_redirect("/reptiles", f"Deleted {name}.")
+
+
+@router.post("/reptiles/{reptile_id}/notify")
+def reptile_notify_toggle(
+    reptile_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    enabled: str = Form("1"),
+):
+    """Toggle this user's alerts for this reptile.
+
+    Anyone who can view the reptile may mute their own notifications for
+    it (including via a share); a row only ever exists when muted.
+    """
+    if user is None:
+        return _login_redirect()
+    reptile = db.get(Reptile, reptile_id)
+    if reptile is None or not can_view(db, user, reptile):
+        return flash_redirect("/reptiles", "Reptile not found.")
+    pref = db.scalar(
+        select(UserNotificationPref).where(
+            UserNotificationPref.user_id == user.id,
+            UserNotificationPref.resource_type == "reptile",
+            UserNotificationPref.resource_id == reptile_id,
+        )
+    )
+    turning_on = enabled.strip().lower() in ("1", "on", "true", "yes")
+    if turning_on and pref is not None and not pref.enabled:
+        pref.enabled = True
+    elif not turning_on:
+        if pref is None:
+            pref = UserNotificationPref(
+                user_id=user.id,
+                resource_type="reptile",
+                resource_id=reptile_id,
+                enabled=False,
+            )
+            db.add(pref)
+        else:
+            pref.enabled = False
+    db.commit()
+    state = "on" if turning_on else "off"
+    return flash_redirect(
+        f"/reptiles/{reptile_id}", f"Notifications for {reptile.name} turned {state} for you."
+    )

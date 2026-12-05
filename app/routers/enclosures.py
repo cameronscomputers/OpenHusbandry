@@ -11,7 +11,15 @@ from sqlalchemy.orm import Session
 from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash
 from ..config import get_settings
 from ..database import get_db
-from ..models import HACache, HAHistory, Enclosure, ResourceShare, Reptile, User
+from ..models import (
+    HACache,
+    HAHistory,
+    Enclosure,
+    ResourceShare,
+    Reptile,
+    User,
+    UserNotificationPref,
+)
 from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
 from ..timeutil import local_today, local_tz
 
@@ -56,6 +64,22 @@ def _local_timestamp(ts: str | None) -> str | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(local_tz()).strftime("%b %-d, %-I:%M %p")
+
+
+def _notify_enabled(db: Session, user: User, resource_type: str, resource_id: int) -> bool:
+    """Effective per-resource notify state for this user.
+
+    No row (or a row with enabled=1) means enabled; only an explicit
+    enabled=0 row suppresses alerts.
+    """
+    pref = db.scalar(
+        select(UserNotificationPref).where(
+            UserNotificationPref.user_id == user.id,
+            UserNotificationPref.resource_type == resource_type,
+            UserNotificationPref.resource_id == resource_id,
+        )
+    )
+    return pref is None or pref.enabled
 
 
 def _ha_tiles(db: Session, enclosures: list[Enclosure]) -> dict[int, list[dict]]:
@@ -283,6 +307,7 @@ def enclosure_detail(
             "tiles": tiles,
             "unit_for": {t["entity_id"]: t["value"] for t in tiles.get(enclosure.id, [])},
             "sparklines": _ha_sparklines(db, enclosure),
+            "notify_enabled": _notify_enabled(db, user, "enclosure", enclosure.id),
             **_share_context(db, user, enclosure),
         },
     )
@@ -448,3 +473,48 @@ def enclosure_unshare(
     else:
         message = "No share to remove."
     return flash_redirect(f"/enclosures/{enclosure_id}", message)
+
+
+@router.post("/enclosures/{enclosure_id}/notify")
+def enclosure_notify_toggle(
+    enclosure_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    enabled: str = Form("1"),
+):
+    """Toggle this user's alerts for this enclosure.
+
+    Anyone who can view the enclosure may mute their own notifications for
+    it (including via a share); a row only ever exists when muted.
+    """
+    if user is None:
+        return _login_redirect()
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not can_view(db, user, enclosure):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    pref = db.scalar(
+        select(UserNotificationPref).where(
+            UserNotificationPref.user_id == user.id,
+            UserNotificationPref.resource_type == "enclosure",
+            UserNotificationPref.resource_id == enclosure_id,
+        )
+    )
+    turning_on = enabled.strip().lower() in ("1", "on", "true", "yes")
+    if turning_on and pref is not None and not pref.enabled:
+        pref.enabled = True
+    elif not turning_on:
+        if pref is None:
+            pref = UserNotificationPref(
+                user_id=user.id,
+                resource_type="enclosure",
+                resource_id=enclosure_id,
+                enabled=False,
+            )
+            db.add(pref)
+        else:
+            pref.enabled = False
+    db.commit()
+    state = "on" if turning_on else "off"
+    return flash_redirect(
+        f"/enclosures/{enclosure_id}", f"Notifications for this enclosure turned {state} for you."
+    )

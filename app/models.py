@@ -48,6 +48,10 @@ class User(Base):
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
     )
     last_login_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # This keeper's own Home Assistant notify service (e.g.
+    # "notify.mobile_app_..."). NULL = fall back to the global
+    # HASettings.notify_service for scheduler alert fan-out.
+    ha_notify_service: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         CheckConstraint("role IN ('admin','keeper','viewer')"),
@@ -61,6 +65,9 @@ class User(Base):
         back_populates="owner", cascade="all, delete-orphan"
     )
     shopping_qty_overrides: Mapped[list["ShoppingQtyOverride"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    notification_prefs: Mapped[list["UserNotificationPref"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
 
@@ -238,7 +245,7 @@ class Feeding(Base):
 
     __table_args__ = (
         CheckConstraint("count > 0"),
-        CheckConstraint("accepted IN ('accepted','refused')"),
+        CheckConstraint("accepted IN ('accepted','refused','regurgitated')"),
         CheckConstraint("feed_type IN ('frozen_thawed','live','other')"),
         Index("idx_feedings_reptile_time", column("reptile_id"), column("fed_at").desc()),
         Index("idx_feedings_time", column("fed_at").desc()),
@@ -641,3 +648,38 @@ class ShoppingQtyOverride(Base):
     feeder_size: Mapped["FeederSize"] = relationship(
         back_populates="qty_overrides"
     )
+
+
+class UserNotificationPref(Base):
+    """Per-keeper opt-in/out for notifications on a single resource.
+
+    ``resource_type`` is ``'enclosure'`` or ``'reptile'`` and
+    ``resource_id`` references the matching table's primary key (no FK
+    constraint, so deleting a resource just orphans the pref row; the
+    unique triple keeps one row per (user, resource) pair). A missing row
+    means *enabled*: the scheduler only suppresses a keeper's alerts for a
+    resource when an explicit row with ``enabled = 0`` exists.
+    """
+
+    __tablename__ = "user_notification_prefs"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    resource_type: Mapped[str] = mapped_column(Text)
+    resource_id: Mapped[int] = mapped_column(INTEGER)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+
+    __table_args__ = (
+        CheckConstraint("resource_type IN ('enclosure','reptile')"),
+        UniqueConstraint("user_id", "resource_type", "resource_id"),
+        Index("idx_user_notification_prefs_user", "user_id"),
+        Index(
+            "idx_user_notification_prefs_resource",
+            "resource_type",
+            "resource_id",
+        ),
+    )
+
+    user: Mapped["User"] = relationship(back_populates="notification_prefs")
