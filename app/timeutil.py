@@ -36,6 +36,26 @@ def local_now_input() -> str:
     return now.replace(second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M")
 
 
+def format_local_dt(utc_text: str | None) -> str:
+    """A stored UTC timestamp (``YYYY-MM-DDTHH:MM:SS.fffZ``) rendered in the
+    viewer's local timezone, e.g. ``Dec 4, 2026, 9:41 PM``.
+
+    Returns ``""`` when the value is missing or unparseable. Pre-formatted in
+    routers so templates never need a Jinja timezone filter (Jinja2Templates
+    is instantiated per module)."""
+    if not utc_text:
+        return ""
+    try:
+        dt = datetime.fromisoformat(utc_text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    local = dt.astimezone(local_tz())
+    hour = local.strftime("%I").lstrip("0") or "12"
+    return f"{local:%b} {local.day}, {local:%Y}, {hour}:{local:%M} {local:%p}"
+
+
 def is_future_date(date_str: str) -> bool:
     """True if a ``YYYY-MM-DD`` form value is strictly after local today."""
     if not date_str or len(date_str) != 10:

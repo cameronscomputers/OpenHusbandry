@@ -3,12 +3,15 @@
 {% block title %}Feeders · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="space-y-6" x-data="{ showNew: false }">
-  <div class="flex items-baseline justify-between">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
     <h1 class="text-xl font-semibold text-stone-900">Feeders</h1>
-    {% if user.role != 'viewer' %}
-    <button type="button" @click="showNew = !showNew" class="btn-primary"
-            x-text="showNew ? 'Cancel' : 'New feeder'">New feeder</button>
-    {% endif %}
+    <div class="flex items-center gap-3">
+      <a href="/feeders/shopping-list" class="text-sm font-medium text-scale-700 hover:text-scale-900">Shopping list</a>
+      {% if user.role != 'viewer' %}
+      <button type="button" @click="showNew = !showNew" class="btn-primary"
+              x-text="showNew ? 'Cancel' : 'New feeder'">New feeder</button>
+      {% endif %}
+    </div>
   </div>
 
   {% if all_locations %}
@@ -116,16 +119,42 @@
 
       <div class="mt-3 space-y-2">
         {% for size in item.sizes %}
-        <div class="rounded-lg ring-1 ring-stone-200">
+        <div class="rounded-lg ring-1 ring-stone-200" x-data="{ showSizeEdit: false }">
           <div class="flex flex-wrap items-center justify-between gap-2 p-3">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-medium text-stone-900">{{ size.name }}</span>
               {% if size.stock and size.stock.quantity <= size.stock.low_stock_at %}
               <span class="badge bg-amber-100 text-amber-800">low stock</span>
               {% endif %}
+              {% if size.supplier %}
+              <span class="badge bg-stone-100 text-stone-600">{{ size.supplier }}</span>
+              {% endif %}
+              {% if restock_dates[size.id] %}
+              <span class="text-xs text-stone-400">Last restocked {{ restock_dates[size.id] }}</span>
+              {% endif %}
             </div>
-            <span class="text-sm font-semibold tabular-nums text-stone-900">{{ size.stock.quantity if size.stock else 0 }} in stock</span>
+            <div class="flex items-center gap-3">
+              <span class="text-sm font-semibold tabular-nums text-stone-900">{{ size.stock.quantity if size.stock else 0 }} in stock</span>
+              {% if user.role != 'viewer' %}
+              <button type="button" @click="showSizeEdit = !showSizeEdit" class="text-xs font-medium text-scale-700 hover:text-scale-900"
+                      x-text="showSizeEdit ? 'Close' : 'Edit'">Edit</button>
+              {% endif %}
+            </div>
           </div>
+          <template x-if="showSizeEdit">
+            <form method="post" action="/feeders/sizes/{{ size.id }}"
+                  class="flex flex-col gap-3 border-t border-stone-200 p-3 sm:flex-row sm:items-end">
+              <div class="flex-1">
+                <label for="size-supplier-{{ size.id }}" class="label">Supplier</label>
+                <input type="text" id="size-supplier-{{ size.id }}" name="supplier" value="{{ size.supplier or '' }}" class="input" placeholder="e.g. local feed store" autocomplete="off">
+              </div>
+              <div class="w-32 sm:w-36">
+                <label for="size-threshold-{{ size.id }}" class="label">Low stock at</label>
+                <input type="number" id="size-threshold-{{ size.id }}" name="low_stock_at" class="input" value="{{ size.stock.low_stock_at if size.stock else 5 }}" min="0" step="1">
+              </div>
+              <button type="submit" class="btn-secondary">Save</button>
+            </form>
+          </template>
           {% if user.role != 'viewer' %}
           <form method="post" action="/feeders/sizes/{{ size.id }}/adjust"
                 class="flex flex-col gap-2 border-t border-stone-200 p-3 sm:flex-row sm:items-end">
@@ -167,6 +196,10 @@
             <div class="w-32 sm:w-40">
               <label for="new-size-threshold-{{ item.id }}" class="label">Low stock at</label>
               <input type="number" id="new-size-threshold-{{ item.id }}" name="low_stock_at" class="input" value="5" min="0" step="1">
+            </div>
+            <div class="w-40 sm:w-56">
+              <label for="new-size-supplier-{{ item.id }}" class="label">Supplier</label>
+              <input type="text" id="new-size-supplier-{{ item.id }}" name="supplier" class="input" placeholder="optional" autocomplete="off">
             </div>
             <button type="submit" class="btn-secondary">Add</button>
           </form>

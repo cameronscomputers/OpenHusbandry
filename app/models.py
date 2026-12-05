@@ -57,6 +57,9 @@ class User(Base):
     weights: Mapped[list["Weight"]] = relationship(back_populates="user")
     events: Mapped[list["Event"]] = relationship(back_populates="user")
     stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="user")
+    shopping_list_items: Mapped[list["ShoppingListItem"]] = relationship(
+        back_populates="owner", cascade="all, delete-orphan"
+    )
 
 
 class Enclosure(Base):
@@ -165,6 +168,8 @@ class FeederSize(Base):
     )
     name: Mapped[str] = mapped_column(Text)
     sort_order: Mapped[int] = mapped_column(INTEGER, default=0, server_default=text("0"))
+    supplier: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_restocked_at: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (UniqueConstraint("feeder_item_id", "name"),)
 
@@ -177,6 +182,9 @@ class FeederSize(Base):
     )
     feedings: Mapped[list["Feeding"]] = relationship(back_populates="feeder_size")
     schedules: Mapped[list["Schedule"]] = relationship(back_populates="feeder_size")
+    shopping_items: Mapped[list["ShoppingListItem"]] = relationship(
+        back_populates="feeder_size"
+    )
 
 
 class FeederStock(Base):
@@ -560,3 +568,43 @@ class ResourceShare(Base):
     )
 
     user: Mapped["User"] = relationship()
+
+
+class ShoppingListItem(Base):
+    """A per-keeper shopping list entry.
+
+    Either references a feeder size (auto-listed when its stock falls to
+    ``FeederStock.low_stock_at``) or is a free-form ``custom_name`` entry.
+    ``feeder_size_id`` is ON DELETE SET NULL so manual items survive feeder
+    deletion.
+    """
+
+    __tablename__ = "shopping_list_items"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="CASCADE")
+    )
+    feeder_size_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="SET NULL"), nullable=True
+    )
+    custom_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    supplier: Mapped[str | None] = mapped_column(Text, nullable=True)
+    desired_qty: Mapped[int] = mapped_column(INTEGER, default=1, server_default=text("1"))
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    purchased: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("0")
+    )
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    owner: Mapped["User"] = relationship(back_populates="shopping_list_items")
+    feeder_size: Mapped["FeederSize | None"] = relationship(
+        back_populates="shopping_items"
+    )
+
+    __table_args__ = (
+        Index("idx_shopping_list_items_owner", "owner_id"),
+        Index("idx_shopping_list_items_purchased", "purchased"),
+    )

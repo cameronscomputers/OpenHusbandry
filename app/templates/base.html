@@ -54,6 +54,7 @@
             <div x-show="care" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200">
               <a href="/feeders" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Feeders</a>
               <a href="/schedules" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Schedules</a>
+              <a href="/feeders/shopping-list" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Shopping list</a>
               {% if user.role != 'viewer' %}
               <a href="/bulk" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Quick actions</a>
               {% endif %}
@@ -96,6 +97,7 @@
             <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Care</p>
             <a href="/feeders" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/feeders') else 'nav-link' }}">Feeders</a>
             <a href="/schedules" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/schedules') else 'nav-link' }}">Schedules</a>
+            <a href="/feeders/shopping-list" @click="mobile = false" class="{{ 'nav-link-active' if p == '/feeders/shopping-list' else 'nav-link' }}">Shopping list</a>
             {% if user.role != 'viewer' %}
             <a href="/bulk" @click="mobile = false" class="{{ 'nav-link-active' if p == '/bulk' else 'nav-link' }}">Quick actions</a>
             {% endif %}

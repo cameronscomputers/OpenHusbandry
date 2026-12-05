@@ -28,11 +28,13 @@ from ..models import (
     FeederSize,
     FeederStock,
     ResourceShare,
+    ShoppingListItem,
     StockMovement,
     User,
     utcnow,
 )
 from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
+from ..timeutil import format_local_dt
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
@@ -173,6 +175,8 @@ def _apply_adjustment(
 
     stock.quantity += delta
     stock.updated_at = utcnow()
+    if kind == "restock":
+        size.last_restocked_at = utcnow()
     db.add(
         StockMovement(
             feeder_size_id=size.id,
@@ -209,6 +213,13 @@ def feeder_list(
     if location:
         items = [i for i in items if i.storage_location == location]
     size_ids = [size.id for item in items for size in item.sizes]
+    # Pre-format last-restocked timestamps (UTC → viewer tz) router-side so the
+    # template needs no Jinja timezone filter (Jinja2Templates is per-module).
+    restock_dates = {
+        size.id: format_local_dt(size.last_restocked_at)
+        for item in items
+        for size in item.sizes
+    }
     recent_movements = (
         db.scalars(
             select(StockMovement)
@@ -233,6 +244,7 @@ def feeder_list(
             "share_contexts": {item.id: _share_context(db, user, item) for item in items},
             "all_locations": all_locations,
             "location": location,
+            "restock_dates": restock_dates,
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
         },
@@ -334,6 +346,7 @@ def feeder_size_create(
     user: User = Depends(require_writer),
     name: str = Form(""),
     low_stock_at: str = Form("5"),
+    supplier: str = Form(""),
 ):
     item = db.get(FeederItem, item_id)
     if item is None or not can_edit(db, user, item):
@@ -350,6 +363,7 @@ def feeder_size_create(
         feeder_item_id=item.id,
         name=name,
         sort_order=max_order + 1,
+        supplier=supplier.strip() or None,
     )
     db.add(size)
     db.flush()  # populate size.id before the stock row's FK needs it
@@ -360,6 +374,33 @@ def feeder_size_create(
         db.rollback()
         return flash_redirect("/feeders", f"{name} already exists under {item.name}.")
     return flash_redirect("/feeders", f"Added size {name} to {item.name}.")
+
+
+@router.post("/feeders/sizes/{size_id}")
+def feeder_size_update(
+    size_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    supplier: str = Form(""),
+    low_stock_at: str = Form("5"),
+):
+    """Edit a size's supplier and low-stock threshold (name changes go
+    through delete + recreate to keep the unique name-per-item simple)."""
+    size = _get_size_or_none(db, size_id)
+    item = size.item if size is not None else None
+    if size is None or item is None or not can_edit(db, user, item):
+        return flash_redirect("/feeders", "Feeder size not found.")
+    try:
+        threshold = max(0, int(low_stock_at))
+    except ValueError:
+        return flash_redirect("/feeders", "Low-stock threshold must be a whole number.")
+    size.supplier = supplier.strip() or None
+    if size.stock is not None:
+        size.stock.low_stock_at = threshold
+    db.commit()
+    return flash_redirect(
+        "/feeders", f"Updated {item.name} — {size.name}."
+    )
 
 
 @router.post("/feeders/sizes/{size_id}/delete")
@@ -378,6 +419,328 @@ def feeder_size_delete(
     db.delete(size)  # cascades to stock row and ledger rows
     db.commit()
     return flash_redirect("/feeders", f"Deleted {item.name} — {name}.")
+
+
+# ---------- Shopping list (per-keeper) ----------
+
+
+def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
+    """Flatten what the shopping list shows this user:
+
+    - *auto* entries: every accessible feeder size at/below its low-stock
+      threshold (owners, admins, and anyone the feeder is shared with), plus
+      whether the user may act on it (``can_edit`` on the feeder);
+    - *manual* entries: the user's own ``shopping_list_items`` rows (custom
+      or size-linked).
+
+    Shared feeders are actionable by anyone with edit access — a manual row is
+    not required; feeders the user has no access to never appear.
+    """
+    entries = []
+    q = select(FeederItem)
+    scope = scoped_filter(FeederItem, user, db, "feeder", all_keepers)
+    if scope is not None:
+        q = q.where(scope)
+    for item in db.scalars(q.order_by(FeederItem.name)).all():
+        if not item.is_active:
+            continue
+        for size in item.sizes:
+            stock = size.stock
+            if stock is None or stock.quantity > stock.low_stock_at:
+                continue
+            entries.append(
+                {
+                    "kind": "auto",
+                    "id": size.id,
+                    "name": f"{item.name} — {size.name}",
+                    "qty": stock.quantity,
+                    "threshold": stock.low_stock_at,
+                    "supplier": size.supplier,
+                    "location": item.storage_location,
+                    "can_edit": can_edit(db, user, item),
+                    "last_restocked": format_local_dt(size.last_restocked_at) or None,
+                }
+            )
+    for entry in db.scalars(
+        select(ShoppingListItem)
+        .where(ShoppingListItem.owner_id == user.id)
+        .order_by(ShoppingListItem.created_at.desc(), ShoppingListItem.id)
+    ).all():
+        size = entry.feeder_size
+        if size is not None and size.item is not None and size.item.is_active:
+            name = f"{size.item.name} — {size.name}"
+            linked = True
+            supplier = size.supplier or entry.supplier
+            location = size.item.storage_location
+            editable = can_edit(db, user, size.item)
+        else:
+            name = entry.custom_name or "Unknown item"
+            linked = False
+            supplier = entry.supplier
+            location = None
+            editable = False
+        entries.append(
+            {
+                "kind": "manual",
+                "id": entry.id,
+                "name": name,
+                "qty": entry.desired_qty,
+                "supplier": supplier,
+                "location": location,
+                "can_edit": editable,
+                "purchased": entry.purchased,
+                "notes": entry.notes,
+                "has_size": linked,
+            }
+        )
+    return entries
+
+
+def _shopping_groups(entries: list[dict], supplier: str, location: str) -> list[dict]:
+    """Filter entries by supplier/location, then group them: supplier groups
+    first (sorted), then storage-location groups, then an "Unspecified" bucket
+    for entries with neither."""
+
+    def matches(entry: dict) -> bool:
+        if supplier and entry["supplier"] != supplier:
+            return False
+        if location and entry["location"] != location:
+            return False
+        return True
+
+    entries = [entry for entry in entries if matches(entry)]
+    groups: dict[tuple, dict] = {}
+    for entry in entries:
+        if entry["supplier"]:
+            key = ("supplier", entry["supplier"])
+            label = entry["supplier"]
+            is_supplier = True
+        elif entry["location"]:
+            key = ("location", entry["location"])
+            label = entry["location"]
+            is_supplier = False
+        else:
+            key = ("location", None)
+            label = "Unspecified"
+            is_supplier = False
+        group = groups.setdefault(key, {"key": key, "label": label, "is_supplier": is_supplier, "entries": []})
+        group["entries"].append(entry)
+    ordered = sorted(
+        groups.values(), key=lambda g: (not g["is_supplier"], g["label"].lower())
+    )
+    return ordered
+
+
+@router.get("/feeders/shopping-list")
+def shopping_list_page(
+    request: Request,
+    supplier: str = "",
+    location: str = "",
+    all_keepers: bool = False,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    if user is None:
+        return _login_redirect()
+    entries = _shopping_entries(db, user, all_keepers)
+    suppliers = sorted({e["supplier"] for e in entries if e["supplier"]})
+    locations = sorted({e["location"] for e in entries if e["location"]})
+    size_q = select(FeederSize).join(
+        FeederItem, FeederSize.feeder_item_id == FeederItem.id
+    )
+    scope = scoped_filter(FeederItem, user, db, "feeder", all_keepers)
+    if scope is not None:
+        size_q = size_q.where(scope)
+    size_q = size_q.where(FeederItem.is_active.is_(True))
+    sizes = [
+        {"id": size.id, "label": f"{size.item.name} — {size.name}"}
+        for size in db.scalars(size_q.order_by(FeederItem.name, FeederSize.name)).all()
+    ]
+    if supplier not in ("", None) and supplier not in suppliers:
+        supplier = ""
+    if location not in ("", None) and location not in locations:
+        location = ""
+    return _render(
+        request,
+        "shopping_list.html",
+        {
+            "user": user,
+            "settings": get_settings(),
+            "groups": _shopping_groups(entries, supplier, location),
+            "suppliers": suppliers,
+            "locations": locations,
+            "sizes": sizes,
+            "supplier": supplier,
+            "location": location,
+            "unpurchased_count": sum(
+                1 for e in entries if e["kind"] == "manual" and not e["purchased"]
+            ),
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
+        },
+    )
+
+
+@router.post("/feeders/shopping-list/items")
+def shopping_item_add(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    feeder_size_id: str = Form(""),
+    custom_name: str = Form(""),
+    supplier: str = Form(""),
+    desired_qty: str = Form("1"),
+    notes: str = Form(""),
+):
+    name = custom_name.strip()
+    size = None
+    if feeder_size_id.strip():
+        try:
+            size = db.get(FeederSize, int(feeder_size_id))
+        except ValueError:
+            size = None
+        if (
+            size is None
+            or size.item is None
+            or not size.item.is_active
+            or not can_view(db, user, size.item)
+        ):
+            return flash_redirect("/feeders/shopping-list", "That feeder size is not available.")
+    if not name and size is None:
+        return flash_redirect("/feeders/shopping-list", "Pick a feeder size or enter an item name.")
+    try:
+        qty = max(1, int(desired_qty))
+    except ValueError:
+        return flash_redirect("/feeders/shopping-list", "Quantity must be a whole number.")
+    db.add(
+        ShoppingListItem(
+            owner_id=user.id,
+            feeder_size_id=size.id if size is not None else None,
+            custom_name=name or None,
+            supplier=supplier.strip() or None,
+            desired_qty=qty,
+            notes=notes.strip() or None,
+        )
+    )
+    db.commit()
+    label = name or f"{size.item.name} — {size.name}"
+    return flash_redirect("/feeders/shopping-list", f"Added {label} to your shopping list.")
+
+
+@router.post("/feeders/shopping-list/items/{item_id}")
+def shopping_item_update(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    desired_qty: str = Form("1"),
+):
+    entry = db.get(ShoppingListItem, item_id)
+    if entry is None or entry.owner_id != user.id:
+        return flash_redirect("/feeders/shopping-list", "Shopping list item not found.")
+    try:
+        qty = max(1, int(desired_qty))
+    except ValueError:
+        return flash_redirect("/feeders/shopping-list", "Quantity must be a whole number.")
+    entry.desired_qty = qty
+    db.commit()
+    return flash_redirect(
+        "/feeders/shopping-list", f"Updated quantity for {entry.custom_name or entry.feeder_size.name if entry.feeder_size else entry.custom_name}."
+    )
+
+
+@router.post("/feeders/shopping-list/items/{item_id}/toggle")
+def shopping_item_toggle(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    entry = db.get(ShoppingListItem, item_id)
+    if entry is None or entry.owner_id != user.id:
+        return flash_redirect("/feeders/shopping-list", "Shopping list item not found.")
+    entry.purchased = not entry.purchased
+    db.commit()
+    state = "purchased" if entry.purchased else "back on your list"
+    return flash_redirect("/feeders/shopping-list", f"Marked item as {state}.")
+
+
+@router.post("/feeders/shopping-list/items/{item_id}/delete")
+def shopping_item_delete(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    entry = db.get(ShoppingListItem, item_id)
+    if entry is None or entry.owner_id != user.id:
+        return flash_redirect("/feeders/shopping-list", "Shopping list item not found.")
+    name = entry.custom_name or (entry.feeder_size.name if entry.feeder_size else "item")
+    db.delete(entry)
+    db.commit()
+    return flash_redirect("/feeders/shopping-list", f"Removed {name} from your shopping list.")
+
+
+@router.post("/feeders/shopping-list/items/{item_id}/restock")
+def shopping_item_restock(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """One-click "Mark Restocked" for a manual entry linked to a feeder size.
+
+    Restocks the size by the entry's desired quantity (the same path as the
+    manual adjust form: stock total, ledger row, last_restocked_at, alerts)
+    and checks the entry off.
+    """
+    entry = db.get(ShoppingListItem, item_id)
+    if entry is None or entry.owner_id != user.id:
+        return flash_redirect("/feeders/shopping-list", "Shopping list item not found.")
+    size = _get_size_or_none(db, entry.feeder_size_id)
+    if size is None or not can_edit(db, user, size.item):
+        return flash_redirect(
+            "/feeders/shopping-list", "That item is no longer linked to an active feeder size."
+        )
+    stock = size.stock
+    if stock is None:  # defensive; stock rows are created with each size
+        stock = FeederStock(feeder_size_id=size.id)
+        db.add(stock)
+    try:
+        _apply_adjustment(db, size, stock, "restock", entry.desired_qty, "", user)
+    except ValueError as exc:
+        return flash_redirect("/feeders/shopping-list", str(exc))
+    entry.purchased = True
+    db.commit()
+    return flash_redirect(
+        "/feeders/shopping-list",
+        f"{size.item.name} — {size.name}: restocked {entry.desired_qty}, now {stock.quantity} in stock.",
+    )
+
+
+@router.post("/feeders/sizes/{size_id}/restock")
+def feeder_size_restock(
+    size_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """One-click "Mark Restocked" for an auto low-stock entry.
+
+    Restocks the size by its low-stock threshold — enough to clear the
+    low-stock state — gated by ``can_edit`` on the feeder so anyone the feeder
+    is edit-shared with can act, no shopping list row required.
+    """
+    size = _get_size_or_none(db, size_id)
+    if size is None or not can_edit(db, user, size.item):
+        return flash_redirect("/feeders/shopping-list", "Feeder size not found.")
+    stock = size.stock
+    if stock is None:  # defensive; stock rows are created with each size
+        stock = FeederStock(feeder_size_id=size.id)
+        db.add(stock)
+    try:
+        _apply_adjustment(db, size, stock, "restock", stock.low_stock_at, "", user)
+    except ValueError as exc:
+        return flash_redirect("/feeders/shopping-list", str(exc))
+    db.commit()
+    return flash_redirect(
+        "/feeders/shopping-list",
+        f"{size.item.name} — {size.name}: restocked {stock.low_stock_at}, now {stock.quantity} in stock.",
+    )
 
 
 # ---------- Stock adjustments (restock / waste / correction) ----------
