@@ -16,8 +16,11 @@
   </div>
 
   <p class="px-1 text-sm text-stone-500">
-    Feeders at or below their low-stock threshold appear here automatically. Add manual items for
-    anything else you need to buy — link one to a feeder size to use one-click Mark Restocked.
+    Feeders at or below their low-stock threshold appear here automatically. Mark Restocked adds each
+    entry's order quantity — by default the top-up to the size's "restock up to" target, or the
+    low-stock threshold if no target is set — and you can override the order quantity on any entry.
+    Add manual items for anything else you need to buy — link one to a feeder size to use one-click
+    Mark Restocked.
   </p>
 
   <template x-if="showAdd">
@@ -104,7 +107,7 @@
               {% if entry.purchased %}
               <span class="badge bg-scale-100 text-scale-700">purchased</span>
               {% endif %}
-              <span class="text-xs text-stone-500">want {{ entry.qty }}</span>
+              <span class="text-xs text-stone-500">order {{ entry.qty }}</span>
               {% endif %}
             </div>
             <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-stone-400">
@@ -120,6 +123,18 @@
             <form method="post" action="/feeders/sizes/{{ entry.id }}/restock">
               <button type="submit" class="btn-primary">Mark Restocked</button>
             </form>
+            <form method="post" action="/feeders/sizes/{{ entry.id }}/order-qty"
+                  class="flex items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
+              <label for="order-qty-{{ entry.id }}" class="label mb-0">Order</label>
+              <input type="number" id="order-qty-{{ entry.id }}" name="qty" class="input w-16"
+                     value="{{ entry.order_qty }}" min="1" step="1">
+              <button type="submit" class="btn-secondary">Set</button>
+              {% if entry.qty_pinned %}
+              <button type="submit" formaction="/feeders/sizes/{{ entry.id }}/order-qty/reset"
+                      class="text-xs font-medium text-stone-400 hover:text-stone-600"
+                      title="Back to the automatic order quantity">Reset</button>
+              {% endif %}
+            </form>
             {% else %}
             <span class="text-xs text-stone-400">no edit access</span>
             {% endif %}
@@ -132,7 +147,7 @@
             {% if user.role != 'viewer' %}
             <form method="post" action="/feeders/shopping-list/items/{{ entry.id }}"
                   class="flex items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
-              <label for="manual-qty-{{ entry.id }}" class="label mb-0">Want</label>
+              <label for="manual-qty-{{ entry.id }}" class="label mb-0">Order</label>
               <input type="number" id="manual-qty-{{ entry.id }}" name="desired_qty" class="input w-16"
                      value="{{ entry.qty }}" min="1" step="1">
               <button type="submit" class="btn-secondary">Update</button>

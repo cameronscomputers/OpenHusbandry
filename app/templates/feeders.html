@@ -152,6 +152,12 @@
                 <label for="size-threshold-{{ size.id }}" class="label">Low stock at</label>
                 <input type="number" id="size-threshold-{{ size.id }}" name="low_stock_at" class="input" value="{{ size.stock.low_stock_at if size.stock else 5 }}" min="0" step="1">
               </div>
+              <div class="w-32 sm:w-36">
+                <label for="size-max-{{ size.id }}" class="label">Restock up to</label>
+                <input type="number" id="size-max-{{ size.id }}" name="max_stock" class="input"
+                       value="{{ size.stock.max_stock if size.stock and size.stock.max_stock is not none else '' }}"
+                       placeholder="optional" min="0" step="1">
+              </div>
               <button type="submit" class="btn-secondary">Save</button>
             </form>
           </template>
@@ -196,6 +202,11 @@
             <div class="w-32 sm:w-40">
               <label for="new-size-threshold-{{ item.id }}" class="label">Low stock at</label>
               <input type="number" id="new-size-threshold-{{ item.id }}" name="low_stock_at" class="input" value="5" min="0" step="1">
+            </div>
+            <div class="w-32 sm:w-40">
+              <label for="new-size-max-{{ item.id }}" class="label">Restock up to</label>
+              <input type="number" id="new-size-max-{{ item.id }}" name="max_stock" class="input"
+                     placeholder="optional" min="0" step="1">
             </div>
             <div class="w-40 sm:w-56">
               <label for="new-size-supplier-{{ item.id }}" class="label">Supplier</label>

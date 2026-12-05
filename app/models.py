@@ -60,6 +60,9 @@ class User(Base):
     shopping_list_items: Mapped[list["ShoppingListItem"]] = relationship(
         back_populates="owner", cascade="all, delete-orphan"
     )
+    shopping_qty_overrides: Mapped[list["ShoppingQtyOverride"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class Enclosure(Base):
@@ -185,6 +188,9 @@ class FeederSize(Base):
     shopping_items: Mapped[list["ShoppingListItem"]] = relationship(
         back_populates="feeder_size"
     )
+    qty_overrides: Mapped[list["ShoppingQtyOverride"]] = relationship(
+        back_populates="feeder_size", cascade="all, delete-orphan"
+    )
 
 
 class FeederStock(Base):
@@ -196,6 +202,7 @@ class FeederStock(Base):
     )
     quantity: Mapped[int] = mapped_column(INTEGER, default=0, server_default=text("0"))
     low_stock_at: Mapped[int] = mapped_column(INTEGER, default=5, server_default=text("5"))
+    max_stock: Mapped[int | None] = mapped_column(INTEGER, nullable=True)
     updated_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
     )
@@ -607,4 +614,30 @@ class ShoppingListItem(Base):
     __table_args__ = (
         Index("idx_shopping_list_items_owner", "owner_id"),
         Index("idx_shopping_list_items_purchased", "purchased"),
+    )
+
+
+class ShoppingQtyOverride(Base):
+    """Per-user override of the order quantity for a feeder size.
+
+    Used by the shopping list: an auto-listed size normally orders
+    ``max_stock - stock`` (or ``low_stock_at``), but the user can pin a
+    custom order quantity here. Composite PK on the (user, size) pair.
+    """
+
+    __tablename__ = "shopping_qty_overrides"
+
+    user_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    feeder_size_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="CASCADE"), primary_key=True
+    )
+    qty: Mapped[int] = mapped_column(INTEGER)
+
+    __table_args__ = (CheckConstraint("qty > 0"),)
+
+    user: Mapped["User"] = relationship(back_populates="shopping_qty_overrides")
+    feeder_size: Mapped["FeederSize"] = relationship(
+        back_populates="qty_overrides"
     )

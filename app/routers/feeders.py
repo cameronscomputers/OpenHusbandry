@@ -29,6 +29,7 @@ from ..models import (
     FeederStock,
     ResourceShare,
     ShoppingListItem,
+    ShoppingQtyOverride,
     StockMovement,
     User,
     utcnow,
@@ -145,6 +146,19 @@ def _clear_size_alerts(db: Session, size_ids: list[int]) -> None:
     ).all()
     for alert in open_alerts:
         alert.resolved_at = utcnow()
+
+
+def _order_qty(stock: FeederStock, override: ShoppingQtyOverride | None) -> int:
+    """Order quantity for a low-stock size: the user's pinned override if
+    set, else top-up to the max-stock target (``max_stock - stock``), else
+    the low-stock threshold (legacy behavior)."""
+    if override is not None:
+        return override.qty
+    if stock.max_stock is not None:
+        top_up = stock.max_stock - stock.quantity
+        if top_up > 0:
+            return top_up
+    return max(stock.low_stock_at, 0)
 
 
 def _apply_adjustment(
@@ -346,6 +360,7 @@ def feeder_size_create(
     user: User = Depends(require_writer),
     name: str = Form(""),
     low_stock_at: str = Form("5"),
+    max_stock: str = Form(""),
     supplier: str = Form(""),
 ):
     item = db.get(FeederItem, item_id)
@@ -358,6 +373,12 @@ def feeder_size_create(
         threshold = max(0, int(low_stock_at))
     except ValueError:
         return flash_redirect("/feeders", "Low-stock threshold must be a whole number.")
+    target = None
+    if max_stock.strip():
+        try:
+            target = max(0, int(max_stock))
+        except ValueError:
+            return flash_redirect("/feeders", "Restock up to must be a whole number.")
     max_order = max((s.sort_order for s in item.sizes), default=0)
     size = FeederSize(
         feeder_item_id=item.id,
@@ -367,7 +388,11 @@ def feeder_size_create(
     )
     db.add(size)
     db.flush()  # populate size.id before the stock row's FK needs it
-    db.add(FeederStock(feeder_size_id=size.id, quantity=0, low_stock_at=threshold))
+    db.add(
+        FeederStock(
+            feeder_size_id=size.id, quantity=0, low_stock_at=threshold, max_stock=target
+        )
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -383,9 +408,11 @@ def feeder_size_update(
     user: User = Depends(require_writer),
     supplier: str = Form(""),
     low_stock_at: str = Form("5"),
+    max_stock: str = Form(""),
 ):
-    """Edit a size's supplier and low-stock threshold (name changes go
-    through delete + recreate to keep the unique name-per-item simple)."""
+    """Edit a size's supplier, low-stock threshold and restock-up-to target
+    (name changes go through delete + recreate to keep the unique
+    name-per-item simple). Blank "restock up to" clears the target."""
     size = _get_size_or_none(db, size_id)
     item = size.item if size is not None else None
     if size is None or item is None or not can_edit(db, user, item):
@@ -394,9 +421,16 @@ def feeder_size_update(
         threshold = max(0, int(low_stock_at))
     except ValueError:
         return flash_redirect("/feeders", "Low-stock threshold must be a whole number.")
+    target = None
+    if max_stock.strip():
+        try:
+            target = max(0, int(max_stock))
+        except ValueError:
+            return flash_redirect("/feeders", "Restock up to must be a whole number.")
     size.supplier = supplier.strip() or None
     if size.stock is not None:
         size.stock.low_stock_at = threshold
+        size.stock.max_stock = target
     db.commit()
     return flash_redirect(
         "/feeders", f"Updated {item.name} — {size.name}."
@@ -428,14 +462,22 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
     """Flatten what the shopping list shows this user:
 
     - *auto* entries: every accessible feeder size at/below its low-stock
-      threshold (owners, admins, and anyone the feeder is shared with), plus
-      whether the user may act on it (``can_edit`` on the feeder);
+      threshold (owners, admins, and anyone the feeder is shared with), with
+      ``order_qty`` resolved per-user (pinned override → restock-up-to minus
+      stock → low-stock threshold) plus whether the user may act on it
+      (``can_edit`` on the feeder);
     - *manual* entries: the user's own ``shopping_list_items`` rows (custom
-      or size-linked).
+      or size-linked), where ``order_qty`` is the entry's desired quantity.
 
     Shared feeders are actionable by anyone with edit access — a manual row is
     not required; feeders the user has no access to never appear.
     """
+    overrides = {
+        row.feeder_size_id: row
+        for row in db.scalars(
+            select(ShoppingQtyOverride).where(ShoppingQtyOverride.user_id == user.id)
+        ).all()
+    }
     entries = []
     q = select(FeederItem)
     scope = scoped_filter(FeederItem, user, db, "feeder", all_keepers)
@@ -448,12 +490,15 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
             stock = size.stock
             if stock is None or stock.quantity > stock.low_stock_at:
                 continue
+            override = overrides.get(size.id)
             entries.append(
                 {
                     "kind": "auto",
                     "id": size.id,
                     "name": f"{item.name} — {size.name}",
                     "qty": stock.quantity,
+                    "order_qty": _order_qty(stock, override),
+                    "qty_pinned": override is not None,
                     "threshold": stock.low_stock_at,
                     "supplier": size.supplier,
                     "location": item.storage_location,
@@ -485,6 +530,7 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
                 "id": entry.id,
                 "name": name,
                 "qty": entry.desired_qty,
+                "order_qty": entry.desired_qty,
                 "supplier": supplier,
                 "location": location,
                 "can_edit": editable,
@@ -721,9 +767,11 @@ def feeder_size_restock(
 ):
     """One-click "Mark Restocked" for an auto low-stock entry.
 
-    Restocks the size by its low-stock threshold — enough to clear the
-    low-stock state — gated by ``can_edit`` on the feeder so anyone the feeder
-    is edit-shared with can act, no shopping list row required.
+    Restocks the size by its order quantity — this user's pinned override,
+    else restock-up-to minus stock, else the low-stock threshold (enough to
+    clear the low-stock state) — gated by ``can_edit`` on the feeder so
+    anyone the feeder is edit-shared with can act, no shopping list row
+    required.
     """
     size = _get_size_or_none(db, size_id)
     if size is None or not can_edit(db, user, size.item):
@@ -732,14 +780,88 @@ def feeder_size_restock(
     if stock is None:  # defensive; stock rows are created with each size
         stock = FeederStock(feeder_size_id=size.id)
         db.add(stock)
+    override = db.scalar(
+        select(ShoppingQtyOverride).where(
+            ShoppingQtyOverride.user_id == user.id,
+            ShoppingQtyOverride.feeder_size_id == size.id,
+        )
+    )
+    quantity = _order_qty(stock, override)
     try:
-        _apply_adjustment(db, size, stock, "restock", stock.low_stock_at, "", user)
+        _apply_adjustment(db, size, stock, "restock", quantity, "", user)
     except ValueError as exc:
         return flash_redirect("/feeders/shopping-list", str(exc))
     db.commit()
     return flash_redirect(
         "/feeders/shopping-list",
-        f"{size.item.name} — {size.name}: restocked {stock.low_stock_at}, now {stock.quantity} in stock.",
+        f"{size.item.name} — {size.name}: restocked {quantity}, now {stock.quantity} in stock.",
+    )
+
+
+@router.post("/feeders/sizes/{size_id}/order-qty")
+def feeder_size_order_qty(
+    size_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    qty: str = Form("1"),
+):
+    """Pin this user's order quantity for a low-stock size.
+
+    Overrides the automatic quantity (restock-up-to minus stock, else the
+    low-stock threshold) for every entry of this size on this user's shopping
+    list, until reset. Per-user: it only affects this user's list.
+    """
+    size = _get_size_or_none(db, size_id)
+    if size is None or not can_edit(db, user, size.item):
+        return flash_redirect("/feeders/shopping-list", "Feeder size not found.")
+    try:
+        quantity = max(1, int(qty))
+    except ValueError:
+        return flash_redirect("/feeders/shopping-list", "Order quantity must be a whole number.")
+    override = db.scalar(
+        select(ShoppingQtyOverride).where(
+            ShoppingQtyOverride.user_id == user.id,
+            ShoppingQtyOverride.feeder_size_id == size.id,
+        )
+    )
+    if override is None:
+        db.add(ShoppingQtyOverride(user_id=user.id, feeder_size_id=size.id, qty=quantity))
+    else:
+        override.qty = quantity
+    db.commit()
+    return flash_redirect(
+        "/feeders/shopping-list",
+        f"Order quantity for {size.item.name} — {size.name} set to {quantity}.",
+    )
+
+
+@router.post("/feeders/sizes/{size_id}/order-qty/reset")
+def feeder_size_order_qty_reset(
+    size_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """Clear this user's pinned order quantity for a size, back to the
+    automatic restock-up-to / low-stock-threshold behavior."""
+    size = _get_size_or_none(db, size_id)
+    if size is None or not can_edit(db, user, size.item):
+        return flash_redirect("/feeders/shopping-list", "Feeder size not found.")
+    override = db.scalar(
+        select(ShoppingQtyOverride).where(
+            ShoppingQtyOverride.user_id == user.id,
+            ShoppingQtyOverride.feeder_size_id == size.id,
+        )
+    )
+    if override is not None:
+        db.delete(override)
+        db.commit()
+        return flash_redirect(
+            "/feeders/shopping-list",
+            f"Order quantity for {size.item.name} — {size.name} reset to automatic.",
+        )
+    return flash_redirect(
+        "/feeders/shopping-list",
+        f"No custom order quantity was set for {size.item.name} — {size.name}.",
     )
 
 
