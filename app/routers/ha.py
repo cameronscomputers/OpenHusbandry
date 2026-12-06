@@ -17,7 +17,15 @@ from sqlalchemy.orm import Session
 from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
 from ..config import get_settings
 from ..database import get_db
-from ..ha import HAError, decrypt_token, encrypt_token, ha_info, ha_states, sensor_entities
+from ..ha import (
+    HAError,
+    decrypt_token,
+    encrypt_token,
+    ha_info,
+    ha_notify_services,
+    ha_states,
+    sensor_entities,
+)
 from ..models import (
     Enclosure,
     HAEntityMapping,
@@ -218,6 +226,36 @@ def ha_entity_picker(
         ]
     entities = entities[: max(1, limit)]
     return {"count": len(entities), "entities": entities}
+
+
+@router.get("/api/settings/ha/notify-services")
+def ha_notify_service_picker(
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+    q: str = Query(""),
+):
+    """Live list of the HA ``notify.*`` service ids (for the notify target)."""
+    ha = _get_or_none(db)
+    if ha is None or not ha.base_url:
+        return JSONResponse({"error": "No Home Assistant connection configured."}, status_code=400)
+    try:
+        token = decrypt_token(ha.token_ciphertext)
+    except Exception:
+        return JSONResponse(
+            {"error": "Stored token undecryptable — re-enter it in Settings."}, status_code=400
+        )
+    try:
+        services = ha_notify_services(ha.base_url, token)
+    except HAError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+    except Exception as exc:
+        return JSONResponse(
+            {"error": f"Could not reach Home Assistant ({type(exc).__name__})"}, status_code=502
+        )
+    q = q.strip().lower()
+    if q:
+        services = [s for s in services if q in s.lower()]
+    return {"count": len(services), "services": services}
 
 
 @router.post("/settings/ha/mappings")

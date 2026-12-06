@@ -46,9 +46,16 @@
               <button type="submit" class="btn-secondary">Snooze</button>
             </form>
             {% endif %}
+            {% if can_restock.get(a.id) %}
+            <a href="/alerts/{{ a.id }}/restock" class="btn-primary">Restock</a>
+            <form method="post" action="/alerts/{{ a.id }}/resolve">
+              <button type="submit" class="btn-secondary">Resolve</button>
+            </form>
+            {% else %}
             <form method="post" action="/alerts/{{ a.id }}/resolve">
               <button type="submit" class="btn-primary">Resolve</button>
             </form>
+            {% endif %}
           </div>
           {% endif %}
         </div>

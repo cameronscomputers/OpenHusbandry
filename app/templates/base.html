@@ -95,7 +95,7 @@
             <a href="/reptiles" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/reptiles') else 'nav-link' }}">Reptiles</a>
             <a href="/alerts" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/alerts') else 'nav-link' }}">Alerts</a>
             <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Care</p>
-            <a href="/feeders" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/feeders') else 'nav-link' }}">Feeders</a>
+            <a href="/feeders" @click="mobile = false" class="{{ 'nav-link-active' if p == '/feeders' or (p.startswith('/feeders') and not p.startswith('/feeders/shopping-list')) else 'nav-link' }}">Feeders</a>
             <a href="/schedules" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/schedules') else 'nav-link' }}">Schedules</a>
             <a href="/feeders/shopping-list" @click="mobile = false" class="{{ 'nav-link-active' if p == '/feeders/shopping-list' else 'nav-link' }}">Shopping list</a>
             {% if user.role != 'viewer' %}

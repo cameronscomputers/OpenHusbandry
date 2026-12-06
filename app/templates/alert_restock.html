@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Restock · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-xl space-y-6">
+  <div class="flex items-baseline justify-between">
+    <h1 class="text-xl font-semibold text-stone-900">Restock stock</h1>
+    <a href="/alerts" class="text-sm font-medium text-scale-700 hover:text-scale-900">Back to alerts</a>
+  </div>
+
+  <div class="card space-y-3 p-5">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="badge bg-purple-100 text-purple-800">low stock</span>
+      <span class="text-sm text-stone-700">{{ size.item.name }} — {{ size.name }}</span>
+    </div>
+    <p class="text-xs text-stone-400">
+      Currently {{ stock.quantity if stock else 0 }} in stock
+      (low at {{ stock.low_stock_at if stock else 5 }}{% if stock and stock.max_stock is not none %}, restock up to {{ stock.max_stock }}{% endif %})
+    </p>
+
+    <form method="post" action="/alerts/{{ alert.id }}/restock"
+          class="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <div class="flex-1">
+        <label for="restock-qty" class="label">How many are being added?</label>
+        <input type="number" id="restock-qty" name="quantity" class="input w-full"
+               value="{{ suggested if suggested > 0 else '' }}"
+               placeholder="{{ suggested if suggested > 0 else 0 }}"
+               min="0" step="1" required autofocus>
+      </div>
+      <div class="flex-1">
+        <label for="restock-note" class="label">Note</label>
+        <input type="text" id="restock-note" name="note" class="input" placeholder="optional" autocomplete="off">
+      </div>
+      <button type="submit" class="btn-primary">Restock</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

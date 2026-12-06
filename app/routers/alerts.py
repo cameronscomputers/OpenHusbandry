@@ -7,11 +7,14 @@ Lists open alerts (plus recently resolved ones) with two actions:
   ``next_due_at`` by one period (same math as "mark done" minus the record)
   and resolves the alert; for non-schedule alerts it is a plain resolve
   (there is no date to push), so the template only offers it for schedules.
+- **Restock** — for low-stock alerts, a restock-quantity screen replaces the
+  plain resolve: submitting it applies the stock increase and (once stock is
+  back above the threshold) resolves the alert in one commit.
 
 "Run check now" invokes the same engine as the background APScheduler job
 (``app.scheduler.run_check_now``) and reports what it found.
 """
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
@@ -32,13 +35,15 @@ from ..models import (
     Enclosure,
     FeederItem,
     FeederSize,
+    FeederStock,
     HAEntityMapping,
     Reptile,
     Schedule,
     User,
     utcnow,
 )
-from ..scoping import can_view, visible_ids
+from ..scoping import can_edit, can_view, visible_ids
+from .feeders import _apply_adjustment, _get_size_or_none
 from .schedules import _advance_due
 
 router = APIRouter()
@@ -161,6 +166,14 @@ def alerts_page(
     if schedule_ids:
         for s in db.scalars(select(Schedule).where(Schedule.id.in_(schedule_ids))):
             schedules[s.id] = s
+    # Which open alerts offer the "restock" resolve: low-stock alerts whose
+    # size still exists and the user can edit.
+    can_restock: dict[int, bool] = {}
+    for a in open_alerts:
+        if a.kind != "low_stock" or a.reference_type != "feeder_size":
+            continue
+        size = _get_size_or_none(db, a.reference_id)
+        can_restock[a.id] = size is not None and can_edit(db, user, size.item)
     return _render(
         request,
         "alerts.html",
@@ -170,6 +183,7 @@ def alerts_page(
             "open_alerts": open_alerts,
             "resolved_alerts": resolved_alerts,
             "schedules": schedules,
+            "can_restock": can_restock,
             "now_ts": utcnow(),
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
@@ -224,6 +238,100 @@ def snooze_alert(
     db.commit()
     return flash_redirect(
         "/alerts", f"Snoozed: next due {schedule.next_due_at[:10]}."
+    )
+
+
+@router.get("/alerts/{alert_id}/restock")
+def alert_restock_form(
+    request: Request,
+    alert_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """Restock-quantity screen: resolving a low-stock alert by adding stock."""
+    alert = db.get(Alert, alert_id)
+    if (
+        alert is None
+        or alert.resolved_at is not None
+        or alert.kind != "low_stock"
+        or alert.reference_type != "feeder_size"
+    ):
+        return flash_redirect("/alerts", "Alert not found.")
+    if not _can_see_alert(db, user, alert):
+        return flash_redirect("/alerts", "Alert not found.")
+    size = _get_size_or_none(db, alert.reference_id)
+    if size is None:
+        return flash_redirect(
+            "/alerts", "That feeder size no longer exists — resolve the alert instead."
+        )
+    if not can_edit(db, user, size.item):
+        return flash_redirect("/alerts", "You don't have permission to restock this item.")
+    stock = size.stock
+    # Suggested amount: top up to the max-stock target if set, else enough to
+    # clear the low-stock state (mirrors _order_qty without a user override).
+    suggested = 0
+    if stock is not None:
+        if stock.max_stock is not None:
+            suggested = max(stock.max_stock - stock.quantity, 0)
+        elif suggested <= 0:
+            suggested = max(stock.low_stock_at - stock.quantity, 0)
+    return _render(
+        request,
+        "alert_restock.html",
+        {
+            "user": user,
+            "settings": get_settings(),
+            "alert": alert,
+            "size": size,
+            "stock": stock,
+            "suggested": suggested,
+        },
+    )
+
+
+@router.post("/alerts/{alert_id}/restock")
+def alert_restock(
+    alert_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    quantity: str = Form(""),
+    note: str = Form(""),
+):
+    alert = db.get(Alert, alert_id)
+    if (
+        alert is None
+        or alert.resolved_at is not None
+        or alert.kind != "low_stock"
+        or alert.reference_type != "feeder_size"
+    ):
+        return flash_redirect("/alerts", "Alert not found.")
+    if not _can_see_alert(db, user, alert):
+        return flash_redirect("/alerts", "Alert not found.")
+    size = _get_size_or_none(db, alert.reference_id)
+    if size is None:
+        return flash_redirect(
+            "/alerts", "That feeder size no longer exists — resolve the alert instead."
+        )
+    if not can_edit(db, user, size.item):
+        return flash_redirect("/alerts", "You don't have permission to restock this item.")
+    stock = size.stock
+    if stock is None:  # defensive; stock rows are created with each size
+        stock = FeederStock(feeder_size_id=size.id)
+        db.add(stock)
+    try:
+        quantity_int = int(quantity)
+    except ValueError:
+        return flash_redirect(f"/alerts/{alert_id}/restock", "Amount must be a whole number.")
+    try:
+        _apply_adjustment(db, size, stock, "restock", quantity_int, note.strip(), user)
+    except ValueError as exc:
+        return flash_redirect(f"/alerts/{alert_id}/restock", str(exc))
+    db.commit()
+    # _apply_adjustment resolves the low-stock alert the moment stock is
+    # back above the threshold, so the alert closes in the same commit.
+    return flash_redirect(
+        "/alerts",
+        f"{size.item.name} — {size.name}: restocked {quantity_int}, now {stock.quantity} in stock.",
     )
 
 

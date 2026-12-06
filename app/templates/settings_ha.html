@@ -27,9 +27,16 @@
         {% endif %}
       </div>
       <div>
-        <label for="ha-notify" class="label">Notify target (optional)</label>
-        <input type="text" id="ha-notify" name="notify_service" class="input" autocomplete="off"
-               placeholder="e.g. mobile_app_kayla_iphone" value="{{ ha.notify_service if ha else '' }}">
+        <label for="ha-notify-search" class="label">Notify target (optional)</label>
+        <input type="text" id="ha-notify-search" class="input"
+               placeholder="Search notification devices…" autocomplete="off">
+        <select id="ha-notify" name="notify_service" class="input mt-2">
+          <option value="">Choose…</option>
+          {% if ha and ha.notify_service %}
+          <option value="{{ ha.notify_service }}" selected>{{ ha.notify_service }}</option>
+          {% endif %}
+        </select>
+        <p class="mt-1 text-xs text-stone-400">Leave blank to disable global notifications.</p>
       </div>
       <div>
         <label for="ha-interval" class="label">Poll interval (seconds)</label>
@@ -264,6 +271,61 @@
         .catch(function () {
           if (lastQ !== q) return;
           select.innerHTML = '<option value="">Search unavailable — check your connection.</option>';
+        });
+    }
+
+    search.addEventListener('input', function () {
+      var q = search.value;
+      lastQ = q;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () { load(q); }, 300);
+    });
+  })();
+
+  (function () {
+    var search = document.getElementById('ha-notify-search');
+    var select = document.getElementById('ha-notify');
+    if (!search || !select) return;
+    var current = '{{ ha.notify_service if ha else "" }}';
+    var timer = null;
+    var lastQ = null;
+
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    }
+
+    function load(q) {
+      fetch('/api/settings/ha/notify-services?q=' + encodeURIComponent(q))
+        .then(function (r) {
+          return r.json().then(function (data) {
+            if (!r.ok && !data.error) data.error = 'Request failed';
+            return data;
+          });
+        })
+        .then(function (data) {
+          if (lastQ !== q) return;
+          var prev = select.value;
+          if (data.error) {
+            var opts = '<option value="">' + esc(data.error) + '</option>';
+            if (current) {
+              opts += '<option value="' + esc(current) + '"' + (prev === current ? ' selected' : '') + '>' + esc(current) + '</option>';
+            }
+            select.innerHTML = opts;
+            return;
+          }
+          var list = data.services || [];
+          if (current && list.indexOf(current) === -1) list = [current].concat(list);
+          var opts = '<option value="">None</option>';
+          for (var i = 0; i < list.length; i++) {
+            opts += '<option value="' + esc(list[i]) + '"' + (list[i] === prev ? ' selected' : '') + '>' + esc(list[i]) + '</option>';
+          }
+          select.innerHTML = opts;
+          if (prev && list.indexOf(prev) === -1) select.value = '';
+        })
+        .catch(function () {
+          if (lastQ !== q) return;
+          select.innerHTML = '<option value="">Search unavailable — check your connection.</option>';
+          if (current) select.innerHTML += '<option value="' + esc(current) + '">' + esc(current) + '</option>';
         });
     }
 
