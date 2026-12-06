@@ -32,6 +32,12 @@
       </div>
       <button type="submit" class="btn-primary">Restock</button>
     </form>
+
+    <form method="post" action="/alerts/{{ alert.id }}/resolve" class="pt-2">
+      <button type="submit" class="text-sm font-medium text-stone-500 hover:text-stone-900">
+        Resolve without restocking
+      </button>
+    </form>
   </div>
 </div>
 {% endblock %}

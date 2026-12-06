@@ -29,6 +29,9 @@
               {% else %}
               <span class="badge bg-stone-200 text-stone-600">{{ a.kind | replace('_', ' ') }}</span>
               {% endif %}
+              {% if a.silenced %}
+              <span class="badge bg-stone-200 text-stone-600">silenced</span>
+              {% endif %}
               <span class="text-xs text-stone-400">since {{ a.created_at[:16].replace('T', ' ') }} UTC</span>
             </div>
             <p class="text-sm text-stone-700">{{ a.message }}</p>
@@ -47,15 +50,18 @@
             </form>
             {% endif %}
             {% if can_restock.get(a.id) %}
-            <a href="/alerts/{{ a.id }}/restock" class="btn-primary">Restock</a>
-            <form method="post" action="/alerts/{{ a.id }}/resolve">
-              <button type="submit" class="btn-secondary">Resolve</button>
-            </form>
+            <a href="/alerts/{{ a.id }}/restock" class="btn-primary">Resolve</a>
             {% else %}
             <form method="post" action="/alerts/{{ a.id }}/resolve">
               <button type="submit" class="btn-primary">Resolve</button>
             </form>
             {% endif %}
+            <form method="post" action="/alerts/{{ a.id }}/silence">
+              <input type="hidden" name="enabled" value="{{ '1' if not a.silenced else '0' }}">
+              <button type="submit" class="btn-secondary">
+                {% if a.silenced %}Unsilence{% else %}Silence{% endif %}
+              </button>
+            </form>
           </div>
           {% endif %}
         </div>

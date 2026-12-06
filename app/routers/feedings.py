@@ -25,6 +25,7 @@ from ..auth import (
     get_flash,
     require_writer,
 )
+from .. import scheduler
 from ..config import get_settings
 from ..database import get_db
 from ..models import (
@@ -33,6 +34,7 @@ from ..models import (
     FeederSize,
     FeederStock,
     Feeding,
+    HASettings,
     Reptile,
     StockMovement,
     User,
@@ -67,31 +69,22 @@ def _default_deduct(accepted: str, feed_type: str | None) -> bool:
     return True
 
 
-def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
+def _low_stock_alert(
+    db: Session, stock: FeederStock, size: FeederSize
+) -> Alert | None:
+    """Raise (or re-open) the low-stock alert for this size.
+
+    Delegates to the scheduler's shared upsert so a feeding that drops stock
+    to/below the threshold produces the same alert row the background check
+    would — and returns it when a row was created or re-opened, so the
+    caller can push the HA notification. Returns None when an identical
+    alert is already open.
+    """
     if stock.quantity > stock.low_stock_at:
-        return
+        return None
     key = f"low_stock:feeder_size:{size.id}"
-    # One row per key (dedupe_key is UNIQUE): an already-open alert is left
-    # alone; a resolved one is re-opened — message/timestamp refreshed — when
-    # stock drops back to/below the threshold.
-    existing = db.scalar(select(Alert).where(Alert.dedupe_key == key))
     message = f"{size.item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})"
-    if existing is not None:
-        if existing.resolved_at is None:
-            return
-        existing.resolved_at = None
-        existing.message = message
-        existing.created_at = utcnow()
-        return
-    db.add(
-        Alert(
-            kind="low_stock",
-            reference_type="feeder_size",
-            reference_id=size.id,
-            message=message,
-            dedupe_key=key,
-        )
-    )
+    return scheduler._upsert_alert(db, "low_stock", "feeder_size", size.id, message, key)
 
 
 def _resolve_low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
@@ -266,6 +259,7 @@ def feeding_create(
     db.add(feeding)
     db.flush()  # get feeding.id for the ledger link, still uncommitted
 
+    low_stock_alert: Alert | None = None
     if should_deduct and size is not None:
         stock = size.stock
         if stock is None:
@@ -290,7 +284,7 @@ def feeding_create(
                 user_id=user.id,
             )
         )
-        _low_stock_alert(db, stock, size)
+        low_stock_alert = _low_stock_alert(db, stock, size)
         _resolve_low_stock_alert(db, stock, size)
 
     try:
@@ -298,6 +292,11 @@ def feeding_create(
     except IntegrityError:
         db.rollback()
         return flash_redirect("/feedings/new", "Could not record the feeding — check the details.")
+
+    # Push after the commit — _push_ha opens its own session and only logs
+    # a warning on failure, so a bad HA state never fails the feeding.
+    if low_stock_alert is not None:
+        scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
 
     message = f"Logged {count_int}x {'frozen-thawed' if feed_type == 'frozen_thawed' else feed_type or 'prey'} " \
         f"for {reptile.name} ({accepted})."

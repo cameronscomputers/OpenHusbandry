@@ -101,7 +101,8 @@ def _upsert_alert(
 ) -> Alert | None:
     """One alert row per dedupe_key. An open alert is left alone; a resolved
     alert is re-opened (message/timestamp refreshed) when the condition
-    recurs. Returns the alert only when a *new* row was created."""
+    recurs. Returns the alert when a row was created *or* a resolved row was
+    re-opened, and None when an identical alert is already open."""
     existing = db.scalar(select(Alert).where(Alert.dedupe_key == dedupe_key))
     if existing is not None:
         if existing.resolved_at is None:
@@ -109,7 +110,7 @@ def _upsert_alert(
         existing.resolved_at = None
         existing.message = message
         existing.created_at = utcnow()
-        return None
+        return existing
     alert = Alert(
         kind=kind,
         reference_type=reference_type,
@@ -236,6 +237,9 @@ def _push_ha(ha: HASettings | None, alerts: list[Alert]) -> None:
     with SessionLocal() as db:
         pushed: set[tuple[str, str]] = set()
         for alert in alerts:
+            if alert.silenced:
+                # Silenced alerts stay open in the UI but never push.
+                continue
             resource = _alert_resource(db, alert)
             if resource is None:
                 # Room-wide alert: every user is a recipient.

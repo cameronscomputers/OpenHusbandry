@@ -38,6 +38,9 @@
             {% else %}
             <span class="badge bg-stone-200 text-stone-600">{{ a.kind | replace('_', ' ') }}</span>
             {% endif %}
+            {% if a.silenced %}
+            <span class="badge bg-stone-200 text-stone-600">silenced</span>
+            {% endif %}
             <span class="text-sm text-stone-700">{{ a.message }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -48,8 +51,18 @@
               <button type="submit" class="btn-secondary !px-3 !py-1 text-xs">Snooze</button>
             </form>
             {% endif %}
+            {% if a.kind == 'low_stock' and can_restock.get(a.id) %}
+            <a href="/alerts/{{ a.id }}/restock" class="btn-primary !px-3 !py-1 text-xs">Resolve</a>
+            {% else %}
             <form method="post" action="/alerts/{{ a.id }}/resolve">
               <button type="submit" class="btn-primary !px-3 !py-1 text-xs">Resolve</button>
+            </form>
+            {% endif %}
+            <form method="post" action="/alerts/{{ a.id }}/silence">
+              <input type="hidden" name="enabled" value="{{ '1' if not a.silenced else '0' }}">
+              <button type="submit" class="btn-secondary !px-3 !py-1 text-xs">
+                {% if a.silenced %}Unsilence{% else %}Silence{% endif %}
+              </button>
             </form>
             {% endif %}
           </div>

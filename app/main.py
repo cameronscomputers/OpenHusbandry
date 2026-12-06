@@ -39,7 +39,7 @@ from .models import (
     User,
     utcnow,
 )
-from .scoping import visible_ids
+from .scoping import can_edit, visible_ids
 from .timeutil import local_today, local_tz
 from . import scheduler
 from .routers import alerts as alerts_router
@@ -256,6 +256,16 @@ def home(
         ):
             alert_schedules[s.id] = s
 
+    # Which open alerts resolve via restock: low-stock alerts whose size still
+    # exists and the user can edit (same rule as the alerts page) — their
+    # "Resolve" button links to the restock screen.
+    can_restock: dict[int, bool] = {}
+    for a in open_alerts:
+        if a.kind != "low_stock" or a.reference_type != "feeder_size":
+            continue
+        size = alerts_router._get_size_or_none(db, a.reference_id)
+        can_restock[a.id] = size is not None and can_edit(db, user, size.item)
+
     # Tasks due today or overdue: active schedules due on/before end of local
     # today (same text-comparison semantics as the scheduler's overdue check).
     due_schedule_query = (
@@ -365,6 +375,7 @@ def home(
             "flash": get_flash(request),
             "open_alerts": open_alerts,
             "alert_schedules": alert_schedules,
+            "can_restock": can_restock,
             "reptile_count": reptile_count or 0,
             "kind_labels": KIND_LABELS,
             "event_labels": EVENT_LABELS,

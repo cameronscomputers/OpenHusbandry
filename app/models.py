@@ -513,6 +513,10 @@ class Alert(Base):
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
     )
     resolved_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Alert-level mute: the alert stays open on the dashboard but the
+    # scheduler skips its HA push fan-out. Room-wide alerts (low stock) have
+    # no per-resource mute, so this is the only way to quiet one.
+    silenced: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
 
     __table_args__ = (
         CheckConstraint(

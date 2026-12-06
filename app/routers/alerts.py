@@ -207,6 +207,37 @@ def resolve_alert(
     return flash_redirect("/alerts", "Alert resolved.")
 
 
+@router.post("/alerts/{alert_id}/silence")
+def silence_alert(
+    alert_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    enabled: str = Form("1"),
+):
+    """Silence or unsilence an alert (same toggle pattern as reptile notify).
+
+    A silenced alert stays open on the dashboard and the alert page, but the
+    scheduler skips its HA push fan-out while silenced. Low-stock alerts are
+    room-wide, so the per-resource user mute does not apply to them — this is
+    the only way to quiet one.
+    """
+    alert = db.get(Alert, alert_id)
+    if alert is None or alert.resolved_at is not None:
+        return flash_redirect("/alerts", "Alert already resolved or not found.")
+    if not _can_see_alert(db, user, alert):
+        return flash_redirect("/alerts", "Alert not found.")
+    turning_on = enabled.strip().lower() in ("1", "on", "true", "yes")
+    if alert.silenced != turning_on:
+        alert.silenced = turning_on
+        db.commit()
+    flash = (
+        "Alert silenced — it stays open but won't push."
+        if turning_on
+        else "Alert unsilenced."
+    )
+    return flash_redirect("/alerts", flash)
+
+
 @router.post("/alerts/{alert_id}/snooze")
 def snooze_alert(
     alert_id: int,
