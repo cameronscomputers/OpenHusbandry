@@ -20,6 +20,7 @@ from ..auth import (
     get_flash,
     require_writer,
 )
+from .. import scheduler
 from ..config import get_settings
 from ..database import get_db
 from ..models import (
@@ -27,6 +28,7 @@ from ..models import (
     FeederItem,
     FeederSize,
     FeederStock,
+    HASettings,
     ResourceShare,
     ShoppingListItem,
     ShoppingQtyOverride,
@@ -94,32 +96,20 @@ def _share_context(db: Session, user: User, item: FeederItem) -> dict:
     }
 
 
-def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
-    """Raise (dedupe) a low-stock alert when quantity is at/below the threshold."""
+def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> Alert | None:
+    """Raise (or re-open) the low-stock alert for this size.
+
+    Delegates to the scheduler's shared upsert so a stock adjustment that
+    drops the total to/below the threshold produces the same alert row the
+    feeding path and the background check would — and returns it when a row
+    was created or re-opened, so the caller can push the HA notification.
+    Returns None when an identical alert is already open.
+    """
     if stock.quantity > stock.low_stock_at:
-        return
+        return None
     key = f"low_stock:feeder_size:{size.id}"
-    # One row per key (dedupe_key is UNIQUE): an already-open alert is left
-    # alone; a resolved one is re-opened — message/timestamp refreshed — when
-    # stock drops back to/below the threshold.
-    existing = db.scalar(select(Alert).where(Alert.dedupe_key == key))
     message = f"{size.item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})"
-    if existing is not None:
-        if existing.resolved_at is None:
-            return
-        existing.resolved_at = None
-        existing.message = message
-        existing.created_at = utcnow()
-        return
-    db.add(
-        Alert(
-            kind="low_stock",
-            reference_type="feeder_size",
-            reference_id=size.id,
-            message=message,
-            dedupe_key=key,
-        )
-    )
+    return scheduler._upsert_alert(db, "low_stock", "feeder_size", size.id, message, key)
 
 
 def _resolve_low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
@@ -163,8 +153,14 @@ def _order_qty(stock: FeederStock, override: ShoppingQtyOverride | None) -> int:
 
 def _apply_adjustment(
     db: Session, size: FeederSize, stock: FeederStock, kind: str, quantity: int, note: str, user: User
-) -> FeederStock:
-    """Apply one stock movement: update the total + append the ledger row atomically."""
+) -> Alert | None:
+    """Apply one stock movement: update the total + append the ledger row atomically.
+
+    Returns the low-stock alert when this adjustment created or re-opened
+    one, so the caller can push it to Home Assistant after committing;
+    None otherwise (an identical alert is already open, or the stock stayed
+    above the threshold).
+    """
     if kind == "restock":
         if quantity <= 0:
             raise ValueError("Restock amount must be a positive number.")
@@ -200,9 +196,9 @@ def _apply_adjustment(
             note=note or None,
         )
     )
-    _low_stock_alert(db, stock, size)
+    alert = _low_stock_alert(db, stock, size)
     _resolve_low_stock_alert(db, stock, size)
-    return stock
+    return alert
 
 
 # ---------- Item list (also the stock overview) ----------
@@ -748,11 +744,15 @@ def shopping_item_restock(
         stock = FeederStock(feeder_size_id=size.id)
         db.add(stock)
     try:
-        _apply_adjustment(db, size, stock, "restock", entry.desired_qty, "", user)
+        low_stock_alert = _apply_adjustment(db, size, stock, "restock", entry.desired_qty, "", user)
     except ValueError as exc:
         return flash_redirect("/feeders/shopping-list", str(exc))
     entry.purchased = True
     db.commit()
+    # A small restock can leave stock at/below the threshold — push if the
+    # alert was created or re-opened (rare; normally restocks resolve it).
+    if low_stock_alert is not None:
+        scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
     return flash_redirect(
         "/feeders/shopping-list",
         f"{size.item.name} — {size.name}: restocked {entry.desired_qty}, now {stock.quantity} in stock.",
@@ -788,10 +788,14 @@ def feeder_size_restock(
     )
     quantity = _order_qty(stock, override)
     try:
-        _apply_adjustment(db, size, stock, "restock", quantity, "", user)
+        low_stock_alert = _apply_adjustment(db, size, stock, "restock", quantity, "", user)
     except ValueError as exc:
         return flash_redirect("/feeders/shopping-list", str(exc))
     db.commit()
+    # A pinned override smaller than the gap can leave stock at/below the
+    # threshold — push if the alert was created or re-opened.
+    if low_stock_alert is not None:
+        scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
     return flash_redirect(
         "/feeders/shopping-list",
         f"{size.item.name} — {size.name}: restocked {quantity}, now {stock.quantity} in stock.",
@@ -891,10 +895,16 @@ def feeder_stock_adjust(
     except ValueError:
         return flash_redirect("/feeders", "Amount must be a whole number.")
     try:
-        _apply_adjustment(db, size, stock, kind, quantity_int, note.strip(), user)
+        low_stock_alert = _apply_adjustment(db, size, stock, kind, quantity_int, note.strip(), user)
     except ValueError as exc:
         return flash_redirect("/feeders", str(exc))
     db.commit()
+    # Push after the commit — _push_ha opens its own session and only logs
+    # a warning on failure, so a bad HA state never fails the adjustment.
+    # A discard/correction that drops stock to/below the threshold raises
+    # (or re-opens) the alert here, the same way a feeding does.
+    if low_stock_alert is not None:
+        scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
     item, label = size.item, ADJUST_LABELS[kind]
     return flash_redirect(
         "/feeders",

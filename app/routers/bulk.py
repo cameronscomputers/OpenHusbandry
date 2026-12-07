@@ -23,14 +23,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_writer
+from .. import scheduler
 from ..config import get_settings
 from ..database import get_db
 from ..models import (
+    Alert,
     Enclosure,
     Event,
     FeederSize,
     FeederStock,
     Feeding,
+    HASettings,
     Reptile,
     StockMovement,
     User,
@@ -224,6 +227,7 @@ def _apply_feeding(
 
     fed: list[str] = []
     skipped: list[str] = []
+    newly_raised: list[Alert] = []
     for reptile in reptiles:
         if explicit_size is not None:
             size, n, feed_type = explicit_size, explicit_count, None
@@ -268,11 +272,18 @@ def _apply_feeding(
                 user_id=user.id,
             )
         )
-        _low_stock_alert(db, stock, size)
+        new_alert = _low_stock_alert(db, stock, size)
+        if new_alert is not None:
+            newly_raised.append(new_alert)
         _resolve_low_stock_alert(db, stock, size)
         fed.append(reptile.name)
 
     db.commit()
+
+    # Push after the commit — _push_ha opens its own session and only logs
+    # a warning on failure, so a bad HA state never fails the batch.
+    if newly_raised:
+        scheduler._push_ha(db.get(HASettings, 1), newly_raised)
 
     message = f"Feeding logged for {len(fed)} of {len(reptiles)} reptile(s)."
     if skipped:
