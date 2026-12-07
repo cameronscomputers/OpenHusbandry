@@ -107,7 +107,7 @@
         {% if user.role != 'viewer' %}
         {% if s.kind == 'weighing' %}
         <form method="post" action="/schedules/{{ s.id }}/done-weighing"
-              class="flex shrink-0 items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
+              class="flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
           <input type="number" name="grams" class="input w-24" min="0" step="any" required
                  placeholder="grams" aria-label="Weight in grams for {{ s.name }}">
           <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
@@ -123,7 +123,7 @@
           </select>
           <input type="number" name="count" class="input w-16" min="1" step="1"
                  value="{{ prefill.count }}" aria-label="Quantity for {{ s.name }}">
-          <select name="accepted" class="input" aria-label="Feeding result for {{ s.name }}">
+          <select name="accepted" class="input w-32" aria-label="Feeding result for {{ s.name }}">
             {% for status in quick_log_statuses %}
             <option value="{{ status }}" {% if status == prefill.accepted %}selected{% endif %}>{{ status | title }}</option>
             {% endfor %}
