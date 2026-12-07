@@ -65,7 +65,7 @@
           {% set prefill = quick_log_prefills[s.id] %}
           <form method="post" action="/schedules/{{ s.id }}/done-feeding"
                 class="flex w-full flex-wrap items-center justify-end gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
-            <select name="feeder_size_id" class="input max-w-52 flex-1" aria-label="Feeder size for {{ s.name }}">
+            <select name="feeder_size_id" class="input max-w-52 min-w-40 flex-1" aria-label="Feeder size for {{ s.name }}">
               {% for size_id, size_label in size_options %}
               <option value="{{ size_id }}" {% if size_id == prefill.size_id %}selected{% endif %}>{{ size_label }}</option>
               {% endfor %}
