@@ -10,7 +10,7 @@
     </div>
     <div class="flex items-center gap-2">
       <form method="post" action="/enclosures/{{ enclosure.id }}/notify">
-        <input type="hidden" name="enabled" value="{{ '1' if notify_enabled else '0' }}">
+        <input type="hidden" name="enabled" value="{{ '0' if notify_enabled else '1' }}">
         <button type="submit" class="btn-secondary" title="Toggle alerts for this enclosure (affects you only)">
           {% if notify_enabled %}Mute my alerts{% else %}Unmute my alerts{% endif %}
         </button>

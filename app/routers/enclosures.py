@@ -500,19 +500,21 @@ def enclosure_notify_toggle(
         )
     )
     turning_on = enabled.strip().lower() in ("1", "on", "true", "yes")
-    if turning_on and pref is not None and not pref.enabled:
-        pref.enabled = True
-    elif not turning_on:
-        if pref is None:
-            pref = UserNotificationPref(
+    if turning_on:
+        # Unmute: a missing row means enabled, so drop the mute row.
+        if pref is not None:
+            db.delete(pref)
+    elif pref is None:
+        db.add(
+            UserNotificationPref(
                 user_id=user.id,
                 resource_type="enclosure",
                 resource_id=enclosure_id,
                 enabled=False,
             )
-            db.add(pref)
-        else:
-            pref.enabled = False
+        )
+    else:
+        pref.enabled = False
     db.commit()
     state = "on" if turning_on else "off"
     return flash_redirect(
