@@ -162,7 +162,14 @@ def _resolve_overdue_alert(db: Session, schedule: Schedule) -> None:
 
 def _finish_cycle(db: Session, schedule: Schedule, user: User, record: object,
                   record_id: int | None, record_kind: str | None, message: str) -> RedirectResponse:
-    """Shared tail of the done routes: run row, advance, resolve alert, commit."""
+    """Shared tail of the done routes: run row, advance, resolve alert, commit.
+
+    Each completion closes the schedule's *current* due date and advances
+    exactly one period (rolled past ``now`` by ``_advance_due`` when it was
+    overdue). Completing a not-yet-due schedule is allowed and advances the
+    same single step — completions never stack onto future dates, and the
+    UNIQUE(schedule_id, due_date) run key makes a double completion impossible.
+    """
     run = ScheduleRun(
         schedule_id=schedule.id,
         due_date=schedule.next_due_at[:10],
