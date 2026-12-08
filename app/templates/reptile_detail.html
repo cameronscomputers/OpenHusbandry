@@ -41,11 +41,11 @@
       </div>
       <div class="flex justify-between sm:block">
         <dt class="text-stone-500">Hatch date</dt>
-        <dd class="font-medium text-stone-900">{{ reptile.hatch_date or '—' }}</dd>
+        <dd class="font-medium text-stone-900">{{ reptile.hatch_date | fmt_date or '—' }}</dd>
       </div>
       <div class="flex justify-between sm:block">
         <dt class="text-stone-500">Acquired</dt>
-        <dd class="font-medium text-stone-900">{{ reptile.acquired_date or '—' }}</dd>
+        <dd class="font-medium text-stone-900">{{ reptile.acquired_date | fmt_date or '—' }}</dd>
       </div>
       <div class="flex justify-between sm:col-span-2 sm:block">
         <dt class="text-stone-500">Enclosure</dt>
@@ -115,7 +115,7 @@
                 {% endif %}
               </div>
               <span class="text-xs text-stone-400">
-                {{ f.fed_at[:16].replace('T', ' ') }} UTC{% if f.user %} · {{ f.user.display_name }}{% endif %}
+                {{ f.fed_at | fmt_datetime }}{% if f.user %} · {{ f.user.display_name }}{% endif %}
               </span>
             </div>
             {% else %}
@@ -187,7 +187,7 @@
                 {% endif %}
               </div>
               <div class="flex items-center gap-3">
-                <span class="text-xs text-stone-400">{{ w.weighed_at[:10] }}{% if w.user %} · {{ w.user.display_name }}{% endif %}</span>
+                <span class="text-xs text-stone-400">{{ w.weighed_at | fmt_date }}{% if w.user %} · {{ w.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
                 <form method="post" action="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/delete" onsubmit="return confirm('Delete this weight entry?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
@@ -272,7 +272,7 @@
                 {% endif %}
               </div>
               <div class="flex items-center gap-3">
-                <span class="text-xs text-stone-400">{{ e.occurred_at[:10] }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
+                <span class="text-xs text-stone-400">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
                 <form method="post" action="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/delete" onsubmit="return confirm('Delete this shed record?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
@@ -350,7 +350,7 @@
                 {% endif %}
               </div>
               <div class="flex items-center gap-3">
-                <span class="text-xs text-stone-400">{{ e.occurred_at[:10] }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
+                <span class="text-xs text-stone-400">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
                 <form method="post" action="/reptiles/{{ reptile.id }}/events/{{ e.id }}/delete" onsubmit="return confirm('Delete this event?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
@@ -464,11 +464,9 @@
   <div class="card p-5">
     <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Status</h2>
     {% if reptile.status != 'active' %}
-    {% set _months = {'01': 'Jan', '02': 'Feb', '03': 'Mar', '04': 'Apr', '05': 'May', '06': 'Jun', '07': 'Jul', '08': 'Aug', '09': 'Sep', '10': 'Oct', '11': 'Nov', '12': 'Dec'} %}
-    {% set _sp = reptile.status_date.split('-') if reptile.status_date else [] %}
     <p class="mt-2 text-sm text-stone-600">
       <span class="font-medium text-stone-900">{{ reptile.status | capitalize }}</span>
-      {% if _sp and _months.get(_sp[1]) %} on {{ _months[_sp[1]] }} {{ _sp[2] }}, {{ _sp[0] }}{% endif %}
+      {% if reptile.status_date %} on {{ reptile.status_date | fmt_date }}{% endif %}
     </p>
     {% if reptile.status_notes %}
     <p class="mt-1 text-sm text-stone-500">{{ reptile.status_notes }}</p>
@@ -476,36 +474,7 @@
     <form method="post" action="/reptiles/{{ reptile.id }}/archive" class="mt-4">
       <button type="submit" class="btn-secondary">Mark active</button>
     </form>
-    {% else %}
-    <div class="mt-4 grid gap-4 sm:grid-cols-2">
-      <form method="post" action="/reptiles/{{ reptile.id }}/mark-sold" class="space-y-2">
-        <p class="text-sm font-medium text-stone-700">Mark sold</p>
-        <input type="date" name="date" class="input" max="{{ today }}">
-        <input type="text" name="notes" class="input" placeholder="Buyer / notes (optional)">
-        <button type="submit" class="btn-secondary">Mark sold</button>
-      </form>
-      <form method="post" action="/reptiles/{{ reptile.id }}/mark-deceased" class="space-y-2">
-        <p class="text-sm font-medium text-stone-700">Mark deceased</p>
-        <input type="date" name="date" class="input" max="{{ today }}">
-        <input type="text" name="notes" class="input" placeholder="Notes (optional)">
-        <button type="submit" class="btn-secondary">Mark deceased</button>
-      </form>
-    </div>
     {% endif %}
-  </div>
-  {% endif %}
-
-  {% if can_transfer %}
-  <div class="card p-5">
-    <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Transfer ownership</h2>
-    <form method="post" action="/reptiles/{{ reptile.id }}/transfer" class="mt-3 flex flex-wrap items-end gap-3">
-      <select name="target_user_id" class="input">
-        {% for u in transfer_users %}
-        <option value="{{ u.id }}">{{ u.display_name or u.email }}</option>
-        {% endfor %}
-      </select>
-      <button type="submit" class="btn-primary">Transfer</button>
-    </form>
   </div>
   {% endif %}
 
@@ -513,10 +482,53 @@
     {{ share_controls(shares, other_users, can_manage_shares, owner_name, '/reptiles/' ~ reptile.id ~ '/share', '/reptiles/' ~ reptile.id ~ '/unshare') }}
   </div>
 
-  {% if user.role != 'viewer' %}
-  <form method="post" action="/reptiles/{{ reptile.id }}/delete" onsubmit="return confirm('Delete {{ reptile.name }} and their photo? This cannot be undone.');">
-    <button type="submit" class="btn-danger">Delete</button>
-  </form>
+  {% if user.role != 'viewer' or can_transfer %}
+  <div x-data="{ open: false }" class="card overflow-hidden p-0">
+    <button type="button" @click="open = !open" class="flex w-full items-center justify-between px-5 py-4 text-left" aria-expanded="false">
+      <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Lifecycle actions</span>
+      <svg class="h-4 w-4 text-stone-400 transition-transform" :class="open &amp;&amp; 'rotate-180'" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06z" clip-rule="evenodd" />
+      </svg>
+    </button>
+    <div x-show="open" x-cloak class="space-y-5 border-t border-stone-100 p-5">
+      {% if user.role != 'viewer' %}
+      <div class="grid gap-4 sm:grid-cols-2">
+        <form method="post" action="/reptiles/{{ reptile.id }}/mark-sold" class="space-y-2">
+          <p class="text-sm font-medium text-stone-700">Mark sold</p>
+          <input type="date" name="date" class="input" max="{{ today }}">
+          <input type="text" name="notes" class="input" placeholder="Buyer / notes (optional)">
+          <button type="submit" class="btn-secondary">Mark sold</button>
+        </form>
+        <form method="post" action="/reptiles/{{ reptile.id }}/mark-deceased" class="space-y-2">
+          <p class="text-sm font-medium text-stone-700">Mark deceased</p>
+          <input type="date" name="date" class="input" max="{{ today }}">
+          <input type="text" name="notes" class="input" placeholder="Notes (optional)">
+          <button type="submit" class="btn-secondary">Mark deceased</button>
+        </form>
+      </div>
+      {% endif %}
+
+      {% if can_transfer %}
+      <div>
+        <h3 class="text-sm font-medium text-stone-700">Transfer ownership</h3>
+        <form method="post" action="/reptiles/{{ reptile.id }}/transfer" class="mt-3 flex flex-wrap items-end gap-3">
+          <select name="target_user_id" class="input">
+            {% for u in transfer_users %}
+            <option value="{{ u.id }}">{{ u.display_name or u.email }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn-primary">Transfer</button>
+        </form>
+      </div>
+      {% endif %}
+
+      {% if user.role != 'viewer' %}
+      <form method="post" action="/reptiles/{{ reptile.id }}/delete" onsubmit="return confirm('Delete {{ reptile.name }} and their photo? This cannot be undone.');">
+        <button type="submit" class="btn-danger">Delete reptile</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
   {% endif %}
 </div>
 {% endblock %}

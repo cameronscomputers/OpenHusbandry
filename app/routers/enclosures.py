@@ -63,7 +63,7 @@ def _local_timestamp(ts: str | None) -> str | None:
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(local_tz()).strftime("%b %-d, %-I:%M %p")
+    return dt.astimezone(local_tz()).strftime("%m/%d/%Y %-I:%M %p")
 
 
 def _notify_enabled(db: Session, user: User, resource_type: str, resource_id: int) -> bool:

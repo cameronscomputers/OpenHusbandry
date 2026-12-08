@@ -9,6 +9,9 @@
   body {
     @apply bg-stone-100 font-sans text-stone-900;
   }
+  [x-cloak] {
+    display: none !important;
+  }
 }
 
 @layer components {

@@ -11,3 +11,4 @@ data/
 *.db-wal
 *.db-shm
 app/static/css/app.css
+samples/

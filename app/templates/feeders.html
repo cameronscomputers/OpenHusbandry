@@ -243,7 +243,7 @@
           {% endif %}
         </div>
         <span class="text-xs text-stone-400">
-          {{ movement.created_at[:16].replace('T', ' ') }} UTC{% if movement.user %} · {{ movement.user.display_name }}{% endif %}
+          {{ movement.created_at | fmt_datetime }}{% if movement.user %} · {{ movement.user.display_name }}{% endif %}
         </span>
       </div>
       {% else %}

@@ -50,7 +50,7 @@
     </form>
     {% if ha %}
     <p class="mt-3 text-xs text-stone-500">
-      Last sync: {% if ha.last_sync_at %}{{ ha.last_sync_at[:19].replace('T', ' ') }} UTC{% else %}never{% endif %}
+      Last sync: {% if ha.last_sync_at %}{{ ha.last_sync_at | fmt_datetime }}{% else %}never{% endif %}
       · polls every {{ ha.poll_interval_seconds }}s
     </p>
     {% endif %}
@@ -138,7 +138,7 @@
             <td class="py-3 pr-3 text-stone-700" x-show="!editing">
               {% if row.cached %}
               <div>{{ row.cached.value if row.cached.value is not none else row.cached.state }}</div>
-              <div class="text-xs text-stone-400">{{ row.cached.updated_at[:19].replace('T', ' ') }} UTC</div>
+              <div class="text-xs text-stone-400">{{ row.cached.updated_at | fmt_datetime }}</div>
               {% else %}
               <span class="text-stone-400">—</span>
               {% endif %}

@@ -35,12 +35,12 @@
             {% if s.is_active %}
             {% if s.next_due_at < now_ts %}
             <span class="badge bg-amber-100 text-amber-800">Overdue</span>
-            <span class="text-stone-500">was due {{ s.next_due_at[:10] }}</span>
+            <span class="text-stone-500">was due {{ s.next_due_at | fmt_date }}</span>
             {% else %}
-            <span class="text-stone-700">Next due <span class="font-medium tabular-nums">{{ s.next_due_at[:10] }}</span></span>
+            <span class="text-stone-700">Next due <span class="font-medium tabular-nums">{{ s.next_due_at | fmt_date }}</span></span>
             {% endif %}
             {% else %}
-            <span class="text-stone-400">Paused — next due {{ s.next_due_at[:10] }}</span>
+            <span class="text-stone-400">Paused — next due {{ s.next_due_at | fmt_date }}</span>
             {% endif %}
             {% if s.feeder_size %}
             <span class="text-stone-500">{{ s.feeder_size.item.name }} — {{ s.feeder_size.name }}</span>
@@ -48,7 +48,7 @@
           </div>
           {% if last_runs.get(s.id) %}
           <p class="text-xs text-stone-400">
-            Last done: {{ last_runs[s.id].due_date }} · logged {{ last_runs[s.id].created_at[:16].replace('T', ' ') }} UTC
+            Last done: {{ last_runs[s.id].due_date | fmt_date }} · logged {{ last_runs[s.id].created_at | fmt_datetime }}
           </p>
           {% endif %}
         </div>

@@ -32,13 +32,13 @@
               {% if a.silenced %}
               <span class="badge bg-stone-200 text-stone-600">silenced</span>
               {% endif %}
-              <span class="text-xs text-stone-400">since {{ a.created_at[:16].replace('T', ' ') }} UTC</span>
+              <span class="text-xs text-stone-400">since {{ a.created_at | fmt_datetime }}</span>
             </div>
             <p class="text-sm text-stone-700">{{ a.message }}</p>
             {% if schedules.get(a.reference_id) %}
             <p class="text-xs text-stone-400">
               Schedule: {{ schedules[a.reference_id].name }} —
-              next due {{ schedules[a.reference_id].next_due_at[:10] }}
+              next due {{ schedules[a.reference_id].next_due_at | fmt_date }}
             </p>
             {% endif %}
           </div>
@@ -87,7 +87,7 @@
           <span class="badge bg-stone-100 text-stone-600">{{ a.kind | replace('_', ' ') }}</span>
           {{ a.message }}
         </div>
-        <span class="shrink-0 text-xs text-stone-400">resolved {{ a.resolved_at[:16].replace('T', ' ') }} UTC</span>
+        <span class="shrink-0 text-xs text-stone-400">resolved {{ a.resolved_at | fmt_datetime }}</span>
       </div>
       {% endfor %}
     </div>

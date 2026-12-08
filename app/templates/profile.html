@@ -16,7 +16,7 @@
       </div>
       <div class="flex justify-between">
         <dt class="text-stone-500">Member since</dt>
-        <dd class="text-stone-700">{{ user.created_at[:10] if user.created_at else '—' }}</dd>
+        <dd class="text-stone-700">{{ user.created_at | fmt_date or '—' }}</dd>
       </div>
     </dl>
   </div>

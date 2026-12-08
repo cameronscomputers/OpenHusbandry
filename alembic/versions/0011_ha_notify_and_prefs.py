@@ -35,6 +35,12 @@ def _has_table(table: str) -> bool:
     return table in insp.get_table_names() + insp.get_view_names()
 
 
+def _has_index(table: str, index: str) -> bool:
+    """True if ``index`` already exists on ``table``."""
+    insp = sa.inspect(op.get_bind())
+    return index in {i["name"] for i in insp.get_indexes(table)}
+
+
 def _table_sql(table: str) -> str:
     """The CREATE TABLE statement recorded in sqlite_master."""
     row = op.get_bind().execute(
@@ -78,26 +84,34 @@ def upgrade() -> None:
             sa.CheckConstraint("enabled IN (0,1)"),
             sa.UniqueConstraint("user_id", "resource_type", "resource_id"),
         )
+
+    # Indexes are created unconditionally (guarded) rather than inside the
+    # create_table branch above: the table may pre-exist from an earlier
+    # partial run or from Base.metadata.create_all, in which case the
+    # create_table branch is skipped and the indexes would never appear.
+    if not _has_index("user_notification_prefs", "idx_user_notification_prefs_user"):
         op.create_index(
             "idx_user_notification_prefs_user",
             "user_notification_prefs",
-            "user_id",
+            ["user_id"],
         )
+    if not _has_index(
+        "user_notification_prefs", "idx_user_notification_prefs_resource"
+    ):
         op.create_index(
             "idx_user_notification_prefs_resource",
             "user_notification_prefs",
             ["resource_type", "resource_id"],
         )
-    else:
-        # Column may already be present from a partial run; the two indexes
-        # are additive and cheap to re-check.
-        if not _has_column("user_notification_prefs", "enabled"):
-            op.add_column(
-                "user_notification_prefs",
-                sa.Column(
-                    "enabled", sa.INTEGER(), nullable=False, server_default=sa.text("1")
-                ),
-            )
+
+    # The enabled column may already be present from a partial run.
+    if not _has_column("user_notification_prefs", "enabled"):
+        op.add_column(
+            "user_notification_prefs",
+            sa.Column(
+                "enabled", sa.INTEGER(), nullable=False, server_default=sa.text("1")
+            ),
+        )
 
     # --- feedings.accepted check constraint ----------------------------------
     # SQLite has no ALTER TABLE ... DROP CONSTRAINT, so widening the CHECK

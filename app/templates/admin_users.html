@@ -56,8 +56,8 @@
           <td class="px-4 py-3">
             <span class="badge bg-stone-200 capitalize text-stone-700">{{ u.role }}</span>
           </td>
-          <td class="hidden px-4 py-3 text-stone-500 sm:table-cell">{{ u.created_at[:10] if u.created_at else '—' }}</td>
-          <td class="px-4 py-3 text-stone-500">{{ u.last_login_at[:16].replace('T', ' ') if u.last_login_at else '—' }}</td>
+          <td class="hidden px-4 py-3 text-stone-500 sm:table-cell">{{ u.created_at | fmt_date or '—' }}</td>
+          <td class="px-4 py-3 text-stone-500">{{ u.last_login_at | fmt_datetime or '—' }}</td>
           <td class="px-4 py-3">
             <form method="post" action="/admin/users/{{ u.id }}/role" class="flex items-center justify-end gap-2">
               <select name="role" class="input !w-auto !py-1 text-sm">

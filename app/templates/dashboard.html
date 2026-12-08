@@ -44,7 +44,7 @@
             <span class="text-sm text-stone-700">{{ a.message }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <span class="text-xs text-stone-400">since {{ a.created_at[:16].replace('T', ' ') }} UTC</span>
+            <span class="text-xs text-stone-400">since {{ a.created_at | fmt_datetime }}</span>
             {% if user.role != 'viewer' %}
             {% if a.reference_type == 'schedule' and a.reference_id in alert_schedules %}
             <form method="post" action="/alerts/{{ a.id }}/snooze">
@@ -92,9 +92,9 @@
           </div>
           <p class="text-xs text-stone-500">
             {% if s.overdue %}
-            was due {{ s.next_due_at[:10] }}
+            was due {{ s.next_due_at | fmt_date }}
             {% else %}
-            due {{ s.next_due_at[:10] }}
+            due {{ s.next_due_at | fmt_date }}
             {% endif %}
             ·
             {% if s.target_type == 'reptile' %}
@@ -246,7 +246,7 @@
             {{ f.count }} × {{ f.feeder_size.item.name if f.feeder_size else 'food' }}
             {% if f.accepted == 'refused' %}· refused{% endif %}
           </span>
-          <span class="shrink-0 text-xs text-stone-400">{{ f.fed_at[:16].replace('T', ' ') }} UTC</span>
+          <span class="shrink-0 text-xs text-stone-400">{{ f.fed_at | fmt_datetime }}</span>
         </li>
         {% endfor %}
         {% for e in events %}
@@ -255,7 +255,7 @@
             {{ event_labels[e.event_type] }} —
             <a href="/reptiles/{{ e.reptile_id }}" class="font-medium text-scale-700 hover:text-scale-900">{{ e.reptile_name }}</a>
           </span>
-          <span class="shrink-0 text-xs text-stone-400">{{ e.occurred_at[:16].replace('T', ' ') }} UTC</span>
+          <span class="shrink-0 text-xs text-stone-400">{{ e.occurred_at | fmt_datetime }}</span>
         </li>
         {% endfor %}
       </ul>

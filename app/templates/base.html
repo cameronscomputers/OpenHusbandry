@@ -72,6 +72,7 @@
               {% if user.role == 'admin' %}
               <a href="/settings/ha" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Home Assistant</a>
               <a href="/settings/backup" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Backups</a>
+              <a href="/settings/import" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">CSV import</a>
               <a href="/admin/users" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Users</a>
               {% endif %}
             </div>
@@ -106,6 +107,7 @@
             {% if user.role == 'admin' %}
             <a href="/settings/ha" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/ha' else 'nav-link' }}">Home Assistant</a>
             <a href="/settings/backup" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/backup' else 'nav-link' }}">Backups</a>
+            <a href="/settings/import" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/import' else 'nav-link' }}">CSV import</a>
             <a href="/admin/users" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/admin/users') else 'nav-link' }}">Users</a>
             {% endif %}
             <form method="post" action="/logout" class="mt-1">
@@ -128,7 +130,7 @@
       HA offline: {{ request.state.ha.last_error }}
       <span class="block text-xs font-normal text-red-600">
         Showing cached values — last sync
-        {% if request.state.ha.last_sync_at %}{{ request.state.ha.last_sync_at[:19].replace('T', ' ') }} UTC{% else %}never{% endif %}.
+        {% if request.state.ha.last_sync_at %}{{ request.state.ha.last_sync_at | fmt_datetime }}{% else %}never{% endif %}.
       </span>
     </div>
     {% endif %}
