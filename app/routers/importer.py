@@ -5,6 +5,11 @@ POST /settings/import          — dry-run preview: parse + stats, stash the
                                   uploaded bytes in a private OS temp dir keyed
                                   by a random token (never in /data)
 POST /settings/import/confirm  — commit the stashed files, clean up, flash
+GET  /settings/import/template — download an import template (header + sample
+                                   row) for the chosen service and data type
+GET  /settings/import/export   — scoped CSV or ZIP export of what the viewer
+                                   may see (owner + shares, or everything for
+                                   an admin with All Keepers on)
 
 The preview page posts the token back on confirm, so the files travel with the
 decision instead of being re-uploaded.
@@ -14,12 +19,14 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi.responses import Response
 
 from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
 from ..config import get_settings
 from ..database import get_db
 from ..models import User
+from ..services import csv_export
 from ..services.husbandry_import import commit, preview
 
 from ..jinja import templates  # shared env — see app/jinja.py
@@ -75,6 +82,39 @@ def import_page(request: Request, user: User = Depends(require_admin)):
     if request.cookies.get(FLASH_COOKIE):
         response.delete_cookie(FLASH_COOKIE)
     return response
+
+
+@router.get("/settings/import/template")
+def download_template(
+    user: User = Depends(require_admin),
+    service: str = Query("husbandry_pro", pattern="^(husbandry_pro|generic)$"),
+    data_type: str = Query("reptile", pattern="^(reptile|feeder|activity)$"),
+):
+    """Downloadable import template: header row + one sample row as CSV."""
+    csv_text = csv_export.build_template_csv(service, data_type)
+    return Response(
+        csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{service}-{data_type}-template.csv"'},
+    )
+
+
+@router.get("/settings/import/export")
+def export_data(
+    user: User = Depends(require_admin),
+    db=Depends(get_db),
+    data_type: str = Query("all", pattern="^(reptile|feeder|activity|all)$"),
+    fmt: str = Query("csv", pattern="^(csv|zip)$"),
+    all_keepers: bool = False,
+):
+    """Scoped CSV (or ZIP bundle) export of what the viewer may see."""
+    content, filename, media_type = csv_export.export_scoped_csv(db, user, data_type, fmt, all_keepers)
+    body = content.encode("utf-8") if isinstance(content, str) else content
+    return Response(
+        body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/settings/import")

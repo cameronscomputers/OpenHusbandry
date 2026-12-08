@@ -45,6 +45,21 @@ ACTIVITY_MAP = {
 _WEIGHT_RE = re.compile(r"Weight:\s*([\d.]+)\s*gm", re.I)
 _FEEDER_RE = re.compile(r"Feeder Name:\s*(.+)", re.I)
 
+# Generic / Standard CSV column names -> Husbandry.Pro header names. The
+# custom/manual templates and the app's own exports use the plain names, so
+# the importer accepts every supported format without separate code paths.
+# Keys are global (applied to all three file types); each only collides with
+# a column name used by the *other* file types if it is never used there.
+_HEADER_ALIASES = {
+    "species": "animal type",
+    "birth date": "dob",
+    "hatch date": "dob",
+    "acquired date": "date acquired",
+    "descriptor": "morph",  # Husbandry.Pro carries the morph in "Descriptor"
+    "quantity": "qty",
+    "date": "action date",
+}
+
 
 def _utc_text(local_dt: datetime) -> str:
     """Local-aware datetime -> the app's UTC text format (ms + Z)."""
@@ -53,12 +68,13 @@ def _utc_text(local_dt: datetime) -> str:
 
 
 def parse_hp_date(value: str):
-    """Parse '30 Nov, 2026' / '2026-03-29' to UTC text, anchored to local
-    midnight. Date-only values are the only thing Husbandry.Pro exports."""
+    """Parse '30 Nov, 2026' / '2026-03-29' / '05/01/2026' to UTC text, anchored
+    to local midnight. Date-only values are all that Husbandry.Pro exports;
+    MM/dd/yyyy matches the app's display format (re-importable exports)."""
     text = (value or "").strip()
     if not text:
         return None
-    for fmt in ("%d %b, %Y", "%Y-%m-%d", "%d %b %Y"):
+    for fmt in ("%d %b, %Y", "%Y-%m-%d", "%d %b %Y", "%m/%d/%Y"):
         try:
             return _utc_text(datetime.strptime(text, fmt).replace(tzinfo=local_tz()))
         except ValueError:
@@ -67,12 +83,16 @@ def parse_hp_date(value: str):
 
 
 def _read_csv(text: str) -> list[dict]:
-    """Rows as {normalized header: stripped value} (header lowercased)."""
+    """Rows as {normalized header: stripped value} (header lowercased).
+
+    Generic / Standard CSV column names are mapped to Husbandry.Pro header
+    names so both formats parse through the same code paths.
+    """
     rows = []
     for row in csv.DictReader(io.StringIO(text or "")):
         rows.append(
             {
-                k.strip().lower(): (v or "").strip()
+                _HEADER_ALIASES.get(k.strip().lower(), k.strip().lower()): (v or "").strip()
                 for k, v in row.items()
                 if k is not None and k.strip()
             }
@@ -119,6 +139,7 @@ def _parse_animals(text: str) -> list[dict]:
             {
                 "name": name,
                 "species": row.get("animal type", "") or "Unknown species",
+                "morph": row.get("morph", "").strip(),
                 "sex": {"m": "male", "f": "female", "u": "unknown", "x": "unknown"}.get(
                     sex
                 ),
@@ -248,6 +269,7 @@ def commit(db: Session, feeders_text: str, animals_text: str, activity_text: str
         reptile = Reptile(
             name=a["name"],
             species=a["species"],
+            morph=a["morph"] or None,
             sex=a["sex"],
             hatch_date=a["hatch_date"],
             acquired_date=a["acquired_date"],

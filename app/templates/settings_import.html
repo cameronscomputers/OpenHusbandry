@@ -1,39 +1,57 @@
 {% extends "base.html" %}
-{% block title %}CSV import · {{ settings.app_name }}{% endblock %}
+{% block title %}Import / Export · {{ settings.app_name }}{% endblock %}
 {% block content %}
-<div class="space-y-6">
-  <h1 class="text-xl font-semibold text-stone-900">Husbandry.Pro import</h1>
+<div class="space-y-6" x-data="{ service: 'husbandry_pro', dataType: 'reptile' }">
+  <h1 class="text-xl font-semibold text-stone-900">Import / Export</h1>
 
   <div class="card p-4">
-    <h2 class="text-sm font-semibold text-stone-700">Upload CSV files</h2>
+    <h2 class="text-sm font-semibold text-stone-700">Import from CSV</h2>
     <p class="mt-1 text-sm text-stone-500">
-      Upload the CSVs from a Husbandry.Pro export — feeders, animals, and activity
-      (feedings, weigh-ins, sheds, water changes, cleaning). Every upload is a
-      dry-run preview first; nothing is written to the database until you confirm.
-      Rows for feeders and animals that already exist are skipped, but activity
-      rows are not de-duplicated — confirm each export only once.
+      Upload one CSV at a time — feeders, animals, or activity (feedings,
+      weigh-ins, sheds, water changes, cleaning). Choose the service the file
+      came from, and pick its column names to match. Every upload is a dry-run
+      preview first; nothing is written to the database until you confirm. Rows
+      for feeders and animals that already exist are skipped, but activity rows
+      are not de-duplicated — confirm each export only once.
     </p>
     <form method="post" action="/settings/import" enctype="multipart/form-data"
           class="mt-4 space-y-4">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <label class="block">
+          <span class="text-xs font-medium text-stone-400">Service</span>
+          <select x-model="service"
+                  class="input">
+            <option value="husbandry_pro">Husbandry.Pro</option>
+            <option value="generic">Generic / Standard CSV</option>
+          </select>
+        </label>
+        <label class="block">
+          <span class="text-xs font-medium text-stone-400">Data type</span>
+          <select x-model="dataType"
+                  class="input">
+            <option value="reptile">Animals (reptiles)</option>
+            <option value="feeder">Feeders</option>
+            <option value="activity">Activity (feedings, weights, sheds…)</option>
+          </select>
+        </label>
+      </div>
+      <a href="/settings/import/template?service=husbandry_pro&data_type=reptile"
+         :href="`/settings/import/template?service=${service}&data_type=${dataType}`"
+         class="btn-secondary">Download template</a>
+      <p class="text-xs text-stone-500">
+        Starts from the right headers plus one sample row — edit or delete the
+        sample, then upload your file.
+      </p>
       <label class="block">
         <span class="text-xs font-medium text-stone-400">
-          Feeders <span class="font-normal">(export-feeders-*.csv)</span>
+          CSV file
+          <span class="font-normal"
+                :title="{ reptile: '(animals)', feeder: '(feeders)', activity: '(activity)' }[dataType]">
+            <span x-text="{ reptile: '— animals', feeder: '— feeders', activity: '— activity' }[dataType]"></span>
+          </span>
         </span>
-        <input type="file" name="feeders" accept=".csv"
-               class="mt-1 block w-full text-sm text-stone-600 file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-3 file:py-2 file:text-sm file:font-medium file:text-stone-700 hover:file:bg-stone-200">
-      </label>
-      <label class="block">
-        <span class="text-xs font-medium text-stone-400">
-          Animals <span class="font-normal">(export-animals-*.csv)</span>
-        </span>
-        <input type="file" name="animals" accept=".csv"
-               class="mt-1 block w-full text-sm text-stone-600 file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-3 file:py-2 file:text-sm file:font-medium file:text-stone-700 hover:file:bg-stone-200">
-      </label>
-      <label class="block">
-        <span class="text-xs font-medium text-stone-400">
-          Activity <span class="font-normal">(export-activity-*.csv)</span>
-        </span>
-        <input type="file" name="activity" accept=".csv"
+        <input type="file"
+               :name="{ reptile: 'animals', feeder: 'feeders', activity: 'activity' }[dataType]"
                class="mt-1 block w-full text-sm text-stone-600 file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-3 file:py-2 file:text-sm file:font-medium file:text-stone-700 hover:file:bg-stone-200">
       </label>
       <button type="submit" class="btn-primary">Preview import</button>
@@ -106,5 +124,21 @@
     </p>
   </div>
   {% endif %}
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Export data</h2>
+    <p class="mt-1 text-sm text-stone-500">
+      Download a copy of what you can see in the app — your own animals, feeders
+      and activity, plus anything shared with you
+      {% if user.role == 'admin' %}(everything, with All Keepers on){% endif %}.
+      Dates are in your local time as MM/dd/yyyy.
+    </p>
+    <div class="mt-4 flex flex-wrap gap-2">
+      <a href="/settings/import/export?data_type=reptile" class="btn-secondary">Animals CSV</a>
+      <a href="/settings/import/export?data_type=feeder" class="btn-secondary">Feeders CSV</a>
+      <a href="/settings/import/export?data_type=activity" class="btn-secondary">Activity CSV</a>
+      <a href="/settings/import/export?data_type=all" class="btn-primary">Download all (ZIP)</a>
+    </div>
+  </div>
 </div>
 {% endblock %}
