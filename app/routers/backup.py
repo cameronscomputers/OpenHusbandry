@@ -22,7 +22,6 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
-from fastapi.templating import Jinja2Templates
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
@@ -32,8 +31,9 @@ from ..database import engine
 from ..ha import KEY_FILENAME
 from ..models import User
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 
 
 def _db_path(settings) -> Path:

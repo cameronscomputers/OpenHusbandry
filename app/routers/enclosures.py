@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -23,8 +22,9 @@ from ..models import (
 from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
 from ..timeutil import local_today, local_tz
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 
 
 def _login_redirect() -> RedirectResponse:

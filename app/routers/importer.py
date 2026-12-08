@@ -15,7 +15,6 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
-from fastapi.templating import Jinja2Templates
 
 from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
 from ..config import get_settings
@@ -23,8 +22,9 @@ from ..database import get_db
 from ..models import User
 from ..services.husbandry_import import commit, preview
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 STASH_BASE = Path(tempfile.gettempdir()) / "keeper-imports"
 FILE_FIELDS = (("feeders", "feeders.csv"), ("animals", "animals.csv"), ("activity", "activity.csv"))
 

@@ -16,7 +16,6 @@ Lists open alerts (plus recently resolved ones) with two actions:
 """
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -46,8 +45,9 @@ from ..scoping import can_edit, can_view, visible_ids
 from .feeders import _apply_adjustment, _get_size_or_none
 from .schedules import _advance_due
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 
 RECENT_RESOLVED_LIMIT = 10
 

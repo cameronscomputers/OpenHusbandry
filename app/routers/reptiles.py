@@ -10,7 +10,6 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -23,8 +22,9 @@ from ..models import Enclosure, Event, Reptile, ResourceShare, User, UserNotific
 from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
 from ..timeutil import local_today
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_DIMENSION = 1600  # downscale anything larger, long edge

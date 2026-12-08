@@ -8,7 +8,6 @@ deduplicated ``low_stock`` alert; back above the threshold resolves it.
 """
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,8 +38,9 @@ from ..models import (
 from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
 from ..timeutil import format_local_dt
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 
 CATEGORIES = ["rodent", "roach", "insect", "worm", "other"]
 ADJUST_KINDS = ["restock", "waste", "correction"]
@@ -224,7 +224,7 @@ def feeder_list(
         items = [i for i in items if i.storage_location == location]
     size_ids = [size.id for item in items for size in item.sizes]
     # Pre-format last-restocked timestamps (UTC → viewer tz) router-side so the
-    # template needs no Jinja timezone filter (Jinja2Templates is per-module).
+    # template can render them as-is.
     restock_dates = {
         size.id: format_local_dt(size.last_restocked_at)
         for item in items

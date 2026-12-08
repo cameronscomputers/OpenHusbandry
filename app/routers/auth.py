@@ -4,7 +4,6 @@ from collections import defaultdict
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -26,8 +25,9 @@ from ..database import get_db
 from ..ha import HAError, decrypt_token, ha_notify_push, ha_notify_services
 from ..models import HASettings, User
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 ROLES = ("admin", "keeper", "viewer")
 
 # In-memory per-IP throttle on login attempts: at most _LOGIN_MAX_ATTEMPTS

@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -40,7 +39,7 @@ from .models import (
     utcnow,
 )
 from .scoping import can_edit, visible_ids
-from .timeutil import local_today, local_tz
+from .timeutil import format_local_date, local_today, local_tz
 from . import scheduler
 from .routers import alerts as alerts_router
 from .routers import auth as auth_router
@@ -61,51 +60,12 @@ settings = get_settings()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 Base.metadata.create_all(engine)  # safety net; alembic upgrade head runs at boot
 
-templates = Jinja2Templates(directory="app/templates")
-
-
-def _parse_stored(value: str | None) -> datetime | None:
-    """Parse a stored UTC ISO string (``YYYY-MM-DDTHH:MM:SS.fffZ`` or
-    date-only ``YYYY-MM-DD``) into a timezone-aware UTC datetime."""
-    if not value:
-        return None
-    text = value.strip()
-    if len(text) == 10:
-        try:
-            return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        except ValueError:
-            return None
-    try:
-        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
-
-
-def fmt_date(value: str | None) -> str:
-    """A stored UTC date or timestamp rendered in the viewer's local timezone
-    as ``MM/dd/yyyy``. Empty string when missing or unparseable."""
-    dt = _parse_stored(value)
-    if dt is None:
-        return ""
-    return dt.astimezone(local_tz()).strftime("%m/%d/%Y")
-
-
-def fmt_datetime(value: str | None) -> str:
-    """A stored UTC date or timestamp rendered in the viewer's local timezone
-    as ``MM/dd/yyyy hh:mm AM/PM``. Empty string when missing or unparseable."""
-    dt = _parse_stored(value)
-    if dt is None:
-        return ""
-    local = dt.astimezone(local_tz())
-    hour = local.strftime("%I").lstrip("0") or "12"
-    return f"{local:%m/%d/%Y} {hour}:{local:%M} {local:%p}"
-
-
-templates.env.filters["fmt_date"] = fmt_date
-templates.env.filters["fmt_datetime"] = fmt_datetime
+# Shared templates instance: every router and this module use the SAME
+# Jinja2Templates object (and therefore the same Environment) from
+# app/jinja.py, where the fmt_date / fmt_datetime filters are registered.
+# Per-module instances would each have their own Environment and the filters
+# would be missing — base.html uses them, which would 500 every page.
+from .jinja import templates  # noqa: E402
 
 
 def _load_ha_status():
@@ -433,7 +393,7 @@ def home(
             "low_stock": low_stock,
             "feedings": feedings,
             "events": events,
-            "today": today,
+            "today": format_local_date(today),
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
         },

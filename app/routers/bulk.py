@@ -18,7 +18,6 @@ from datetime import timezone
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -53,8 +52,9 @@ from .feedings import (
     _size_options,
 )
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 
 # Task value -> (label, stored event_type). Feeding is handled separately —
 # it creates Feeding rows, not Event rows.

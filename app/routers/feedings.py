@@ -13,7 +13,6 @@ from datetime import timezone
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import RedirectResponse
-from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -42,8 +41,9 @@ from ..models import (
 )
 from ..timeutil import is_future_local, local_now_input, parse_local_datetime
 
+from ..jinja import templates  # shared env — see app/jinja.py
+
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 
 ACCEPTED_OPTIONS = ["accepted", "refused"]
 FEED_TYPES = ["frozen_thawed", "live", "other"]

@@ -34,10 +34,10 @@ from ..models import (
     User,
     utcnow,
 )
-from fastapi.templating import Jinja2Templates
+
+from ..jinja import templates  # shared env — see app/jinja.py
 
 router = APIRouter()
-templates = Jinja2Templates(directory="app/templates")
 
 KINDS = ("temperature", "humidity", "thermostat")
 

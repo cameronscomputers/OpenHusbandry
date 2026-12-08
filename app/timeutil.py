@@ -36,13 +36,24 @@ def local_now_input() -> str:
     return now.replace(second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M")
 
 
+def format_local_date(date_str: str) -> str:
+    """A ``YYYY-MM-DD`` date rendered in the app's display format, e.g.
+    ``12/08/2026`` (matches the ``fmt_date`` filter). The input is already a
+    local date (see ``local_today()``), so no timezone conversion is applied —
+    don't pipe these values through ``fmt_date``, which assumes UTC.
+    Pre-formatted in routers so the template can render the value as-is."""
+    try:
+        return datetime.strptime(date_str, "%Y-%m-%d").strftime("%m/%d/%Y")
+    except ValueError:
+        return date_str
+
+
 def format_local_dt(utc_text: str | None) -> str:
     """A stored UTC timestamp (``YYYY-MM-DDTHH:MM:SS.fffZ``) rendered in the
     viewer's local timezone, e.g. ``Dec 4, 2026, 9:41 PM``.
 
     Returns ``""`` when the value is missing or unparseable. Pre-formatted in
-    routers so templates never need a Jinja timezone filter (Jinja2Templates
-    is instantiated per module)."""
+    routers so the template can render the value as-is."""
     if not utc_text:
         return ""
     try:
