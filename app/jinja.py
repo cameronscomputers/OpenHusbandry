@@ -2,9 +2,9 @@
 
 Every router and ``main.py`` must use the single ``templates`` instance
 here. Each ``Jinja2Templates`` object wraps its own Jinja2 ``Environment``,
-so filters registered on one instance (``fmt_date`` / ``fmt_datetime``
-below) would be missing from per-router instances — and ``base.html``
-uses both, which would 500 every page.
+so filters registered on one instance (``fmt_date`` / ``fmt_datetime`` /
+``date_input`` below) would be missing from per-router instances — and
+``base.html`` uses both, which would 500 every page.
 """
 from __future__ import annotations
 
@@ -24,8 +24,11 @@ def _parse_stored(value: str | None) -> datetime | None:
         return None
     text = value.strip()
     if len(text) == 10:
+        # Date-only values are calendar dates picked in the viewer's local
+        # timezone (the manual form stores bare dates); anchor to local
+        # midnight, mirroring how the importer stores HP dates.
         try:
-            return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=local_tz())
         except ValueError:
             return None
     try:
@@ -46,6 +49,16 @@ def fmt_date(value: str | None) -> str:
     return dt.astimezone(local_tz()).strftime("%m/%d/%Y")
 
 
+def date_input(value: str | None) -> str:
+    """A stored UTC date or timestamp rendered as the viewer's local
+    ``YYYY-MM-DD`` for ``<input type="date">`` values, which reject full
+    ISO timestamps. Empty string when missing or unparseable."""
+    dt = _parse_stored(value)
+    if dt is None:
+        return ""
+    return dt.astimezone(local_tz()).strftime("%Y-%m-%d")
+
+
 def fmt_datetime(value: str | None) -> str:
     """A stored UTC date or timestamp rendered in the viewer's local timezone
     as ``MM/dd/yyyy hh:mm AM/PM``. Empty string when missing or unparseable."""
@@ -59,3 +72,4 @@ def fmt_datetime(value: str | None) -> str:
 
 templates.env.filters["fmt_date"] = fmt_date
 templates.env.filters["fmt_datetime"] = fmt_datetime
+templates.env.filters["date_input"] = date_input

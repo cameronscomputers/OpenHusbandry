@@ -36,11 +36,11 @@
         </div>
         <div>
           <label for="hatch_date" class="label">Hatch date</label>
-          <input type="date" id="hatch_date" name="hatch_date" class="input" value="{{ reptile.hatch_date if reptile else '' }}">
+          <input type="date" id="hatch_date" name="hatch_date" class="input" value="{{ reptile.hatch_date | date_input if reptile else '' }}">
         </div>
         <div>
           <label for="acquired_date" class="label">Acquired date</label>
-          <input type="date" id="acquired_date" name="acquired_date" class="input" value="{{ reptile.acquired_date if reptile else '' }}">
+          <input type="date" id="acquired_date" name="acquired_date" class="input" value="{{ reptile.acquired_date | date_input if reptile else '' }}">
         </div>
         <div>
           <label for="enclosure_id" class="label">Enclosure</label>
