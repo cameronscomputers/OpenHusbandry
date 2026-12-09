@@ -230,12 +230,13 @@ def feeder_list(
         for item in items
         for size in item.sizes
     }
+    # No hard cap: the list page collapses everything past the first ten
+    # client-side, so "Show more / Show all" never needs a server round-trip.
     recent_movements = (
         db.scalars(
             select(StockMovement)
             .where(StockMovement.feeder_size_id.in_(size_ids))
             .order_by(StockMovement.created_at.desc())
-            .limit(25)
         ).all()
         if size_ids
         else []

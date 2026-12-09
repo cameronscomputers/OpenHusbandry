@@ -465,6 +465,11 @@ class HASettings(Base):
 class HAEntityMapping(Base):
     __tablename__ = "ha_entity_mappings"
 
+    # ResourceShare rows use this type (the tablename fallback would give
+    # "ha_entity_mapping"). Mappings have no owner_id of their own — access
+    # flows through the parent enclosure's owner and shares.
+    SHARE_RESOURCE_TYPE = "ha_sensor"
+
     id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
     entity_id: Mapped[str] = mapped_column(Text, unique=True)
     enclosure_id: Mapped[int] = mapped_column(
@@ -559,8 +564,9 @@ class HAHistory(Base):
 class ResourceShare(Base):
     """Grants a user access to a resource they don't own.
 
-    ``resource_type`` is one of ``enclosure`` / ``reptile`` / ``feeder`` and
-    ``resource_id`` references the owning table. ``permission`` is ``view``
+    ``resource_type`` is one of ``enclosure`` / ``reptile`` / ``feeder`` /
+    ``ha_sensor`` and ``resource_id`` references the owning table (for
+    ``ha_sensor``, an ``ha_entity_mappings.id``). ``permission`` is ``view``
     (read-only) or ``edit`` (full write access). The owner of a resource is
     always implicitly an editor — shares only grant access to others.
     """
@@ -583,7 +589,7 @@ class ResourceShare(Base):
     shared_with: Mapped["User"] = relationship("User")
 
     __table_args__ = (
-        CheckConstraint("resource_type IN ('enclosure','reptile','feeder')"),
+        CheckConstraint("resource_type IN ('enclosure','reptile','feeder','ha_sensor')"),
         CheckConstraint("permission IN ('view','edit')"),
         UniqueConstraint("resource_type", "resource_id", "shared_with_user_id"),
         Index("idx_resource_shares_user", "shared_with_user_id"),

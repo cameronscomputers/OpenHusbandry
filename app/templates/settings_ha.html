@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/share_controls.html" import share_controls %}
 {% block title %}Home Assistant · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="space-y-6">
@@ -136,7 +137,7 @@
         </thead>
         <tbody>
           {% for row in mapping_rows %}
-          <tr class="border-b border-stone-100 align-top" x-data="{ editing: false }">
+          <tr class="border-b border-stone-100 align-top" x-data="{ editing: false, sharing: false }">
             <td class="py-3 pr-3" x-show="!editing">
               <div class="font-medium text-stone-800">{{ row.mapping.entity_id }}</div>
               <div class="text-xs text-stone-400">{{ row.enclosure_name }}</div>
@@ -169,6 +170,11 @@
             <td class="py-3 text-right" x-show="!editing">
               <div class="flex items-center justify-end gap-3">
                 <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="editing = true">Edit</button>
+                {% if row.can_manage_shares %}
+                <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="sharing = !sharing">
+                  <span x-text="sharing ? 'Hide sharing' : 'Share'"></span>
+                </button>
+                {% endif %}
                 <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}/delete"
                       onsubmit="return confirm('Remove this mapping?')">
                   <button type="submit" class="text-xs text-red-600 underline">Remove</button>
@@ -228,6 +234,9 @@
                   </div>
                 </div>
               </form>
+            </td>
+            <td class="py-3" colspan="6" x-show="sharing">
+              {{ share_controls(row.shares, row.other_users, row.can_manage_shares, row.owner_name, row.share_action, row.unshare_action) }}
             </td>
           </tr>
           {% endfor %}

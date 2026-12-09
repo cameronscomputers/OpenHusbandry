@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from .models import ResourceShare, User
 
-RESOURCE_TYPES = ("enclosure", "reptile", "feeder")
+RESOURCE_TYPES = ("enclosure", "reptile", "feeder", "ha_sensor")
 
 
 def visible_ids(

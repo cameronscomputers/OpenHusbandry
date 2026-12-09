@@ -1,8 +1,9 @@
 """Home Assistant settings (M6 Part A).
 
 Connection settings (URL / token / notify target) stay admin-only; keepers
-can view and manage entity mappings, but only for enclosures they own
-(``owner_id == user.id``).
+can view and manage entity mappings for enclosures they own or that are
+shared with them at ``edit`` permission. Mapped sensors can themselves be
+shared with other users (``ResourceShare`` ``resource_type="ha_sensor"``).
 
 Page loads read the ``ha_cache`` table only, never HA. The live calls
 happen in three places: Test Connection, the entity-picker search API,
@@ -35,9 +36,11 @@ from ..models import (
     HAEntityMapping,
     HASettings,
     HACache,
+    ResourceShare,
     User,
     utcnow,
 )
+from ..scoping import can_edit, can_manage, can_view, owner_display_name
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -72,27 +75,72 @@ def _parse_threshold(value: str, field: str) -> float | None:
 
 
 def _enclosure_owned(db: Session, user: User, enclosure_id: int) -> bool:
-    """Admins pass everything; everyone else must strictly own the enclosure."""
+    """Admins pass everything; everyone else must own the enclosure or have
+    been shared with ``edit`` permission on it (sensors follow their
+    enclosure's access rules)."""
     if user.role == "admin":
         return True
     enclosure = db.get(Enclosure, enclosure_id)
-    return enclosure is not None and enclosure.owner_id == user.id
+    if enclosure is None:
+        return False
+    return can_edit(db, user, enclosure)
+
+
+def _mapping_share_context(db: Session, user: User, mapping: HAEntityMapping) -> dict:
+    """Share-control context for one mapped sensor (feeds the ``share_controls``
+    macro). Ownership derives from the parent enclosure — mappings have no
+    ``owner_id`` of their own."""
+    enclosure = db.get(Enclosure, mapping.enclosure_id)
+    can = enclosure is not None and can_edit(db, user, enclosure)
+    shares = (
+        db.scalars(
+            select(ResourceShare).where(
+                ResourceShare.resource_type == "ha_sensor",
+                ResourceShare.resource_id == mapping.id,
+            )
+        ).all()
+        if can
+        else []
+    )
+    return {
+        "shares": shares,
+        "other_users": (
+            db.scalars(select(User).where(User.id != user.id).order_by(User.display_name)).all()
+            if can and can_manage(user)
+            else []
+        ),
+        "can_manage_shares": bool(can and can_manage(user)),
+        "owner_name": (
+            owner_display_name(db, user, enclosure) if enclosure is not None else None
+        ),
+        "share_action": f"/settings/ha/mappings/{mapping.id}/share",
+        "unshare_action": f"/settings/ha/mappings/{mapping.id}/unshare",
+    }
 
 
 def _page_context(request: Request, db: Session, user: User, flash: str | None) -> dict:
     ha = _get_or_none(db)
     enclosure_q = select(Enclosure).order_by(Enclosure.name)
     if user.role != "admin":
-        enclosure_q = enclosure_q.where(Enclosure.owner_id == user.id)
-    enclosures = db.scalars(enclosure_q).all()
-    if user.role != "admin":
-        owned = {e.id for e in enclosures}
+        # Owned enclosures plus any shared with this user (view or edit).
+        owned_ids = set(db.scalars(select(Enclosure.id).where(Enclosure.owner_id == user.id)).all())
+        shared_ids = set(
+            db.scalars(
+                select(ResourceShare.resource_id).where(
+                    ResourceShare.resource_type == "enclosure",
+                    ResourceShare.shared_with_user_id == user.id,
+                )
+            ).all()
+        )
+        allowed = owned_ids | shared_ids
+        enclosures = [e for e in db.scalars(enclosure_q).all() if e.id in allowed]
         mappings = [
             m
             for m in db.scalars(select(HAEntityMapping).order_by(HAEntityMapping.entity_id)).all()
-            if m.enclosure_id in owned
+            if m.enclosure_id in allowed
         ]
     else:
+        enclosures = db.scalars(enclosure_q).all()
         mappings = db.scalars(select(HAEntityMapping).order_by(HAEntityMapping.entity_id)).all()
     cache_ids = [m.entity_id for m in mappings]
     cache: dict[str, HACache] = {}
@@ -108,6 +156,7 @@ def _page_context(request: Request, db: Session, user: User, flash: str | None) 
                 "mapping": m,
                 "enclosure_name": enclosure_names.get(m.enclosure_id, "—"),
                 "cached": c,
+                **_mapping_share_context(db, user, m),
             }
         )
     return {
@@ -301,7 +350,7 @@ def ha_mapping_create(
     if db.get(Enclosure, _to_int(enclosure_id)) is None:
         return flash_redirect("/settings/ha", "Choose an enclosure.")
     if not _enclosure_owned(db, user, _to_int(enclosure_id)):
-        return flash_redirect("/settings/ha", "Choose an enclosure you own.")
+        return flash_redirect("/settings/ha", "Choose an enclosure you manage.")
     try:
         lo = _parse_threshold(min_value, "Minimum")
         hi = _parse_threshold(max_value, "Maximum")
@@ -352,7 +401,7 @@ def ha_mapping_update(
     if db.get(Enclosure, _to_int(enclosure_id)) is None:
         return flash_redirect("/settings/ha", "Choose an enclosure.")
     if not _enclosure_owned(db, user, _to_int(enclosure_id)):
-        return flash_redirect("/settings/ha", "Choose an enclosure you own.")
+        return flash_redirect("/settings/ha", "Choose an enclosure you manage.")
     try:
         lo = _parse_threshold(min_value, "Minimum")
         hi = _parse_threshold(max_value, "Maximum")
@@ -385,6 +434,87 @@ def ha_mapping_delete(
     db.delete(mapping)
     db.commit()
     return flash_redirect("/settings/ha", f"Removed {mapping.entity_id}.")
+
+
+# ---------- Sharing ----------
+
+
+@router.post("/settings/ha/mappings/{mapping_id}/share")
+def ha_mapping_share(
+    mapping_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    user_id: int = Form(...),
+    permission: str = Form("view"),
+):
+    if permission not in ("view", "edit"):
+        permission = "view"
+    mapping = db.get(HAEntityMapping, mapping_id)
+    if mapping is None:
+        return flash_redirect("/settings/ha", "Mapping not found.")
+    enclosure = db.get(Enclosure, mapping.enclosure_id)
+    if enclosure is None or not can_view(db, user, enclosure):
+        return flash_redirect("/settings/ha", "Mapping not found.")
+    if not can_edit(db, user, enclosure) or not can_manage(user):
+        return flash_redirect("/settings/ha", "Only the owner or an admin can manage shares.")
+    target = db.get(User, user_id)
+    if target is None:
+        return flash_redirect("/settings/ha", "Unknown user.")
+    if enclosure.owner_id == target.id:
+        return flash_redirect("/settings/ha", "That user already owns this sensor's enclosure.")
+    existing = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "ha_sensor",
+            ResourceShare.resource_id == mapping.id,
+            ResourceShare.shared_with_user_id == target.id,
+        )
+    )
+    if existing is not None:
+        existing.permission = permission
+    else:
+        db.add(
+            ResourceShare(
+                resource_type="ha_sensor",
+                resource_id=mapping.id,
+                shared_with_user_id=target.id,
+                permission=permission,
+                created_at=utcnow(),
+            )
+        )
+    db.commit()
+    return flash_redirect(
+        "/settings/ha",
+        f"Shared {mapping.entity_id} with {target.display_name or target.email} ({permission}).",
+    )
+
+
+@router.post("/settings/ha/mappings/{mapping_id}/unshare")
+def ha_mapping_unshare(
+    mapping_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    user_id: int = Form(...),
+):
+    mapping = db.get(HAEntityMapping, mapping_id)
+    if mapping is None:
+        return flash_redirect("/settings/ha", "Mapping not found.")
+    enclosure = db.get(Enclosure, mapping.enclosure_id)
+    if enclosure is None or not can_view(db, user, enclosure):
+        return flash_redirect("/settings/ha", "Mapping not found.")
+    if not can_edit(db, user, enclosure) or not can_manage(user):
+        return flash_redirect("/settings/ha", "Only the owner or an admin can manage shares.")
+    share = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "ha_sensor",
+            ResourceShare.resource_id == mapping.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if share is None:
+        return flash_redirect("/settings/ha", "That share no longer exists.")
+    db.delete(share)
+    db.commit()
+    return flash_redirect("/settings/ha", f"Removed the share on {mapping.entity_id}.")
 
 
 def _to_int(value: str) -> int:

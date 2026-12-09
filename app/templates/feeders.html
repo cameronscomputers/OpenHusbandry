@@ -228,11 +228,13 @@
   {% endif %}
   {% endfor %}
 
-  <section class="space-y-3">
+  <section class="space-y-3" x-data="{ shown: 10 }">
+    {% set total_movements = recent_movements | length %}
     <h2 class="px-1 text-xs font-semibold uppercase tracking-wide text-stone-500">Recent stock movements</h2>
     <div class="card divide-y divide-stone-100">
       {% for movement in recent_movements %}
-      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 p-3">
+      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 p-3"
+           x-show="{{ loop.index0 }} < shown">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
           <span class="text-sm font-semibold tabular-nums {% if movement.delta >= 0 %}text-scale-700{% else %}text-red-600{% endif %}"
                 >{{ '+' if movement.delta >= 0 else '' }}{{ movement.delta }}</span>
@@ -246,9 +248,18 @@
           {{ movement.created_at | fmt_datetime }}{% if movement.user %} · {{ movement.user.display_name }}{% endif %}
         </span>
       </div>
-      {% else %}
-      <p class="p-6 text-center text-sm text-stone-500">No stock movements yet.</p>
       {% endfor %}
+      {% if total_movements > 10 %}
+      <div class="p-3 text-center" x-show="shown < {{ total_movements }}">
+        <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="shown += 10"
+                x-text="'Show more (' + ({{ total_movements }} - shown) + ' older)'"></button>
+      </div>
+      <div class="p-3 text-center" x-show="shown >= {{ total_movements }}">
+        <button type="button" class="text-xs text-stone-500 underline" @click="shown = 10">Show less</button>
+      </div>
+      {% elif total_movements == 0 %}
+      <p class="p-6 text-center text-sm text-stone-500">No stock movements yet.</p>
+      {% endif %}
     </div>
   </section>
 </div>
