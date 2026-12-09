@@ -446,7 +446,7 @@ def profile_ha_test(
             ha.base_url,
             token,
             service,
-            "Reptile Keeper",
+            "OpenHusbandry",
             "Test notification from your profile page.",
             tag=f"keeper-test:user:{user.id}",
         )

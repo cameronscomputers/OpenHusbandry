@@ -2,7 +2,7 @@
 
 ## Project
 
-Reptile Keeper — self-hosted, mobile-first reptile husbandry tracker. FastAPI + Jinja2/HTMX (no SPA), SQLite, Docker. `PLAN.md` is the authoritative architecture doc (milestones M1–M7, directory tree, verification criteria) — read it before structural work.
+OpenHusbandry — self-hosted, mobile-first reptile husbandry tracker. FastAPI + Jinja2/HTMX (no SPA), SQLite, Docker. `PLAN.md` is the authoritative architecture doc (milestones M1–M7, directory tree, verification criteria) — read it before structural work.
 
 **Current state: all milestones M1–M7 complete** (foundation & auth; enclosures/reptiles/photos; feeder inventory & feedings; weights & sheds; schedules/reminders + APScheduler alert engine; HA sensors, entity mapping & history cache; dashboard & hardening). We are in pre-v1.0.0 revision work — a few fixes/adjustments before tagging the release.
 

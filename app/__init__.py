@@ -1,1 +1,1 @@
-"""Reptile Keeper application package."""
+"""OpenHusbandry application package."""

@@ -151,7 +151,7 @@ def export_scoped_csv(db, user, data_type: str, fmt: str, all_keepers: bool):
 
     # data_type == "all": ZIP of the three CSVs + a manifest.
     parts = {k: b(db, user, all_keepers) for k, b in builders.items()}
-    manifest = "Reptile Keeper export\n" + "".join(
+    manifest = "OpenHusbandry export\n" + "".join(
         f"{name}.csv - {parts[name].count(chr(10)) - 1} row(s)\n" for name in builders
     )
     buf = io.BytesIO()

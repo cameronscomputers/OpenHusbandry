@@ -1,4 +1,4 @@
-# Reptile Keeper
+# OpenHusbandry
 
 Self-hosted, mobile-first reptile husbandry tracker. An open-source, self-hosted alternative to Husbandry Pro.
 
@@ -22,7 +22,7 @@ Built with FastAPI + Jinja2/HTMX (no SPA), SQLite, and Tailwind. All frontend as
 Works with Docker or Podman (rootless on Fedora/RHEL is fine).
 
 ```sh
-git clone <repo> && cd reptile-keeper
+git clone <repo> && cd openhusbandry
 cp .env.example .env        # optional — or edit docker-compose.yml directly
 # in .env or docker-compose.yml, set:
 #   ADMIN_EMAIL / ADMIN_PASSWORD  (first-boot admin only)
@@ -78,7 +78,7 @@ Each download is a fresh, consistent point-in-time snapshot taken with SQLite's 
 Keep a backup somewhere *outside* the app volume — if the host disk dies, a backup stored in the same directory is gone with it. A simple cron like this keeps a rolling copy:
 
 ```sh
-curl -f -o ~/backups/reptile-keeper-$(date +%Y%m%d).zip \
+curl -f -o ~/backups/openhusbandry-$(date +%Y%m%d).zip \
   "http://localhost:8085/settings/backup/download?format=zip"
 ```
 

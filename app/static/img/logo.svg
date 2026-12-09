@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="reptiGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 4L56 18V46L32 60L8 46V18L32 4Z" fill="#0f172a" stroke="url(#reptiGrad)" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M39 20C39 16.5 35.5 14 31 14C25.5 14 22 17.5 22 22C22 27.5 28 29 33 31C38.5 33 42 35.5 42 41C42 46 37.5 50 31 50C25.5 50 22 47 22 43" stroke="url(#reptiGrad)" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="38.5" cy="19.5" r="2.2" fill="#f8fafc"/>
+</svg>

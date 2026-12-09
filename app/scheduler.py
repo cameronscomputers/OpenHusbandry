@@ -60,7 +60,7 @@ logger = logging.getLogger("keeper.scheduler")
 CHECK_INTERVAL_MINUTES = 5
 DEFAULT_POLL_INTERVAL_SECONDS = 120
 MIN_POLL_INTERVAL_SECONDS = 30
-NOTIFY_TITLE = "Reptile Keeper alert"
+NOTIFY_TITLE = "OpenHusbandry alert"
 
 # M6 history cache: 14-day sparkline window (the enclosure detail chart
 # offers 24h/3d/7d/All timeframes plus zoom, so the cache keeps two weeks);

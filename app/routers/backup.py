@@ -122,14 +122,14 @@ async def download_backup(
         tmp_path = Path(tmp)
         os.close(fd)
         await run_in_threadpool(_build_bundle, tmp_path)
-        filename = f"reptile-keeper-backup-{ts}.zip"
+        filename = f"openhusbandry-backup-{ts}.zip"
         media_type = "application/zip"
     else:
         fd, tmp = tempfile.mkstemp(suffix=".db", prefix="keeper-backup-")
         tmp_path = Path(tmp)
         os.close(fd)
         await run_in_threadpool(_vacuum_into, tmp_path)
-        filename = f"reptile-keeper-{ts}.db"
+        filename = f"openhusbandry-{ts}.db"
         media_type = "application/x-sqlite3"
     return FileResponse(
         tmp_path,

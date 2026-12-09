@@ -80,7 +80,7 @@ Home dashboard (due-today list, low-stock panel, enclosure T/R overview), data e
 
 Directory Tree:
 
-reptile-keeper/                      # placeholder name — rename per your answer #5
+openhusbandry/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── .dockerignore

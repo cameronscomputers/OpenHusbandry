@@ -1,4 +1,4 @@
-"""Reptile Keeper — FastAPI application entry point."""
+"""OpenHusbandry — FastAPI application entry point."""
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -240,7 +240,7 @@ def home(
         .astimezone(timezone.utc)
     )
 
-    open_alerts = [
+    open_alerts_all = [
         a
         for a in db.scalars(
             select(Alert)
@@ -251,6 +251,9 @@ def home(
             db, user, a, {"reptile": reptile_ids, "enclosure": enclosure_ids, "feeder": feeder_ids}
         )
     ]
+    # Dashboard shows only the 5 most recent open alerts; the full list
+    # lives on /alerts (linked when there are more than 5).
+    open_alerts = open_alerts_all[:5]
     reptile_count_query = (
         select(func.count()).select_from(Reptile).where(Reptile.status == "active")
     )
@@ -393,6 +396,7 @@ def home(
             "settings": settings,
             "flash": get_flash(request),
             "open_alerts": open_alerts,
+            "open_alerts_total": len(open_alerts_all),
             "alert_schedules": alert_schedules,
             "can_restock": can_restock,
             "reptile_count": reptile_count or 0,
