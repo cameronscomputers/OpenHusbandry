@@ -17,6 +17,24 @@ from .timeutil import local_tz
 templates = Jinja2Templates(directory="app/templates")
 
 
+def _ha_connected() -> bool:
+    """Jinja global: is Home Assistant configured (non-empty base URL)?
+
+    Local DB check only — never calls HA, so it is safe to evaluate on
+    every page render for the nav. A context variable passed by a router
+    (e.g. ``/profile``) takes precedence over this global.
+    """
+    from .database import SessionLocal
+    from .models import HASettings
+
+    with SessionLocal() as db:
+        row = db.get(HASettings, 1)
+        return bool(row and row.base_url and row.base_url.strip())
+
+
+templates.env.globals["ha_connected"] = _ha_connected
+
+
 def _parse_stored(value: str | None) -> datetime | None:
     """Parse a stored UTC ISO string (``YYYY-MM-DDTHH:MM:SS.fffZ`` or
     date-only ``YYYY-MM-DD``) into a timezone-aware UTC datetime."""

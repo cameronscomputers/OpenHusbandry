@@ -1,4 +1,8 @@
-"""Home Assistant settings (M6 Part A) — admin only.
+"""Home Assistant settings (M6 Part A).
+
+Connection settings (URL / token / notify target) stay admin-only; keepers
+can view and manage entity mappings, but only for enclosures they own
+(``owner_id == user.id``).
 
 Page loads read the ``ha_cache`` table only, never HA. The live calls
 happen in three places: Test Connection, the entity-picker search API,
@@ -14,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
+from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin, require_writer
 from ..config import get_settings
 from ..database import get_db
 from ..ha import (
@@ -67,10 +71,29 @@ def _parse_threshold(value: str, field: str) -> float | None:
         raise ValueError(f"{field} must be a number.")
 
 
-def _page_context(request: Request, db: Session, admin: User, flash: str | None) -> dict:
+def _enclosure_owned(db: Session, user: User, enclosure_id: int) -> bool:
+    """Admins pass everything; everyone else must strictly own the enclosure."""
+    if user.role == "admin":
+        return True
+    enclosure = db.get(Enclosure, enclosure_id)
+    return enclosure is not None and enclosure.owner_id == user.id
+
+
+def _page_context(request: Request, db: Session, user: User, flash: str | None) -> dict:
     ha = _get_or_none(db)
-    enclosures = db.scalars(select(Enclosure).order_by(Enclosure.name)).all()
-    mappings = db.scalars(select(HAEntityMapping).order_by(HAEntityMapping.entity_id)).all()
+    enclosure_q = select(Enclosure).order_by(Enclosure.name)
+    if user.role != "admin":
+        enclosure_q = enclosure_q.where(Enclosure.owner_id == user.id)
+    enclosures = db.scalars(enclosure_q).all()
+    if user.role != "admin":
+        owned = {e.id for e in enclosures}
+        mappings = [
+            m
+            for m in db.scalars(select(HAEntityMapping).order_by(HAEntityMapping.entity_id)).all()
+            if m.enclosure_id in owned
+        ]
+    else:
+        mappings = db.scalars(select(HAEntityMapping).order_by(HAEntityMapping.entity_id)).all()
     cache_ids = [m.entity_id for m in mappings]
     cache: dict[str, HACache] = {}
     if cache_ids:
@@ -88,7 +111,7 @@ def _page_context(request: Request, db: Session, admin: User, flash: str | None)
             }
         )
     return {
-        "user": admin,
+        "user": user,
         "settings": get_settings(),
         "flash": flash,
         "ha": ha,
@@ -103,11 +126,11 @@ def _page_context(request: Request, db: Session, admin: User, flash: str | None)
 def ha_settings_page(
     request: Request,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    user: User = Depends(require_writer),
 ):
     flash = get_flash(request)
     response = templates.TemplateResponse(
-        request, "settings_ha.html", _page_context(request, db, admin, flash)
+        request, "settings_ha.html", _page_context(request, db, user, flash)
     )
     if request.cookies.get(FLASH_COOKIE):
         response.delete_cookie(FLASH_COOKIE)
@@ -194,7 +217,7 @@ def ha_settings_test(
 @router.get("/api/settings/ha/entities")
 def ha_entity_picker(
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    user: User = Depends(require_writer),
     q: str = Query(""),
     limit: int = Query(50, le=100),
 ):
@@ -261,7 +284,7 @@ def ha_notify_service_picker(
 @router.post("/settings/ha/mappings")
 def ha_mapping_create(
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    user: User = Depends(require_writer),
     entity_id: str = Form(""),
     enclosure_id: str = Form(""),
     kind: str = Form("temperature"),
@@ -277,6 +300,8 @@ def ha_mapping_create(
         return flash_redirect("/settings/ha", "Pick an entity from the browser (or type a valid entity_id).")
     if db.get(Enclosure, _to_int(enclosure_id)) is None:
         return flash_redirect("/settings/ha", "Choose an enclosure.")
+    if not _enclosure_owned(db, user, _to_int(enclosure_id)):
+        return flash_redirect("/settings/ha", "Choose an enclosure you own.")
     try:
         lo = _parse_threshold(min_value, "Minimum")
         hi = _parse_threshold(max_value, "Maximum")
@@ -308,7 +333,7 @@ def ha_mapping_create(
 def ha_mapping_update(
     mapping_id: int,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    user: User = Depends(require_writer),
     enclosure_id: str = Form(""),
     kind: str = Form("temperature"),
     unit: str = Form(""),
@@ -320,10 +345,14 @@ def ha_mapping_update(
     mapping = db.get(HAEntityMapping, mapping_id)
     if mapping is None:
         return flash_redirect("/settings/ha", "Mapping not found.")
+    if not _enclosure_owned(db, user, mapping.enclosure_id):
+        return flash_redirect("/settings/ha", "You don't have permission to edit this mapping.")
     if kind not in KINDS:
         return flash_redirect("/settings/ha", "Choose a valid kind.")
     if db.get(Enclosure, _to_int(enclosure_id)) is None:
         return flash_redirect("/settings/ha", "Choose an enclosure.")
+    if not _enclosure_owned(db, user, _to_int(enclosure_id)):
+        return flash_redirect("/settings/ha", "Choose an enclosure you own.")
     try:
         lo = _parse_threshold(min_value, "Minimum")
         hi = _parse_threshold(max_value, "Maximum")
@@ -346,11 +375,13 @@ def ha_mapping_update(
 def ha_mapping_delete(
     mapping_id: int,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    user: User = Depends(require_writer),
 ):
     mapping = db.get(HAEntityMapping, mapping_id)
     if mapping is None:
         return flash_redirect("/settings/ha", "Mapping not found.")
+    if not _enclosure_owned(db, user, mapping.enclosure_id):
+        return flash_redirect("/settings/ha", "You don't have permission to remove this mapping.")
     db.delete(mapping)
     db.commit()
     return flash_redirect("/settings/ha", f"Removed {mapping.entity_id}.")

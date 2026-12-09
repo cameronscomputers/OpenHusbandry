@@ -1,4 +1,8 @@
-"""Husbandry.Pro CSV import endpoints (admin only).
+"""Husbandry.Pro CSV import/export endpoints (admin and keeper).
+
+Imports create records owned by the importing user; exports are scoped to
+what the viewer may see (their own + shared rows, or everything for an
+admin with All Keepers on).
 
 GET  /settings/import          — upload form (feeders / animals / activity CSVs)
 POST /settings/import          — dry-run preview: parse + stats, stash the
@@ -22,7 +26,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
+from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_writer
 from ..config import get_settings
 from ..database import get_db
 from ..models import User
@@ -72,7 +76,7 @@ def _read_stashed(token: str) -> tuple[str, str, str] | None:
 
 
 @router.get("/settings/import")
-def import_page(request: Request, user: User = Depends(require_admin)):
+def import_page(request: Request, user: User = Depends(require_writer)):
     flash = get_flash(request)
     response = templates.TemplateResponse(
         request,
@@ -86,7 +90,7 @@ def import_page(request: Request, user: User = Depends(require_admin)):
 
 @router.get("/settings/import/template")
 def download_template(
-    user: User = Depends(require_admin),
+    user: User = Depends(require_writer),
     service: str = Query("husbandry_pro", pattern="^(husbandry_pro|generic)$"),
     data_type: str = Query("reptile", pattern="^(reptile|feeder|activity)$"),
 ):
@@ -101,7 +105,7 @@ def download_template(
 
 @router.get("/settings/import/export")
 def export_data(
-    user: User = Depends(require_admin),
+    user: User = Depends(require_writer),
     db=Depends(get_db),
     data_type: str = Query("all", pattern="^(reptile|feeder|activity|all)$"),
     fmt: str = Query("csv", pattern="^(csv|zip)$"),
@@ -120,7 +124,7 @@ def export_data(
 @router.post("/settings/import")
 def import_preview(
     request: Request,
-    user: User = Depends(require_admin),
+    user: User = Depends(require_writer),
     db=Depends(get_db),
     feeders: UploadFile | None = File(None),
     animals: UploadFile | None = File(None),
@@ -142,7 +146,7 @@ def import_preview(
 
 @router.post("/settings/import/confirm")
 def import_confirm(
-    user: User = Depends(require_admin),
+    user: User = Depends(require_writer),
     db=Depends(get_db),
     token: str = Form(""),
 ):

@@ -39,14 +39,19 @@ from ..models import (
     User,
     utcnow,
 )
-from ..scoping import scoped_edit_filter
-from ..timeutil import is_future_local, local_now_input, parse_local_datetime
+from ..scoping import can_edit, scoped_edit_filter
+from ..timeutil import (
+    is_future_local,
+    local_now_input,
+    parse_local_datetime,
+    utc_to_local_input,
+)
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
 router = APIRouter()
 
-ACCEPTED_OPTIONS = ["accepted", "refused"]
+ACCEPTED_OPTIONS = ["accepted", "refused", "regurgitated"]
 FEED_TYPES = ["frozen_thawed", "live", "other"]
 
 
@@ -331,3 +336,164 @@ def feeding_create(
     if should_deduct and size is not None:
         message += f" Stock now {stock.quantity}."
     return flash_redirect(f"/reptiles/{reptile.id}", message)
+
+
+# ---------- Non-destructive edit / delete (historical corrections) ----------
+
+
+def _check_feeding_permission(db: Session, user: User, feeding: Feeding) -> Reptile | None:
+    """Return the feeding's reptile when the user may edit it, else None.
+
+    Viewers are bounced by ``require_writer``; this covers the keeper/admin
+    case — the reptile must be owned or shared with ``edit`` (or the user is
+    an admin).
+    """
+    reptile = db.get(Reptile, feeding.reptile_id)
+    if reptile is None or not can_edit(db, user, reptile):
+        return None
+    return reptile
+
+
+def _render_edit(
+    request: Request,
+    db: Session,
+    user: User,
+    feeding: Feeding,
+    reptile: Reptile,
+    error: str | None = None,
+):
+    """Render the edit form prefilled from the feeding's current values."""
+    size = feeding.feeder_size
+    context = {
+        "user": user,
+        "settings": get_settings(),
+        "feeding": feeding,
+        "reptile": reptile,
+        "sizes": [
+            (s.id, f"{s.item.name} — {s.name}")
+            for s in db.scalars(
+                select(FeederSize)
+                .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
+                .where(FeederItem.is_active.is_(True))
+                .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
+            )
+        ],
+        "accepted_options": ACCEPTED_OPTIONS,
+        "error": error,
+        "fed_at_input": utc_to_local_input(feeding.fed_at),
+        "now_input": local_now_input(),
+    }
+    return _render(request, "feeding_edit.html", context)
+
+
+@router.get("/feedings/{feeding_id}/edit")
+def feeding_edit(
+    request: Request,
+    feeding_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """Edit a logged feeding. Deliberately non-destructive: only the feeding
+    row itself is touched — no stock deduction, reversal or ledger entry."""
+    feeding = db.get(Feeding, feeding_id)
+    if feeding is None:
+        return flash_redirect("/reptiles", "Feeding not found.")
+    reptile = _check_feeding_permission(db, user, feeding)
+    if reptile is None:
+        return flash_redirect(
+            f"/reptiles/{feeding.reptile_id}", "You don't have permission to edit this feeding."
+        )
+    return _render_edit(request, db, user, feeding, reptile)
+
+
+@router.post("/feedings/{feeding_id}/edit")
+def feeding_update(
+    feeding_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    feeder_size_id: str = Form(""),
+    count: str = Form("1"),
+    accepted: str = Form("accepted"),
+    notes: str = Form(""),
+    fed_at: str = Form(""),
+):
+    """Save corrected details for a historical feeding.
+
+    Updates ``fed_at`` / feeder size / count / response / notes only. Stock
+    quantities and the stock-movement ledger are untouched, so correcting
+    history can never shift current inventory.
+    """
+    feeding = db.get(Feeding, feeding_id)
+    if feeding is None:
+        return flash_redirect("/reptiles", "Feeding not found.")
+    reptile = _check_feeding_permission(db, user, feeding)
+    if reptile is None:
+        return flash_redirect(
+            f"/reptiles/{feeding.reptile_id}", "You don't have permission to edit this feeding."
+        )
+
+    if accepted not in ACCEPTED_OPTIONS:
+        accepted = "accepted"
+    try:
+        count_int = int(count)
+    except ValueError:
+        count_int = 0
+    if count_int <= 0:
+        return flash_redirect(f"/feedings/{feeding_id}/edit", "Count must be a whole number of at least 1.")
+
+    size: FeederSize | None = None
+    size_id = int(feeder_size_id) if feeder_size_id.strip() else None
+    if size_id is not None:
+        size = db.get(FeederSize, size_id)
+        if size is None:
+            return flash_redirect(f"/feedings/{feeding_id}/edit", "Feeder size not found.")
+
+    fed_at_utc = utcnow()
+    if fed_at.strip():
+        parsed = parse_local_datetime(fed_at)
+        if parsed is None:
+            return flash_redirect(f"/feedings/{feeding_id}/edit", "Feeding date/time is not in a valid format.")
+        if is_future_local(parsed):
+            return flash_redirect(f"/feedings/{feeding_id}/edit", "Feeding date/time can't be in the future.")
+        fed_at_utc = parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    feeding.feeder_size_id = size.id if size else None
+    feeding.count = count_int
+    feeding.accepted = accepted
+    feeding.notes = notes.strip() or None
+    feeding.fed_at = fed_at_utc
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return flash_redirect(f"/feedings/{feeding_id}/edit", "Could not save the feeding — check the details.")
+    return flash_redirect(f"/reptiles/{reptile.id}", f"Updated feeding for {reptile.name} (stock unchanged).")
+
+
+@router.post("/feedings/{feeding_id}/delete")
+def feeding_delete(
+    feeding_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """Remove a feeding row from history without reversing any stock.
+
+    No ``feeder_stock`` or ``stock_movements`` rows are touched — the ledger
+    keeps whatever deduction was originally made.
+    """
+    feeding = db.get(Feeding, feeding_id)
+    if feeding is None:
+        return flash_redirect("/reptiles", "Feeding not found.")
+    reptile = _check_feeding_permission(db, user, feeding)
+    if reptile is None:
+        return flash_redirect(
+            f"/reptiles/{feeding.reptile_id}", "You don't have permission to delete this feeding."
+        )
+    db.delete(feeding)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return flash_redirect(f"/reptiles/{reptile.id}", "Could not delete the feeding.")
+    return flash_redirect(f"/reptiles/{reptile.id}", f"Deleted feeding for {reptile.name} (stock unchanged).")

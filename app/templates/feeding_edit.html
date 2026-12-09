@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Edit feeding · {{ settings.app_name }}{% endblock %}
+{% block content %}
+{% set sel_size = feeding.feeder_size.id if feeding.feeder_size else None %}
+<div class="mx-auto max-w-xl space-y-6">
+  <h1 class="text-xl font-semibold text-stone-900">Edit feeding — {{ reptile.name }}</h1>
+
+  {% if error %}
+  <div class="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 ring-1 ring-red-200">{{ error }}</div>
+  {% endif %}
+
+  <div class="rounded-lg bg-amber-50 px-4 py-3 text-xs text-amber-800 ring-1 ring-amber-200">
+    Historical correction only — saving or deleting this feeding does <strong>not</strong> change current
+    feeder stock or the stock ledger.
+  </div>
+
+  <form method="post" action="/feedings/{{ feeding.id }}/edit" class="card space-y-5 p-5">
+    <div>
+      <label for="feeding-size" class="label">Feeder</label>
+      <select id="feeding-size" name="feeder_size_id" class="input">
+        <option value="">— none —</option>
+        {% for sid, slabel in sizes %}
+        <option value="{{ sid }}" {% if sid == sel_size %}selected{% endif %}>{{ slabel }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <label for="feeding-count" class="label">Count</label>
+        <input type="number" id="feeding-count" name="count" class="input" value="{{ feeding.count }}" min="1" step="1" required>
+      </div>
+      <div>
+        <label for="feeding-accepted" class="label">Response</label>
+        <select id="feeding-accepted" name="accepted" class="input">
+          {% for opt in accepted_options %}
+          <option value="{{ opt }}" {% if opt == feeding.accepted %}selected{% endif %}>{{ opt | capitalize }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div>
+      <label for="feeding-fedat" class="label">Date &amp; time</label>
+      <input type="datetime-local" id="feeding-fedat" name="fed_at" class="input" value="{{ fed_at_input }}" max="{{ now_input }}" step="60">
+    </div>
+
+    <div>
+      <label for="feeding-notes" class="label">Notes</label>
+      <textarea id="feeding-notes" name="notes" class="input" rows="2" placeholder="optional">{{ feeding.notes or '' }}</textarea>
+    </div>
+
+    <div class="flex justify-end gap-3">
+      <a href="/reptiles/{{ reptile.id }}" class="btn-secondary">Cancel</a>
+      <button type="submit" class="btn-primary">Save changes</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -36,6 +36,23 @@ def local_now_input() -> str:
     return now.replace(second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M")
 
 
+def utc_to_local_input(utc_text: str | None) -> str:
+    """A stored UTC timestamp (``YYYY-MM-DDTHH:MM:SSZ``) rendered as a
+    ``datetime-local`` input value (``YYYY-MM-DDTHH:MM``) in the viewer's
+    local timezone, so an edit form prefilled with it round-trips without
+    drift. Returns ``""`` when the value is missing or unparseable."""
+    if not utc_text:
+        return ""
+    try:
+        dt = datetime.fromisoformat(utc_text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    local = dt.astimezone(local_tz())
+    return local.replace(second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M")
+
+
 def format_local_date(date_str: str) -> str:
     """A ``YYYY-MM-DD`` date rendered in the app's display format, e.g.
     ``12/08/2026`` (matches the ``fmt_date`` filter). The input is already a

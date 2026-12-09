@@ -1,4 +1,4 @@
-"""CSV template builder + scoped CSV/ZIP exporter (admin only).
+"""CSV template builder + scoped CSV/ZIP exporter (admin and keeper).
 
 ``build_template_csv`` renders a downloadable import template (header row
 plus one sample row) for a source service (Husbandry.Pro or Generic) and a

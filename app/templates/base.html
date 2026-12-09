@@ -69,10 +69,14 @@
             </button>
             <div x-show="settings" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200">
               <a href="/profile" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Profile</a>
-              {% if user.role == 'admin' %}
+              {% if ha_connected and user.role != 'viewer' %}
               <a href="/settings/ha" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Home Assistant</a>
-              <a href="/settings/backup" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Backups</a>
+              {% endif %}
+              {% if user.role != 'viewer' %}
               <a href="/settings/import" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Import / Export</a>
+              {% endif %}
+              {% if user.role == 'admin' %}
+              <a href="/settings/backup" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Backups</a>
               <a href="/admin/users" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Users</a>
               {% endif %}
             </div>
@@ -104,10 +108,14 @@
             {% endif %}
             <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Settings</p>
             <a href="/profile" @click="mobile = false" class="{{ 'nav-link-active' if p == '/profile' else 'nav-link' }}">Profile</a>
-            {% if user.role == 'admin' %}
+            {% if ha_connected and user.role != 'viewer' %}
             <a href="/settings/ha" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/ha' else 'nav-link' }}">Home Assistant</a>
-            <a href="/settings/backup" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/backup' else 'nav-link' }}">Backups</a>
+            {% endif %}
+            {% if user.role != 'viewer' %}
             <a href="/settings/import" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/import' else 'nav-link' }}">Import / Export</a>
+            {% endif %}
+            {% if user.role == 'admin' %}
+            <a href="/settings/backup" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/backup' else 'nav-link' }}">Backups</a>
             <a href="/admin/users" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/admin/users') else 'nav-link' }}">Users</a>
             {% endif %}
             <form method="post" action="/logout" class="mt-1">

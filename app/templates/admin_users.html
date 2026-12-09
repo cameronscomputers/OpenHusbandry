@@ -33,63 +33,109 @@
     </form>
   </div>
 
-  <div class="card overflow-hidden">
-    <table class="w-full text-left text-sm">
-      <thead class="border-b border-stone-200 bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
-        <tr>
-          <th class="px-4 py-3">Email</th>
-          <th class="px-4 py-3">Name</th>
-          <th class="px-4 py-3">Role</th>
-          <th class="hidden px-4 py-3 sm:table-cell">Created</th>
-          <th class="hidden px-4 py-3 sm:table-cell">Last login</th>
-          <th class="px-4 py-3 text-right">Change role</th>
-          <th class="px-4 py-3 text-right">Actions</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-stone-100">
-        {% for u in users %}
-        <tr>
-          <td class="px-4 py-3 font-medium text-stone-900">
+  <div class="space-y-3 sm:hidden">
+    {% for u in users %}
+    <div class="card space-y-3 p-4">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <div class="font-medium text-stone-900">
             {{ u.email }}
             {% if u.id == user.id %}<span class="badge bg-scale-100 text-scale-800">you</span>{% endif %}
-          </td>
-          <td class="px-4 py-3 text-stone-700">{{ u.display_name }}</td>
-          <td class="px-4 py-3">
-            <span class="badge bg-stone-200 capitalize text-stone-700">{{ u.role }}</span>
-          </td>
-          <td class="hidden px-4 py-3 text-stone-500 sm:table-cell">{{ u.created_at | fmt_date or '—' }}</td>
-          <td class="hidden px-4 py-3 text-stone-500 sm:table-cell">{{ u.last_login_at | fmt_datetime or '—' }}</td>
-          <td class="px-4 py-3">
-            <form method="post" action="/admin/users/{{ u.id }}/role" class="flex items-center justify-end gap-2">
-              <select name="role" class="input !w-auto !py-1 text-sm">
-                {% for r in roles %}
-                <option value="{{ r }}" {{ 'selected' if u.role == r }}>{{ r | capitalize }}</option>
-                {% endfor %}
-              </select>
-              <button type="submit" class="btn-secondary !px-3 !py-1 text-sm"
-                      {{ 'disabled' if u.id == user.id and u.role == 'admin' }}>Set</button>
-            </form>
-          </td>
-          <td class="px-4 py-3">
-            <div class="flex flex-col items-end gap-2">
-              <form method="post" action="/admin/users/{{ u.id }}/reset-password" class="flex items-center gap-2">
-                <input type="password" name="password" class="input !w-36 !py-1"
-                       placeholder="New password" required minlength="8"
-                       autocomplete="new-password" aria-label="New password for {{ u.email }}">
-                <button type="submit" class="btn-secondary !px-3 !py-1 text-sm">Reset password</button>
+          </div>
+          <div class="text-sm text-stone-700">{{ u.display_name }}</div>
+          <div class="mt-1 text-xs text-stone-500">
+            Created {{ u.created_at | fmt_date or '—' }}
+            · Last login {{ u.last_login_at | fmt_datetime or '—' }}
+          </div>
+        </div>
+        <span class="badge bg-stone-200 capitalize text-stone-700">{{ u.role }}</span>
+      </div>
+      <form method="post" action="/admin/users/{{ u.id }}/role" class="flex items-center gap-2">
+        <select name="role" class="input !w-auto !py-1 text-sm" aria-label="Change role for {{ u.email }}">
+          {% for r in roles %}
+          <option value="{{ r }}" {{ 'selected' if u.role == r }}>{{ r | capitalize }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn-secondary !px-3 !py-1 text-sm"
+                {{ 'disabled' if u.id == user.id and u.role == 'admin' }}>Set</button>
+      </form>
+      <div class="flex items-end gap-2">
+        <form method="post" action="/admin/users/{{ u.id }}/reset-password" class="flex flex-1 items-end gap-2">
+          <input type="password" name="password" class="input !w-full !py-1"
+                 placeholder="New password" required minlength="8"
+                 autocomplete="new-password" aria-label="New password for {{ u.email }}">
+          <button type="submit" class="btn-secondary !px-3 !py-1 whitespace-nowrap text-sm">Reset</button>
+        </form>
+        {% if u.id != user.id and not (u.role == 'admin' and admin_count <= 1) %}
+        <form method="post" action="/admin/users/{{ u.id }}/delete"
+              onsubmit="return confirm('Delete {{ u.email }}? This cannot be undone.');">
+          <button type="submit" class="whitespace-nowrap text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="card hidden overflow-hidden sm:block">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead class="border-b border-stone-200 bg-stone-50 text-xs uppercase tracking-wide text-stone-500">
+          <tr>
+            <th class="px-3 py-2.5">Email</th>
+            <th class="px-3 py-2.5">Name</th>
+            <th class="px-3 py-2.5">Role</th>
+            <th class="px-3 py-2.5">Created</th>
+            <th class="px-3 py-2.5">Last login</th>
+            <th class="px-3 py-2.5 text-right">Change role</th>
+            <th class="px-3 py-2.5 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-stone-100">
+          {% for u in users %}
+          <tr>
+            <td class="px-3 py-2.5 font-medium text-stone-900">
+              {{ u.email }}
+              {% if u.id == user.id %}<span class="badge bg-scale-100 text-scale-800">you</span>{% endif %}
+            </td>
+            <td class="px-3 py-2.5 text-stone-700">{{ u.display_name }}</td>
+            <td class="px-3 py-2.5">
+              <span class="badge bg-stone-200 capitalize text-stone-700">{{ u.role }}</span>
+            </td>
+            <td class="whitespace-nowrap px-3 py-2.5 text-stone-500">{{ u.created_at | fmt_date or '—' }}</td>
+            <td class="whitespace-nowrap px-3 py-2.5 text-stone-500">{{ u.last_login_at | fmt_datetime or '—' }}</td>
+            <td class="whitespace-nowrap px-3 py-2.5">
+              <form method="post" action="/admin/users/{{ u.id }}/role" class="flex items-center justify-end gap-2">
+                <select name="role" class="input !w-auto !py-1 text-sm">
+                  {% for r in roles %}
+                  <option value="{{ r }}" {{ 'selected' if u.role == r }}>{{ r | capitalize }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn-secondary !px-3 !py-1 text-sm"
+                        {{ 'disabled' if u.id == user.id and u.role == 'admin' }}>Set</button>
               </form>
-              {% if u.id != user.id and not (u.role == 'admin' and admin_count <= 1) %}
-              <form method="post" action="/admin/users/{{ u.id }}/delete"
-                    onsubmit="return confirm('Delete {{ u.email }}? This cannot be undone.');">
-                <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
-              </form>
-              {% endif %}
-            </div>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+            </td>
+            <td class="whitespace-nowrap px-3 py-2.5">
+              <div class="flex flex-col items-end gap-1.5">
+                <form method="post" action="/admin/users/{{ u.id }}/reset-password" class="flex items-center gap-2">
+                  <input type="password" name="password" class="input !w-36 !py-1"
+                         placeholder="New password" required minlength="8"
+                         autocomplete="new-password" aria-label="New password for {{ u.email }}">
+                  <button type="submit" class="btn-secondary !px-3 !py-1 text-sm">Reset</button>
+                </form>
+                {% if u.id != user.id and not (u.role == 'admin' and admin_count <= 1) %}
+                <form method="post" action="/admin/users/{{ u.id }}/delete"
+                      onsubmit="return confirm('Delete {{ u.email }}? This cannot be undone.');">
+                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 {% endblock %}

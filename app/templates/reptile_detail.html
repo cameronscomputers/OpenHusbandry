@@ -114,9 +114,18 @@
                 <span class="w-full text-xs text-stone-500">{{ f.notes }}</span>
                 {% endif %}
               </div>
-              <span class="text-xs text-stone-400">
-                {{ f.fed_at | fmt_datetime }}{% if f.user %} · {{ f.user.display_name }}{% endif %}
-              </span>
+              <div class="flex items-center gap-3">
+                <span class="text-xs text-stone-400">
+                  {{ f.fed_at | fmt_datetime }}{% if f.user %} · {{ f.user.display_name }}{% endif %}
+                </span>
+                {% if can_edit_reptile %}
+                <a href="/feedings/{{ f.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
+                <form method="post" action="/feedings/{{ f.id }}/delete"
+                      onsubmit="return confirm('Delete this feeding? Current stock is not affected.');">
+                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                </form>
+                {% endif %}
+              </div>
             </div>
             {% else %}
             <p class="py-4 text-center text-sm text-stone-500">No feedings logged yet.</p>

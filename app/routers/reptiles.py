@@ -376,6 +376,9 @@ def reptile_detail(
             # Lifecycle controls (archive toggle, mark sold/deceased, delete)
             # are owner-or-admin only; shared-access keepers cannot use them.
             "can_lifecycle": user.role == "admin" or reptile.owner_id == user.id,
+            # Feeding rows get edit/delete when the user has write access
+            # (owner, edit-share or admin).
+            "can_edit_reptile": can_edit(db, user, reptile),
             "notify_enabled": _notify_enabled(db, user, "reptile", reptile.id),
             **_share_context(db, user, reptile),
         },
