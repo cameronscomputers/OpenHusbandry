@@ -108,7 +108,7 @@ def bulk_page(
         else []
     )
     # Plain dicts (not ORM objects) so the template can safely `tojson` them
-    # for Alpine's enclosure/species filters.
+    # for Alpine's enclosure/species/location filters.
     reptile_rows = [
         {
             "id": r.id,
@@ -116,16 +116,21 @@ def bulk_page(
             "species": r.species,
             "enclosure_id": r.enclosure_id,
             "enclosure_name": r.enclosure.name if r.enclosure is not None else None,
+            "location": r.enclosure.location if r.enclosure is not None else None,
         }
         for r in reptiles
     ]
     species = sorted({r.species for r in reptiles})
+    # Free-text locations across the visible reptiles (same source as the
+    # reptiles list filter); blanks drop out.
+    locations = sorted({row["location"] for row in reptile_rows if row["location"]})
     context = {
         "user": user,
         "settings": get_settings(),
         "reptiles": reptile_rows,
         "enclosures": enclosures,
         "species": species,
+        "locations": locations,
         "event_tasks": EVENT_TASKS,
         "sizes": _size_options(db, user, all_keepers),
         "can_all_keepers": user.role == "admin",

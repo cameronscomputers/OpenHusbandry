@@ -198,6 +198,7 @@
               <div class="flex items-center gap-3">
                 <span class="text-xs text-stone-400">{{ w.weighed_at | fmt_date }}{% if w.user %} · {{ w.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
+                <a href="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
                 <form method="post" action="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/delete" onsubmit="return confirm('Delete this weight entry?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
                 </form>
@@ -283,6 +284,7 @@
               <div class="flex items-center gap-3">
                 <span class="text-xs text-stone-400">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
+                <a href="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
                 <form method="post" action="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/delete" onsubmit="return confirm('Delete this shed record?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
                 </form>
@@ -361,6 +363,9 @@
               <div class="flex items-center gap-3">
                 <span class="text-xs text-stone-400">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
+                {% if not e.shed %}
+                <a href="/reptiles/{{ reptile.id }}/events/{{ e.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
+                {% endif %}
                 <form method="post" action="/reptiles/{{ reptile.id }}/events/{{ e.id }}/delete" onsubmit="return confirm('Delete this event?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
                 </form>

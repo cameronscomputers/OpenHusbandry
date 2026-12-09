@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-xl space-y-6">
+  <h1 class="text-xl font-semibold text-stone-900">{{ title }}</h1>
+
+  {% if error %}
+  <div class="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 ring-1 ring-red-200">{{ error }}</div>
+  {% endif %}
+
+  <div class="rounded-lg bg-amber-50 px-4 py-3 text-xs text-amber-800 ring-1 ring-amber-200">
+    Historical correction only — this updates the logged record itself. No other
+    data (weights history, timelines, stats) is recalculated from anything else.
+  </div>
+
+  {% if kind == 'weight' %}
+  <form method="post" action="/reptiles/{{ reptile.id }}/weights/{{ weight.id }}/edit" class="card space-y-5 p-5">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div>
+        <label for="weight-date" class="label">Date</label>
+        <input type="date" id="weight-date" name="weighed_at" class="input" value="{{ weight.weighed_at[:10] }}" max="{{ today }}" required>
+      </div>
+      <div>
+        <label for="weight-grams" class="label">Grams</label>
+        <input type="number" id="weight-grams" name="grams" class="input" value="{{ weight.grams }}" min="0.1" step="0.1" required>
+      </div>
+    </div>
+    <div>
+      <label for="weight-notes" class="label">Notes</label>
+      <input type="text" id="weight-notes" name="notes" class="input" value="{{ weight.notes or '' }}" placeholder="optional">
+    </div>
+    <div class="flex justify-end gap-3">
+      <a href="/reptiles/{{ reptile.id }}" class="btn-secondary">Cancel</a>
+      <button type="submit" class="btn-primary">Save changes</button>
+    </div>
+  </form>
+
+  {% elif kind == 'shed' %}
+  {% set s = shed %}
+  <form method="post" action="/reptiles/{{ reptile.id }}/sheds/{{ shed.id }}/edit" class="card space-y-5 p-5">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div>
+        <label for="shed-date" class="label">Date</label>
+        <input type="date" id="shed-date" name="occurred_at" class="input" value="{{ shed.event.occurred_at[:10] }}" max="{{ today }}" required>
+      </div>
+      <div>
+        <label for="shed-quality" class="label">Outcome</label>
+        <select id="shed-quality" name="quality" class="input">
+          {% for q in shed_qualities %}
+          <option value="{{ q }}" {% if q == s.quality %}selected{% endif %}>{{ q | capitalize }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="shed-duration" class="label">Duration (days)</label>
+        <input type="number" id="shed-duration" name="duration_days" class="input" value="{{ s.duration_days if s.duration_days is not none else '' }}" min="0" step="1" placeholder="—">
+      </div>
+      <div>
+        <label for="shed-difficulty" class="label">Difficulty</label>
+        <select id="shed-difficulty" name="difficulty" class="input">
+          <option value="">—</option>
+          {% for d in shed_difficulties %}
+          <option value="{{ d }}" {% if d == s.difficulty %}selected{% endif %}>{{ d | capitalize }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <label class="flex items-center gap-2 text-sm text-stone-700">
+      <input type="hidden" name="assisted" value="off">
+      <input type="checkbox" name="assisted" value="on" {% if s.assisted %}checked{% endif %}>
+      Assisted (helped along)
+    </label>
+    <div>
+      <label for="shed-notes" class="label">Notes</label>
+      <textarea id="shed-notes" name="notes" class="input" rows="2" placeholder="optional">{{ shed.event.notes or '' }}</textarea>
+    </div>
+    <div class="flex justify-end gap-3">
+      <a href="/reptiles/{{ reptile.id }}" class="btn-secondary">Cancel</a>
+      <button type="submit" class="btn-primary">Save changes</button>
+    </div>
+  </form>
+
+  {% elif kind == 'event' %}
+  <form method="post" action="/reptiles/{{ reptile.id }}/events/{{ event.id }}/edit" class="card space-y-5 p-5">
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div>
+        <label for="event-type" class="label">Type</label>
+        <select id="event-type" name="event_type" class="input">
+          {% for value, label in event_types %}
+          <option value="{{ value }}" {% if value == selected_event_type %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="event-date" class="label">Date</label>
+        <input type="date" id="event-date" name="occurred_at" class="input" value="{{ event.occurred_at[:10] }}" max="{{ today }}" required>
+      </div>
+    </div>
+    <div>
+      <label for="event-notes" class="label">Notes</label>
+      <textarea id="event-notes" name="notes" class="input" rows="2" placeholder="optional">{{ event.notes or '' }}</textarea>
+    </div>
+    <div class="flex justify-end gap-3">
+      <a href="/reptiles/{{ reptile.id }}" class="btn-secondary">Cancel</a>
+      <button type="submit" class="btn-primary">Save changes</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

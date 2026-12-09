@@ -7,6 +7,7 @@
 <div class="space-y-6" x-data="{
   reptiles: window.bulkReptiles,
   enclosure: 'all',
+  location: 'all',
   species: 'all',
   task: 'water_change',
   visible(r) {
@@ -14,8 +15,12 @@
     if (this.enclosure === 'all') okEnclosure = true;
     else if (this.enclosure === 'none') okEnclosure = r.enclosure_id === null;
     else okEnclosure = String(r.enclosure_id) === String(this.enclosure);
+    let okLocation;
+    if (this.location === 'all') okLocation = true;
+    else if (this.location === 'none') okLocation = !r.location;
+    else okLocation = r.location === this.location;
     const okSpecies = this.species === 'all' || r.species === this.species;
-    return okEnclosure && okSpecies;
+    return okEnclosure && okLocation && okSpecies;
   },
   selectedCount() {
     return document.querySelectorAll('input.reptile-check:checked').length;
@@ -50,6 +55,13 @@
           <option value="{{ enclosure.id }}">{{ enclosure.name }}</option>
           {% endfor %}
           <option value="none">No enclosure</option>
+        </select>
+        <select class="input w-auto" x-model="location">
+          <option value="all">All locations</option>
+          {% for loc in locations %}
+          <option value="{{ loc }}">{{ loc }}</option>
+          {% endfor %}
+          <option value="none">No location</option>
         </select>
         <select class="input w-auto" x-model="species">
           <option value="all">All species</option>
