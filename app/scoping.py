@@ -66,6 +66,53 @@ def scoped_filter(
     return model.id.in_(ids)
 
 
+def editable_ids(
+    db: Session,
+    user: User,
+    model,
+    resource_type: str,
+    all_keepers: bool = False,
+) -> set[int] | None:
+    """Ids of ``model`` rows ``user`` may edit, or ``None`` = everything.
+
+    ``None`` is returned only for admins with ``all_keepers``. Everyone else
+    (admin included) gets the union of rows they own and rows shared with
+    them at the ``edit`` permission level — a plain ``view`` share is not
+    enough to make a row an editing target.
+    """
+    if user.role == "admin" and all_keepers:
+        return None
+    ids = set(
+        db.scalars(select(model.id).where(model.owner_id == user.id)).all()
+    )
+    shared = db.scalars(
+        select(ResourceShare.resource_id).where(
+            ResourceShare.resource_type == resource_type,
+            ResourceShare.shared_with_user_id == user.id,
+            ResourceShare.permission == "edit",
+        )
+    ).all()
+    ids.update(shared)
+    return ids
+
+
+def scoped_edit_filter(
+    model,
+    user: User,
+    db: Session,
+    resource_type: str,
+    all_keepers: bool = False,
+):
+    """A SQLAlchemy filter limiting ``model`` rows to those ``user`` may
+    edit, or ``None`` when no restriction applies."""
+    ids = editable_ids(db, user, model, resource_type, all_keepers)
+    if ids is None:
+        return None
+    if not ids:
+        return false()
+    return model.id.in_(ids)
+
+
 def can_view(db: Session, user: User, resource) -> bool:
     """True if ``user`` may read ``resource`` (an entity with ``owner_id``)."""
     if user.role == "admin":

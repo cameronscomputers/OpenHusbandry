@@ -23,7 +23,7 @@ from ..auth import (
 from ..config import get_settings
 from ..database import get_db
 from ..ha import HAError, decrypt_token, ha_notify_push, ha_notify_services
-from ..models import HASettings, User
+from ..models import Event, Feeding, HASettings, StockMovement, User, Weight
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -200,6 +200,9 @@ def admin_users_page(
     admin: User = Depends(require_admin),
 ):
     users = db.scalars(select(User).order_by(User.created_at)).all()
+    admin_count = db.scalar(
+        select(func.count()).select_from(User).where(User.role == "admin")
+    )
     flash = get_flash(request)
     response = templates.TemplateResponse(
         request,
@@ -208,6 +211,7 @@ def admin_users_page(
             "user": admin,
             "users": users,
             "roles": ROLES,
+            "admin_count": admin_count,
             "settings": get_settings(),
             "flash": flash,
         },
@@ -269,6 +273,52 @@ def admin_set_role(
     user.role = role
     db.commit()
     return flash_redirect("/admin/users", f"{user.email} is now {role}.")
+
+
+@router.post("/admin/users/{user_id}/reset-password")
+def admin_reset_password(
+    user_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+    password: str = Form(...),
+):
+    user = db.get(User, user_id)
+    if user is None:
+        return flash_redirect("/admin/users", "User not found.")
+    if len(password) < 8:
+        return flash_redirect("/admin/users", "Password must be at least 8 characters.")
+    user.password_hash = hash_password(password)
+    db.commit()
+    return flash_redirect("/admin/users", f"Password reset for {user.email}.")
+
+
+@router.post("/admin/users/{user_id}/delete")
+def admin_delete_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    user = db.get(User, user_id)
+    if user is None:
+        return flash_redirect("/admin/users", "User not found.")
+    if user.id == admin.id:
+        return flash_redirect("/admin/users", "You cannot delete your own account.")
+    admin_count = db.scalar(
+        select(func.count()).select_from(User).where(User.role == "admin")
+    )
+    if user.role == "admin" and admin_count <= 1:
+        return flash_redirect(
+            "/admin/users", "You cannot delete the last remaining admin."
+        )
+    # History tables (feedings, weights, events, stock movements) reference
+    # users.id with no ON DELETE action, so keep the rows and drop the link;
+    # everything else is ON DELETE SET NULL / CASCADE and handled by SQLite.
+    for model in (Feeding, StockMovement, Weight, Event):
+        db.execute(model.__table__.update().where(model.user_id == user.id).values(user_id=None))
+    email = user.email
+    db.delete(user)
+    db.commit()
+    return flash_redirect("/admin/users", f"Deleted account {email}.")
 
 
 # ---------- Profile ----------

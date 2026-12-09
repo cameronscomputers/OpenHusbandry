@@ -460,7 +460,7 @@
     </div>
   </div>
 
-  {% if user.role != 'viewer' %}
+  {% if can_lifecycle %}
   <div class="card p-5">
     <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Status</h2>
     {% if reptile.status != 'active' %}
@@ -482,7 +482,7 @@
     {{ share_controls(shares, other_users, can_manage_shares, owner_name, '/reptiles/' ~ reptile.id ~ '/share', '/reptiles/' ~ reptile.id ~ '/unshare') }}
   </div>
 
-  {% if user.role != 'viewer' or can_transfer %}
+  {% if can_lifecycle %}
   <div x-data="{ open: false }" class="card overflow-hidden p-0">
     <button type="button" @click="open = !open" class="flex w-full items-center justify-between px-5 py-4 text-left" aria-expanded="false">
       <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Lifecycle actions</span>
@@ -491,7 +491,6 @@
       </svg>
     </button>
     <div x-show="open" x-cloak class="space-y-5 border-t border-stone-100 p-5">
-      {% if user.role != 'viewer' %}
       <div class="grid gap-4 sm:grid-cols-2">
         <form method="post" action="/reptiles/{{ reptile.id }}/mark-sold" class="space-y-2">
           <p class="text-sm font-medium text-stone-700">Mark sold</p>
@@ -506,7 +505,6 @@
           <button type="submit" class="btn-secondary">Mark deceased</button>
         </form>
       </div>
-      {% endif %}
 
       {% if can_transfer %}
       <div>
@@ -522,11 +520,9 @@
       </div>
       {% endif %}
 
-      {% if user.role != 'viewer' %}
       <form method="post" action="/reptiles/{{ reptile.id }}/delete" onsubmit="return confirm('Delete {{ reptile.name }} and their photo? This cannot be undone.');">
         <button type="submit" class="btn-danger">Delete reptile</button>
       </form>
-      {% endif %}
     </div>
   </div>
   {% endif %}

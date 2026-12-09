@@ -4,7 +4,9 @@
 <div class="space-y-6">
   <div class="flex items-baseline justify-between">
     <h1 class="text-xl font-semibold text-stone-900">Enclosures</h1>
+    {% if user.role != 'viewer' %}
     <a href="/enclosures/new" class="btn-primary">New enclosure</a>
+    {% endif %}
   </div>
 
   {% if all_locations %}
@@ -56,7 +58,9 @@
   <div class="card p-8 text-center">
     <p class="text-sm text-stone-500">{% if location %}No enclosures at this location.{% else %}No enclosures yet.{% endif %}</p>
     {% if not location %}
+    {% if user.role != 'viewer' %}
     <a href="/enclosures/new" class="btn-primary mt-4 inline-flex">Add your first enclosure</a>
+    {% endif %}
     {% endif %}
   </div>
   {% endif %}

@@ -7,7 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_current_user, get_flash
+from ..auth import (
+    FLASH_COOKIE,
+    VIEWER_READONLY,
+    flash_redirect,
+    get_current_user,
+    get_flash,
+)
 from ..config import get_settings
 from ..database import get_db
 from ..models import (
@@ -245,6 +251,8 @@ def enclosure_new(
 ):
     if user is None:
         return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect("/enclosures", VIEWER_READONLY)
     return _render(
         request,
         "enclosure_form.html",
@@ -262,6 +270,8 @@ def enclosure_create(
 ):
     if user is None:
         return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect("/enclosures", VIEWER_READONLY)
     name = name.strip()
     if not name:
         return flash_redirect("/enclosures/new", "Enclosure name is required.")
@@ -322,6 +332,8 @@ def enclosure_edit(
 ):
     if user is None:
         return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect("/enclosures", VIEWER_READONLY)
     enclosure = db.get(Enclosure, enclosure_id)
     if enclosure is None or not can_view(db, user, enclosure):
         return flash_redirect("/enclosures", "Enclosure not found.")
@@ -349,6 +361,8 @@ def enclosure_update(
 ):
     if user is None:
         return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect("/enclosures", VIEWER_READONLY)
     enclosure = db.get(Enclosure, enclosure_id)
     if enclosure is None or not can_edit(db, user, enclosure):
         return flash_redirect("/enclosures", "Enclosure not found.")
@@ -378,6 +392,8 @@ def enclosure_delete(
 ):
     if user is None:
         return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect("/enclosures", VIEWER_READONLY)
     enclosure = db.get(Enclosure, enclosure_id)
     if enclosure is None or (
         enclosure.owner_id != user.id and user.role != "admin"

@@ -97,7 +97,7 @@ class Reptile(Base):
     __tablename__ = "reptiles"
 
     id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
-    name: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str] = mapped_column(Text)
     species: Mapped[str] = mapped_column(Text)
     morph: Mapped[str | None] = mapped_column(Text, nullable=True)
     sex: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -122,6 +122,10 @@ class Reptile(Base):
     )
 
     __table_args__ = (
+        # Per-owner uniqueness: two keepers may both have a "Ziggy", but a
+        # single keeper cannot. SQLite treats NULL owner_id rows as distinct
+        # in a UNIQUE constraint, so ownerless reptiles may share names.
+        UniqueConstraint("owner_id", "name", name="uq_reptiles_owner_name"),
         CheckConstraint("sex IN ('male','female','unknown')"),
         CheckConstraint("status IN ('active','sold','deceased')"),
         Index("idx_reptiles_enclosure", "enclosure_id", sqlite_where=text("status = 'active'")),

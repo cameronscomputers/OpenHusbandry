@@ -4,7 +4,9 @@
 <div class="space-y-6">
   <div class="flex items-baseline justify-between">
     <h1 class="text-xl font-semibold text-stone-900">Reptiles</h1>
+    {% if user.role != 'viewer' %}
     <a href="/reptiles/new" class="btn-primary">New reptile</a>
+    {% endif %}
   </div>
 
   <div id="reptile-search-card" class="card p-4">
@@ -35,6 +37,14 @@
         </select>
       </div>
       {% endif %}
+      <div>
+        <label for="ownership" class="label">Ownership</label>
+        <select id="ownership" name="ownership" class="input">
+          <option value="all" {% if ownership == "all" %}selected{% endif %}>All</option>
+          <option value="owned" {% if ownership == "owned" %}selected{% endif %}>Owned by me</option>
+          <option value="shared" {% if ownership == "shared" %}selected{% endif %}>Shared with me</option>
+        </select>
+      </div>
       <label class="flex items-center gap-2 text-sm text-stone-600">
         <input type="checkbox" name="include_inactive" value="true"
                {% if include_inactive %}checked{% endif %}
@@ -44,7 +54,7 @@
         Include sold / deceased
       </label>
       <button type="submit" class="btn-secondary">Filter</button>
-      {% if q or species or location or include_inactive %}
+      {% if q or species or location or include_inactive or ownership != "all" %}
       <a href="/reptiles" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
       {% endif %}
     </form>
@@ -78,8 +88,10 @@
   {% else %}
   <div class="card p-8 text-center">
     <p class="text-sm text-stone-500">No reptiles found.</p>
-    {% if not q and not species and not location and not include_inactive %}
+    {% if not q and not species and not location and not include_inactive and ownership == "all" %}
+    {% if user.role != 'viewer' %}
     <a href="/reptiles/new" class="btn-primary mt-4 inline-flex">Add your first reptile</a>
+    {% endif %}
     {% endif %}
   </div>
   {% endif %}

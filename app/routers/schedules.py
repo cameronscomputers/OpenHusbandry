@@ -39,6 +39,7 @@ from ..models import (
     Alert,
     Enclosure,
     Event,
+    FeederItem,
     FeederSize,
     FeederStock,
     Feeding,
@@ -50,7 +51,13 @@ from ..models import (
     Weight,
     utcnow,
 )
-from ..scoping import can_edit, can_view, scoped_filter, visible_ids
+from ..scoping import (
+    can_edit,
+    can_view,
+    scoped_edit_filter,
+    scoped_filter,
+    visible_ids,
+)
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -249,9 +256,9 @@ def schedule_list(
             "enclosure_names": enclosures,
             "last_runs": last_runs,
             "kind_labels": KIND_LABELS,
-            "quick_log_prefills": _quick_log_prefills(db, list(schedules)),
+            "quick_log_prefills": _quick_log_prefills(db, list(schedules), user, all_keepers),
             "quick_log_statuses": QUICK_LOG_STATUSES,
-            "size_options": _size_options(db),
+            "size_options": _size_options(db, user, all_keepers),
             "now_ts": utcnow(),
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
@@ -276,10 +283,19 @@ def _target_options(db: Session, user: User, all_keepers: bool = False):
     return reptiles, enclosures
 
 
-def _size_options(db: Session) -> list[tuple[int, str]]:
-    sizes = db.scalars(
-        select(FeederSize).order_by(FeederSize.feeder_item_id, FeederSize.sort_order, FeederSize.name)
-    ).all()
+def _size_options(
+    db: Session, user: User | None = None, all_keepers: bool = False
+) -> list[tuple[int, str]]:
+    """Feeder-size choices, limited to feeders the user owns or has an
+    ``edit`` share on (``user=None`` = unscoped, e.g. read-only contexts)."""
+    query = select(FeederSize).order_by(
+        FeederSize.feeder_item_id, FeederSize.sort_order, FeederSize.name
+    )
+    if user is not None:
+        feeder_scope = scoped_edit_filter(FeederItem, user, db, "feeder", all_keepers)
+        if feeder_scope is not None:
+            query = query.where(FeederSize.feeder_item_id.in_(select(FeederItem.id).where(feeder_scope)))
+    sizes = db.scalars(query).all()
     return [(s.id, f"{s.item.name} — {s.name}") for s in sizes]
 
 
@@ -288,15 +304,18 @@ def _size_options(db: Session) -> list[tuple[int, str]]:
 QUICK_LOG_STATUSES = ["accepted", "refused", "regurgitated"]
 
 
-def _quick_log_prefills(db: Session, schedules: list[Schedule]) -> dict[int, dict]:
+def _quick_log_prefills(
+    db: Session, schedules: list[Schedule], user: User | None = None, all_keepers: bool = False
+) -> dict[int, dict]:
     """Prefill data for the quick-log feeding forms.
 
     Size defaults to the target reptile's last logged feeding, then the
     schedule's attached size, then the first size in the list. Quantity
     defaults to the last quantity or 1. Status always starts at
-    "accepted" with "deduct from stock" checked.
+    "accepted" with "deduct from stock" checked. The size list is limited
+    to feeders the user owns or has an ``edit`` share on.
     """
-    sizes = _size_options(db)
+    sizes = _size_options(db, user, all_keepers)
     valid_ids = {sid for sid, _ in sizes}
     feeding_targets = {
         s.target_id for s in schedules if s.kind == "feeding" and s.target_type == "reptile"
@@ -348,7 +367,7 @@ def schedule_new(
             "units": UNITS,
             "reptiles": reptiles,
             "enclosures": enclosures,
-            "sizes": _size_options(db),
+            "sizes": _size_options(db, user, all_keepers),
             "today": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "error": None,
             "can_all_keepers": user.role == "admin",

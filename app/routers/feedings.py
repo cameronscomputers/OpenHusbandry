@@ -39,6 +39,7 @@ from ..models import (
     User,
     utcnow,
 )
+from ..scoping import scoped_edit_filter
 from ..timeutil import is_future_local, local_now_input, parse_local_datetime
 
 from ..jinja import templates  # shared env — see app/jinja.py
@@ -98,18 +99,36 @@ def _resolve_low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) 
         existing.resolved_at = utcnow()
 
 
-def _reptile_options(db: Session) -> list[tuple[int, str]]:
-    reptiles = db.scalars(select(Reptile).order_by(Reptile.name)).all()
+def _reptile_options(
+    db: Session, user: User | None = None, all_keepers: bool = False
+) -> list[tuple[int, str]]:
+    """Active reptiles the user owns or has an ``edit`` share on
+    (``user=None`` = unscoped)."""
+    query = select(Reptile).order_by(Reptile.name)
+    if user is not None:
+        reptile_scope = scoped_edit_filter(Reptile, user, db, "reptile", all_keepers)
+        if reptile_scope is not None:
+            query = query.where(reptile_scope)
+    reptiles = db.scalars(query).all()
     return [(r.id, r.name) for r in reptiles if r.status == "active"]
 
 
-def _size_options(db: Session) -> list[tuple[int, str]]:
-    sizes = db.scalars(
+def _size_options(
+    db: Session, user: User | None = None, all_keepers: bool = False
+) -> list[tuple[int, str]]:
+    """Sizes of active feeders the user owns or has an ``edit`` share on
+    (``user=None`` = unscoped)."""
+    query = (
         select(FeederSize)
         .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
         .where(FeederItem.is_active.is_(True))
         .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
-    ).all()
+    )
+    if user is not None:
+        feeder_scope = scoped_edit_filter(FeederItem, user, db, "feeder", all_keepers)
+        if feeder_scope is not None:
+            query = query.where(feeder_scope)
+    sizes = db.scalars(query).all()
     return [(s.id, f"{s.item.name} — {s.name}") for s in sizes]
 
 
@@ -122,14 +141,21 @@ def _last_feeding(db: Session, reptile_id: int) -> Feeding | None:
     )
 
 
-def _prefill_form(request: Request, db: Session, user: User, reptile_id: int | None, error: str | None = None):
+def _prefill_form(
+    request: Request,
+    db: Session,
+    user: User,
+    reptile_id: int | None,
+    error: str | None = None,
+    all_keepers: bool = False,
+):
     """Build the feeding form context, prefilling from the reptile's last feeding."""
     context = {
         "user": user,
         "settings": get_settings(),
         "reptile_id": reptile_id,
-        "reptiles": _reptile_options(db),
-        "sizes": _size_options(db),
+        "reptiles": _reptile_options(db, user, all_keepers),
+        "sizes": _size_options(db, user, all_keepers),
         "accepted_options": ACCEPTED_OPTIONS,
         "feed_types": FEED_TYPES,
         "prefill": None,
@@ -152,10 +178,11 @@ def feeding_new(
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
     reptile_id: int | None = Query(None),
+    all_keepers: bool = False,
 ):
     if user is None:
         return _login_redirect()
-    return _prefill_form(request, db, user, reptile_id)
+    return _prefill_form(request, db, user, reptile_id, all_keepers=all_keepers)
 
 
 @router.get("/reptiles/{reptile_id}/feed-again")
@@ -164,6 +191,7 @@ def feeding_feed_again(
     reptile_id: int,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
+    all_keepers: bool = False,
 ):
     """Prefill the feeding form from this reptile's most recent feeding."""
     if user is None:
@@ -176,7 +204,7 @@ def feeding_feed_again(
         return flash_redirect(
             f"/feedings/new?reptile_id={reptile_id}", f"No previous feedings to copy for {reptile.name}."
         )
-    return _prefill_form(request, db, user, reptile_id)
+    return _prefill_form(request, db, user, reptile_id, all_keepers=all_keepers)
 
 
 # ---------- Log a feeding (atomic stock deduction) ----------

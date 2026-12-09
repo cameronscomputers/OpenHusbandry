@@ -15,6 +15,7 @@ from .auth import (
     bootstrap_admin_session,
     get_current_user,
     get_flash,
+    sign_flash,
 )
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -98,7 +99,17 @@ async def ha_status(request: Request, call_next):
 
 
 async def _redirect_handler(request: Request, exc: Redirect) -> RedirectResponse:
-    """Bounce raised by require_* dependencies (303 See Other)."""
+    """Bounce raised by require_* dependencies (303 See Other).
+
+    If the exception carries a flash message (e.g. a viewer hitting a write
+    path), set the flash cookie on the redirect so the landing page shows it.
+    """
+    if exc.flash:
+        response = RedirectResponse(exc.url, status_code=303)
+        response.set_cookie(
+            FLASH_COOKIE, sign_flash(exc.flash), max_age=60, httponly=True, samesite="lax"
+        )
+        return response
     return RedirectResponse(exc.url, status_code=303)
 
 
@@ -310,7 +321,9 @@ def home(
             if s.target_type == "reptile"
             else enclosure_names.get(s.target_id)
         ) or "Unknown target"
-    quick_log_prefills = schedules_router._quick_log_prefills(db, list(due_schedules))
+    quick_log_prefills = schedules_router._quick_log_prefills(
+        db, list(due_schedules), user, all_keepers
+    )
 
     enclosure_query = select(Enclosure).order_by(Enclosure.name)
     if enclosure_ids is not None:
@@ -388,7 +401,7 @@ def home(
             "due_schedules": due_schedules,
             "quick_log_prefills": quick_log_prefills,
             "quick_log_statuses": schedules_router.QUICK_LOG_STATUSES,
-            "size_options": schedules_router._size_options(db),
+            "size_options": schedules_router._size_options(db, user, all_keepers),
             "enclosure_cards": enclosure_cards,
             "low_stock": low_stock,
             "feedings": feedings,

@@ -19,6 +19,10 @@ COOKIE_NAME = "session"
 FLASH_COOKIE = "flash"
 SESSION_MAX_AGE = 60 * 60 * 24 * 14  # 14 days
 
+# Single source of the exact message shown when a viewer hits a write path
+# directly (bypassing the hidden UI controls).
+VIEWER_READONLY = "Viewers have read-only access and cannot create or modify records"
+
 _hasher = PasswordHasher()  # argon2id defaults
 
 
@@ -27,11 +31,13 @@ class Redirect(Exception):
 
     FastAPI dependencies cannot return Response objects, and a
     RedirectResponse is not an exception — this is handled by a registered
-    exception handler in app.main (see _redirect_handler).
+    exception handler in app.main (see _redirect_handler). An optional
+    flash message is carried through to the bounce response.
     """
 
-    def __init__(self, url: str):
+    def __init__(self, url: str, flash: str | None = None):
         self.url = url
+        self.flash = flash
         super().__init__(url)
 
 
@@ -119,12 +125,12 @@ def require_admin(user: User | None = Depends(get_current_user)) -> User:
 
 
 def require_writer(user: User | None = Depends(get_current_user)) -> User:
-    """admin and keeper may write; viewer is read-only (bounced to the dashboard)."""
+    """admin and keeper may write; viewer is read-only (bounced with a flash)."""
     if user is None:
         raise Redirect("/login")
     if user.role == "viewer":
-        # authenticated but read-only — bounce to the dashboard
-        raise Redirect("/")
+        # authenticated but read-only — bounce to the dashboard explaining why
+        raise Redirect("/", flash=VIEWER_READONLY)
     return user
 
 

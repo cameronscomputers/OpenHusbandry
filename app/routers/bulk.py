@@ -25,6 +25,7 @@ from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_writer
 from .. import scheduler
 from ..config import get_settings
 from ..database import get_db
+from ..scoping import scoped_edit_filter
 from ..models import (
     Alert,
     Enclosure,
@@ -76,10 +77,17 @@ def _render(request: Request, template: str, context: dict):
     return response
 
 
-def _active_reptiles(db: Session) -> list[Reptile]:
-    return db.scalars(
-        select(Reptile).where(Reptile.status == "active").order_by(Reptile.name)
-    ).all()
+def _active_reptiles(
+    db: Session, user: User | None = None, all_keepers: bool = False
+) -> list[Reptile]:
+    """Active reptiles the user owns or has an ``edit`` share on
+    (``user=None`` = unscoped)."""
+    query = select(Reptile).where(Reptile.status == "active").order_by(Reptile.name)
+    if user is not None:
+        reptile_scope = scoped_edit_filter(Reptile, user, db, "reptile", all_keepers)
+        if reptile_scope is not None:
+            query = query.where(reptile_scope)
+    return db.scalars(query).all()
 
 
 @router.get("/bulk")
@@ -87,9 +95,18 @@ def bulk_page(
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
+    all_keepers: bool = False,
 ):
-    reptiles = _active_reptiles(db)
-    enclosures = db.scalars(select(Enclosure).order_by(Enclosure.name)).all()
+    reptiles = _active_reptiles(db, user, all_keepers)
+    # Enclosures of the visible reptiles drive the filter dropdown.
+    enclosure_ids = {r.enclosure_id for r in reptiles if r.enclosure_id is not None}
+    enclosures = (
+        db.scalars(
+            select(Enclosure).where(Enclosure.id.in_(enclosure_ids)).order_by(Enclosure.name)
+        ).all()
+        if enclosure_ids
+        else []
+    )
     # Plain dicts (not ORM objects) so the template can safely `tojson` them
     # for Alpine's enclosure/species filters.
     reptile_rows = [
@@ -110,7 +127,9 @@ def bulk_page(
         "enclosures": enclosures,
         "species": species,
         "event_tasks": EVENT_TASKS,
-        "sizes": _size_options(db),
+        "sizes": _size_options(db, user, all_keepers),
+        "can_all_keepers": user.role == "admin",
+        "all_keepers": all_keepers,
         "today": local_today(),
         "now_input": local_now_input(),
     }
