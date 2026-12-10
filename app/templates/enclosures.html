@@ -2,6 +2,14 @@
 {% block title %}Enclosures · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="space-y-6">
+  <div>
+    <a href="/" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 hover:text-scale-900">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
+        <path fill-rule="evenodd" d="M17 10a.75.75 0 0 1-.75.75H4.28l4.72 4.72a.75.75 0 1 1-1.06 1.06l-6-6a.75.75 0 0 1 0-1.06l6-6a.75.75 0 1 1 1.06 1.06L4.28 9.25h11.97A.75.75 0 0 1 17 10Z" clip-rule="evenodd" />
+      </svg>
+      Dashboard
+    </a>
+  </div>
   <div class="flex items-baseline justify-between">
     <h1 class="text-xl font-semibold text-stone-900">Enclosures</h1>
     {% if user.role != 'viewer' %}

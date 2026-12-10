@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}New schedule · {{ settings.app_name }}{% endblock %}
+{% block title %}{{ form_title }} · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="mx-auto w-full max-w-md space-y-6">
-  <h1 class="text-xl font-semibold text-stone-900">New schedule</h1>
+  <h1 class="text-xl font-semibold text-stone-900">{{ form_title }}</h1>
 
   <div class="card p-5">
     {% if error %}
@@ -10,7 +10,8 @@
       {{ error }}
     </div>
     {% endif %}
-    <form method="post" action="/schedules" class="mt-3 space-y-4" x-data="{ targetType: 'reptile' }">
+    <form method="post" action="{{ form_action }}" class="mt-3 space-y-4"
+          x-data="{ targetType: '{{ schedule.target_type if schedule else 'reptile' }}' }">
       <div>
         <label for="target-type" class="label">Target type</label>
         <select id="target-type" x-model="targetType" class="input">
@@ -24,9 +25,9 @@
         <div>
           <label for="target-reptile" class="label">Reptile</label>
           <select id="target-reptile" name="target_id" class="input" required>
-            <option value="" disabled selected>Choose a reptile…</option>
+            <option value="" {% if not schedule %}disabled selected{% endif %}>Choose a reptile…</option>
             {% for id, name in reptiles %}
-            <option value="{{ id }}">{{ name }}</option>
+            <option value="{{ id }}" {% if schedule and schedule.target_type == 'reptile' and schedule.target_id == id %}selected{% endif %}>{{ name }}</option>
             {% endfor %}
           </select>
         </div>
@@ -35,9 +36,9 @@
         <div>
           <label for="target-enclosure" class="label">Enclosure</label>
           <select id="target-enclosure" name="target_id" class="input" required>
-            <option value="" disabled selected>Choose an enclosure…</option>
+            <option value="" {% if not schedule %}disabled selected{% endif %}>Choose an enclosure…</option>
             {% for id, name in enclosures %}
-            <option value="{{ id }}">{{ name }}</option>
+            <option value="{{ id }}" {% if schedule and schedule.target_type == 'enclosure' and schedule.target_id == id %}selected{% endif %}>{{ name }}</option>
             {% endfor %}
           </select>
         </div>
@@ -47,7 +48,7 @@
         <label for="kind" class="label">Type of care</label>
         <select id="kind" name="kind" class="input">
           {% for value, label in kinds %}
-          <option value="{{ value }}" {% if value == 'feeding' %}selected{% endif %}>{{ label }}</option>
+          <option value="{{ value }}" {% if schedule %}{% if value == schedule.kind %}selected{% endif %}{% else %}{% if value == 'feeding' %}selected{% endif %}{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
       </div>
@@ -55,48 +56,51 @@
       <div class="flex gap-3">
         <div class="flex-1">
           <label for="period" class="label">Every</label>
-          <input type="number" id="period" name="period" class="input" value="1" min="1" step="1" required>
+          <input type="number" id="period" name="period" class="input"
+                 value="{{ schedule.period if schedule else 1 }}" min="1" step="1" required>
         </div>
         <div class="flex-1">
           <label for="unit" class="label">Unit</label>
           <select id="unit" name="unit" class="input">
             {% for u in units %}
-            <option value="{{ u }}" {% if u == 'day' %}selected{% endif %}>{{ u | capitalize }}</option>
+            <option value="{{ u }}" {% if schedule %}{% if u == schedule.unit %}selected{% endif %}{% else %}{% if u == 'day' %}selected{% endif %}{% endif %}>{{ u | capitalize }}</option>
             {% endfor %}
           </select>
         </div>
       </div>
 
       <div>
-        <label for="anchor-date" class="label">First due (anchor date)</label>
-        <input type="date" id="anchor-date" name="anchor_date" class="input" value="{{ today }}" required>
-        <p class="mt-1 text-xs text-stone-400">If this date is in the past, the schedule starts as overdue.</p>
+        <label for="anchor-date" class="label">Anchor date</label>
+        <input type="date" id="anchor-date" name="anchor_date" class="input"
+               value="{{ schedule.anchor_date if schedule else today }}" required>
+        <p class="mt-1 text-xs text-stone-400">The first due date lands one period after this — e.g. pick the day the reptile arrived or the task was last done. If that's in the past, the schedule starts as overdue.</p>
       </div>
 
       <div>
         <label for="name" class="label">Name <span class="font-normal text-stone-400">(optional)</span></label>
         <input type="text" id="name" name="name" class="input"
+               value="{{ schedule.name if schedule else '' }}"
                placeholder="e.g. Every 2 days — feeding" autocomplete="off">
       </div>
 
       <div>
         <label for="feeder-size" class="label">Feeder size <span class="font-normal text-stone-400">(optional, used for feeding schedules)</span></label>
         <select id="feeder-size" name="feeder_size_id" class="input">
-          <option value="" selected>— none —</option>
+          <option value="" {% if not schedule or not schedule.feeder_size_id %}selected{% endif %}>— none —</option>
           {% for id, label in sizes %}
-          <option value="{{ id }}">{{ label }}</option>
+          <option value="{{ id }}" {% if schedule and schedule.feeder_size_id == id %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
       </div>
 
       <label class="flex items-center gap-2 text-sm text-stone-700">
         <input type="hidden" name="is_active" value="off">
-        <input type="checkbox" name="is_active" value="on" checked>
+        <input type="checkbox" name="is_active" value="on" {% if schedule %}{% if schedule.is_active %}checked{% endif %}{% else %}checked{% endif %}>
         Active
       </label>
 
       <div class="flex items-center gap-3 pt-1">
-        <button type="submit" class="btn-primary">Create schedule</button>
+        <button type="submit" class="btn-primary">{{ submit_label }}</button>
         <a href="/schedules" class="btn-secondary">Cancel</a>
       </div>
     </form>

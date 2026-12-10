@@ -100,6 +100,7 @@
       <div class="mt-3 flex items-center justify-between border-t border-stone-100 pt-2">
         <span class="text-xs text-stone-400">Anchor {{ s.anchor_date }}</span>
         <div class="flex items-center gap-3">
+          <a href="/schedules/{{ s.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
           <form method="post" action="/schedules/{{ s.id }}/toggle">
             <button type="submit" class="text-xs font-medium text-scale-700 hover:text-scale-900">
               {{ 'Pause' if s.is_active else 'Resume' }}

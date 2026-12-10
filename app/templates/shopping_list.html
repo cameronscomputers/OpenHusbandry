@@ -2,6 +2,14 @@
 {% block title %}Shopping list · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="space-y-6" x-data="{ showAdd: false }">
+  <div>
+    <a href="/feeders" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 hover:text-scale-900">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
+        <path fill-rule="evenodd" d="M17 10a.75.75 0 0 1-.75.75H4.28l4.72 4.72a.75.75 0 1 1-1.06 1.06l-6-6a.75.75 0 0 1 0-1.06l6-6a.75.75 0 1 1 1.06 1.06L4.28 9.25h11.97A.75.75 0 0 1 17 10Z" clip-rule="evenodd" />
+      </svg>
+      Feeders
+    </a>
+  </div>
   <div class="flex flex-wrap items-baseline justify-between gap-2">
     <div class="flex flex-wrap items-baseline gap-3">
       <h1 class="text-xl font-semibold text-stone-900">Shopping list</h1>

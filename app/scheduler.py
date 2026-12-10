@@ -98,14 +98,22 @@ def _upsert_alert(
     reference_id: int | None,
     message: str,
     dedupe_key: str,
+    refresh_message: bool = False,
 ) -> Alert | None:
     """One alert row per dedupe_key. An open alert is left alone; a resolved
     alert is re-opened (message/timestamp refreshed) when the condition
     recurs. Returns the alert when a row was created *or* a resolved row was
-    re-opened, and None when an identical alert is already open."""
+    re-opened, and None when an identical alert is already open.
+
+    ``refresh_message`` also updates an already-open alert's message in
+    place (no re-open, no HA re-notify) so callers whose change alters the
+    condition — e.g. a lowered low-stock threshold — keep the displayed
+    text accurate."""
     existing = db.scalar(select(Alert).where(Alert.dedupe_key == dedupe_key))
     if existing is not None:
         if existing.resolved_at is None:
+            if refresh_message:
+                existing.message = message
             return None
         existing.resolved_at = None
         existing.message = message

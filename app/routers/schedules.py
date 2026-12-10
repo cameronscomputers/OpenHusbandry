@@ -121,15 +121,16 @@ def _add_period(day: date, period: int, unit: str) -> date:
 
 
 def _initial_due(anchor: str, period: int, unit: str) -> str:
-    """First due occurrence: the anchor date if still upcoming, else now (overdue)."""
+    """First due occurrence: one full period past the anchor date.
+
+    The anchor marks where the cycle starts (the day the reptile arrived,
+    the day the task was last done), so the first due lands one period
+    later — consistent with ``_advance_due``. An anchor far enough in the
+    past makes the schedule overdue the moment it's created.
+    """
     anchor_d = date.fromisoformat(anchor)
-    anchor_ts = datetime(anchor_d.year, anchor_d.month, anchor_d.day, tzinfo=timezone.utc)
-    now = datetime.now(timezone.utc)
-    if anchor_ts >= now:
-        return _fmt(anchor_ts)
-    # Anchor already passed: the cycle is overdue the moment it's created.
-    # (period/unit are unused here but kept in the signature for symmetry.)
-    return utcnow()
+    due_d = _add_period(anchor_d, period, unit)
+    return _fmt(datetime(due_d.year, due_d.month, due_d.day, tzinfo=timezone.utc))
 
 
 def _advance_due(current_due: str, period: int, unit: str) -> str:
@@ -373,6 +374,67 @@ def schedule_new(
             "error": None,
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
+            "schedule": None,
+            "form_title": "New schedule",
+            "form_action": "/schedules",
+            "submit_label": "Create schedule",
+        },
+    )
+
+
+@router.get("/schedules/{schedule_id}/edit")
+def schedule_edit_form(
+    schedule_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    all_keepers: bool = Depends(get_all_keepers),
+):
+    """Prefilled edit form — unlike the done routes, paused schedules are
+    editable here (resume first isn't required to fix a typo)."""
+    if user is None:
+        return _login_redirect()
+    schedule = db.get(Schedule, schedule_id)
+    if schedule is None:
+        return flash_redirect("/schedules", "Schedule not found.")
+    target = _target_resource(db, schedule)
+    if target is None or not can_edit(db, user, target):
+        return flash_redirect("/schedules", "Schedule not found.")
+    reptiles, enclosures = _target_options(db, user, all_keepers)
+    sizes = _size_options(db, user, all_keepers)
+    # Keep the current selection visible even when it's outside the option
+    # lists (e.g. an inactive reptile, or a feeder the user can't edit) so
+    # saving doesn't silently drop it.
+    if schedule.target_type == "reptile":
+        if all(rid != schedule.target_id for rid, _ in reptiles):
+            reptiles.append((schedule.target_id, target.name))
+    elif all(eid != schedule.target_id for eid, _ in enclosures):
+        enclosures.append((schedule.target_id, target.name))
+    if schedule.feeder_size_id is not None and all(
+        sid != schedule.feeder_size_id for sid, _ in sizes
+    ):
+        fs = db.get(FeederSize, schedule.feeder_size_id)
+        if fs is not None:
+            sizes.append((fs.id, f"{fs.item.name} — {fs.name}"))
+    return _render(
+        request,
+        "schedules_form.html",
+        {
+            "user": user,
+            "settings": get_settings(),
+            "kinds": KINDS,
+            "units": UNITS,
+            "reptiles": reptiles,
+            "enclosures": enclosures,
+            "sizes": sizes,
+            "today": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "error": None,
+            "can_all_keepers": user.role == "admin",
+            "all_keepers": all_keepers,
+            "schedule": schedule,
+            "form_title": f"Edit schedule — {schedule.name}",
+            "form_action": f"/schedules/{schedule.id}/edit",
+            "submit_label": "Save changes",
         },
     )
 
@@ -452,6 +514,84 @@ def schedule_create(
     return flash_redirect(
         "/schedules", f"Schedule created: {schedule.name} (next due {schedule.next_due_at[:10]})."
     )
+
+
+@router.post("/schedules/{schedule_id}/edit")
+def schedule_edit(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    target_type: str = Form("reptile"),
+    target_id: str = Form(""),
+    kind: str = Form("feeding"),
+    period: str = Form("1"),
+    unit: str = Form("day"),
+    anchor_date: str = Form(""),
+    name: str = Form(""),
+    feeder_size_id: str = Form(""),
+    is_active: str = Form("on"),
+):
+    """Update a schedule's settings. Changing the anchor, period, or unit
+    re-anchors ``next_due_at`` to anchor + period — past work stays recorded
+    in the run history, and the overdue alert re-raises on the next check if
+    the new due date has already passed."""
+    schedule = db.get(Schedule, schedule_id)
+    if schedule is None:
+        return flash_redirect("/schedules", "Schedule not found.")
+    target = _target_resource(db, schedule)
+    if target is None or not can_edit(db, user, target):
+        return flash_redirect("/schedules", "Schedule not found.")
+    if target_type not in ("reptile", "enclosure"):
+        target_type = "reptile"
+    if kind not in KIND_LABELS:
+        kind = "feeding"
+    if unit not in UNITS:
+        unit = "day"
+    try:
+        period_int = int(period)
+    except ValueError:
+        return flash_redirect(f"/schedules/{schedule_id}/edit", "Period must be a whole number.")
+    if period_int <= 0:
+        return flash_redirect(f"/schedules/{schedule_id}/edit", "Period must be at least 1.")
+    try:
+        date.fromisoformat(anchor_date.strip())
+    except ValueError:
+        return flash_redirect(f"/schedules/{schedule_id}/edit", "Pick an anchor date.")
+    target_id_int = int(target_id) if target_id.strip() else None
+    if target_id_int is None:
+        return flash_redirect(f"/schedules/{schedule_id}/edit", "Choose a target.")
+    new_target = (
+        db.get(Reptile, target_id_int)
+        if target_type == "reptile"
+        else db.get(Enclosure, target_id_int)
+    )
+    if new_target is None:
+        label = "Reptile" if target_type == "reptile" else "Enclosure"
+        return flash_redirect(f"/schedules/{schedule_id}/edit", f"{label} not found.")
+    if not can_view(db, user, new_target):
+        return flash_redirect(f"/schedules/{schedule_id}/edit", "You don't have access to that target.")
+
+    size: FeederSize | None = None
+    size_id = int(feeder_size_id) if feeder_size_id.strip() else None
+    if size_id is not None:
+        size = db.get(FeederSize, size_id)
+        if size is None:
+            return flash_redirect(f"/schedules/{schedule_id}/edit", "Feeder size not found.")
+
+    schedule.target_type = target_type
+    schedule.target_id = target_id_int
+    schedule.kind = kind
+    schedule.period = period_int
+    schedule.unit = unit
+    schedule.anchor_date = anchor_date.strip()
+    schedule.next_due_at = _initial_due(anchor_date.strip(), period_int, unit)
+    schedule.feeder_size_id = size.id if size else None
+    schedule.is_active = is_active.strip() in ("on", "1", "true", "yes")
+    name_str = name.strip()
+    if name_str:
+        schedule.name = name_str
+    db.commit()
+    return flash_redirect("/schedules", f"Schedule updated: {schedule.name}.")
 
 
 # ---------- Mark done ----------

@@ -122,6 +122,29 @@ def _resolve_low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) 
         existing.resolved_at = utcnow()
 
 
+def _sync_low_stock_alert(db: Session, size: FeederSize) -> Alert | None:
+    """Re-sync the low-stock alert after the threshold changed.
+
+    The alert message embeds the threshold and whether one is raised depends
+    on it, so after a threshold edit: stock at/below the new threshold →
+    (re-)open the alert with the fresh message, refreshing the text in place
+    when one is already open; stock above it → resolve any open alert.
+    Returns the alert when a row was created or re-opened, so the caller can
+    push the HA notification.
+    """
+    stock = size.stock
+    if stock is None:
+        return None
+    key = f"low_stock:feeder_size:{size.id}"
+    if stock.quantity > stock.low_stock_at:
+        _resolve_low_stock_alert(db, stock, size)
+        return None
+    message = f"{size.item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})"
+    return scheduler._upsert_alert(
+        db, "low_stock", "feeder_size", size.id, message, key, refresh_message=True
+    )
+
+
 def _clear_size_alerts(db: Session, size_ids: list[int]) -> None:
     """Resolve open low-stock alerts for sizes about to be deleted.
 
@@ -426,10 +449,18 @@ def feeder_size_update(
         except ValueError:
             return flash_redirect("/feeders", "Restock up to must be a whole number.")
     size.supplier = supplier.strip() or None
+    threshold_changed = size.stock is not None and size.stock.low_stock_at != threshold
     if size.stock is not None:
         size.stock.low_stock_at = threshold
         size.stock.max_stock = target
     db.commit()
+    if threshold_changed:
+        # The open alert's message embeds the old threshold (and whether one
+        # is raised at all depends on it) — re-sync it after committing.
+        alert = _sync_low_stock_alert(db, size)
+        db.commit()
+        if alert is not None:
+            scheduler._push_ha(db.get(HASettings, 1), [alert])
     return flash_redirect(
         "/feeders", f"Updated {item.name} — {size.name}."
     )
