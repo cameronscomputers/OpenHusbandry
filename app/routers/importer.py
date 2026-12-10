@@ -26,7 +26,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_writer
+from ..auth import FLASH_COOKIE, flash_redirect, get_all_keepers, get_flash, require_writer
 from ..config import get_settings
 from ..database import get_db
 from ..models import User
@@ -109,7 +109,7 @@ def export_data(
     db=Depends(get_db),
     data_type: str = Query("all", pattern="^(reptile|feeder|activity|all)$"),
     fmt: str = Query("csv", pattern="^(csv|zip)$"),
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
 ):
     """Scoped CSV (or ZIP bundle) export of what the viewer may see."""
     content, filename, media_type = csv_export.export_scoped_csv(db, user, data_type, fmt, all_keepers)

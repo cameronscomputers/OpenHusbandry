@@ -21,7 +21,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_writer
+from ..auth import FLASH_COOKIE, flash_redirect, get_all_keepers, get_flash, require_writer
 from .. import scheduler
 from ..config import get_settings
 from ..database import get_db
@@ -95,7 +95,7 @@ def bulk_page(
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
 ):
     reptiles = _active_reptiles(db, user, all_keepers)
     # Enclosures of the visible reptiles drive the filter dropdown.

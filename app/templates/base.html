@@ -22,20 +22,12 @@
         <span class="badge bg-stone-200 capitalize text-stone-700">{{ user.role }}</span>
         {% endif %}
         {% if user and can_all_keepers %}
-        {# Admin "All Keepers" toggle: flips the all_keepers query param on the
-           current page (per-request state, nothing stored). The local is named
-           cur_qs — never `q` — because a top-level {% set q %} here would shadow
-           the context `q` (search term) in every child template. #}
-        {% set cur_qs = request.url.query or '' %}
-        {% if all_keepers %}
-          {# Jinja2 has no `contains` test; loop to drop any all_keepers=* param. #}
-          {% set toggle_qs = [] %}
-          {% for part in cur_qs.split('&') %}{% if not part.startswith('all_keepers=') %}{% set _ = toggle_qs.append(part) %}{% endif %}{% endfor %}
-          {% set toggle_qs = toggle_qs | join('&') %}
-        {% else %}
-          {% set toggle_qs = (cur_qs ~ '&' if cur_qs else '') ~ 'all_keepers=1' %}
-        {% endif %}
-        <a href="{{ request.url.path }}{{ '?' ~ toggle_qs if toggle_qs else '' }}"
+        {# Admin "All Keepers" toggle: flips the server-side all_keepers cookie
+           and returns to this page, so the state survives filter clicks and
+           navigation between pages. The scoping helpers re-check the admin
+           role, so the cookie is inert on any other account. #}
+        {% set back = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+        <a href="/toggle-all-keepers?next={{ back | urlencode }}"
            class="badge cursor-pointer capitalize {{ 'bg-scale-600 text-white' if all_keepers else 'bg-stone-200 text-stone-600 hover:bg-stone-300' }}">
           All keepers: {{ 'on' if all_keepers else 'off' }}
         </a>
@@ -54,7 +46,7 @@
           <div class="relative" @click.outside="care = false" @keydown.escape="care = false">
             <button type="button" class="{{ 'nav-link-active' if care_active else 'nav-link' }}" @click="care = !care" :aria-expanded="care">
               Care
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="ml-1 inline h-4 w-4" :class="care and 'rotate-180'" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="ml-1 inline h-4 w-4" :class="care && 'rotate-180'" aria-hidden="true">
                 <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
               </svg>
             </button>
@@ -70,7 +62,7 @@
           <div class="relative" @click.outside="settings = false" @keydown.escape="settings = false">
             <button type="button" class="{{ 'nav-link-active' if settings_active else 'nav-link' }}" @click="settings = !settings" :aria-expanded="settings">
               Settings
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="ml-1 inline h-4 w-4" :class="settings and 'rotate-180'" aria-hidden="true">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="ml-1 inline h-4 w-4" :class="settings && 'rotate-180'" aria-hidden="true">
                 <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
               </svg>
             </button>
@@ -93,10 +85,10 @@
           </form>
         </nav>
         <button type="button" class="nav-link md:hidden" @click="mobile = !mobile" aria-label="Open menu" :aria-expanded="mobile">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" :class="mobile and 'hidden'" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" :class="mobile && 'hidden'" aria-hidden="true">
             <path fill-rule="evenodd" d="M2 4.75A.75.75 0 012.75 4h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 4.75zM2 10a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 10zm0 5.25a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 15.25z" clip-rule="evenodd"/>
           </svg>
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="hidden h-5 w-5" :class="mobile and 'block'" aria-hidden="true">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="hidden h-5 w-5" :class="mobile && 'block'" aria-hidden="true">
             <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"/>
           </svg>
         </button>

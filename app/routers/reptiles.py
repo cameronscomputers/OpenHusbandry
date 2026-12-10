@@ -19,6 +19,7 @@ from ..auth import (
     FLASH_COOKIE,
     VIEWER_READONLY,
     flash_redirect,
+    get_all_keepers,
     get_current_user,
     get_flash,
     require_writer,
@@ -185,7 +186,7 @@ def reptile_list(
     species: str = "",
     location: str = "",
     include_inactive: bool = False,
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
     ownership: str = "all",
 ):
     if user is None:

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from ..auth import (
     FLASH_COOKIE,
     flash_redirect,
+    get_all_keepers,
     get_current_user,
     get_flash,
     require_writer,
@@ -183,7 +184,7 @@ def feeding_new(
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
     reptile_id: int | None = Query(None),
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
 ):
     if user is None:
         return _login_redirect()
@@ -196,7 +197,7 @@ def feeding_feed_again(
     reptile_id: int,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
 ):
     """Prefill the feeding form from this reptile's most recent feeding."""
     if user is None:

@@ -17,6 +17,7 @@ from .models import User, utcnow
 
 COOKIE_NAME = "session"
 FLASH_COOKIE = "flash"
+ALL_KEEPERS_COOKIE = "all_keepers"
 SESSION_MAX_AGE = 60 * 60 * 24 * 14  # 14 days
 
 # Single source of the exact message shown when a viewer hits a write path
@@ -113,6 +114,17 @@ def get_current_user(
     if payload is None:
         return None
     return get_user(db, payload["uid"])
+
+
+def get_all_keepers(request: Request) -> bool:
+    """Admin-only "All Keepers" scope flag, persisted in a cookie.
+
+    Stored server-side (cookie) rather than in the URL so the toggle
+    survives filter clicks and navigation between pages. Only meaningful
+    for admins — the scoping helpers re-check ``user.role`` before
+    honouring it, so a stray cookie on a non-admin account is inert.
+    """
+    return request.cookies.get(ALL_KEEPERS_COOKIE) == "1"
 
 
 def require_admin(user: User | None = Depends(get_current_user)) -> User:

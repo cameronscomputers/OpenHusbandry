@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from ..auth import (
     FLASH_COOKIE,
     flash_redirect,
+    get_all_keepers,
     get_current_user,
     get_flash,
     require_writer,
@@ -208,7 +209,7 @@ def _apply_adjustment(
 def feeder_list(
     request: Request,
     location: str = "",
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
 ):
@@ -579,7 +580,7 @@ def shopping_list_page(
     request: Request,
     supplier: str = "",
     location: str = "",
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
 ):

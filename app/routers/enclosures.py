@@ -11,6 +11,7 @@ from ..auth import (
     FLASH_COOKIE,
     VIEWER_READONLY,
     flash_redirect,
+    get_all_keepers,
     get_current_user,
     get_flash,
 )
@@ -212,7 +213,7 @@ def _share_context(db: Session, user: User, enclosure: Enclosure) -> dict:
 def enclosure_list(
     request: Request,
     location: str = "",
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
 ):

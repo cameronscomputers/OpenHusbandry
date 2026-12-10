@@ -3,16 +3,19 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from .auth import (
+    ALL_KEEPERS_COOKIE,
     FLASH_COOKIE,
     Redirect,
+    SESSION_MAX_AGE,
     bootstrap_admin_session,
+    get_all_keepers,
     get_current_user,
     get_flash,
     sign_flash,
@@ -219,7 +222,7 @@ def home(
     request: Request,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
-    all_keepers: bool = False,
+    all_keepers: bool = Depends(get_all_keepers),
 ):
     if user is None:
         return home_redirect()
@@ -417,6 +420,40 @@ def home(
     )
     if request.cookies.get(FLASH_COOKIE):
         response.delete_cookie(FLASH_COOKIE)
+    return response
+
+
+@app.get("/toggle-all-keepers", include_in_schema=False)
+def toggle_all_keepers(
+    request: Request,
+    next_url: str = Query("/", alias="next"),
+    user: User | None = Depends(get_current_user),
+):
+    """Flip the admin "All Keepers" cookie and return to the originating page.
+
+    The flag lives in a cookie (not the URL) so it survives filter clicks
+    and navigation between pages. Only admins may set it, and the scoping
+    helpers re-check the role before honouring it.
+    """
+    if user is None:
+        return home_redirect()
+    if user.role != "admin":
+        return RedirectResponse("/", status_code=303)
+    # Only redirect within the app — never to an absolute or
+    # protocol-relative URL (open-redirect guard).
+    if not next_url.startswith("/") or next_url.startswith("//"):
+        next_url = "/"
+    response = RedirectResponse(next_url, status_code=303)
+    if request.cookies.get(ALL_KEEPERS_COOKIE) == "1":
+        response.delete_cookie(ALL_KEEPERS_COOKIE)
+    else:
+        response.set_cookie(
+            ALL_KEEPERS_COOKIE,
+            "1",
+            max_age=SESSION_MAX_AGE,
+            httponly=True,
+            samesite="lax",
+        )
     return response
 
 
