@@ -7,8 +7,10 @@
   <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
   <link rel="stylesheet" href="/static/css/app.css">
   <style>[x-cloak] { display: none !important; }</style>
-  <script src="/static/js/htmx.min.js" defer></script>
-  <script src="/static/js/alpine.min.js" defer></script>
+  {# data-cfasync="false": keep Cloudflare Rocket Loader from rewriting these —
+     it breaks Alpine.js initialization, which kills all interactive elements. #}
+  <script src="/static/js/htmx.min.js" defer data-cfasync="false"></script>
+  <script src="/static/js/alpine.min.js" defer data-cfasync="false"></script>
 </head>
 <body class="min-h-full">
   <div class="mx-auto flex min-h-full max-w-5xl flex-col px-4 py-4 sm:px-6">
