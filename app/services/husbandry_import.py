@@ -273,6 +273,7 @@ def commit(db: Session, feeders_text: str, animals_text: str, activity_text: str
             sex=a["sex"],
             hatch_date=a["hatch_date"],
             acquired_date=a["acquired_date"],
+            location=(a.get("location") or "").strip() or None,
             notes=a["notes"],
             status=a["status"],
             owner_id=user_id,

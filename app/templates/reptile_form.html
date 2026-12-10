@@ -52,6 +52,10 @@
           </select>
         </div>
         <div>
+          <label for="location" class="label">Location</label>
+          <input type="text" id="location" name="location" class="input" value="{{ reptile.location or '' if reptile else '' }}" placeholder="e.g. Vivarium room" autocomplete="off">
+        </div>
+        <div>
           <label for="status" class="label">Status</label>
           <select id="status" name="status" class="input">
             <option value="active" {% if reptile and reptile.status == 'active' %}selected{% endif %}>Active</option>
@@ -64,7 +68,7 @@
       <div>
         <label for="photo" class="label">Photo</label>
         <input type="file" id="photo" name="photo" accept="image/*" class="block w-full text-sm text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-scale-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-scale-700 hover:file:bg-scale-100">
-        <p class="mt-1 text-xs text-stone-500">JPEG, PNG, or similar — up to 10 MB. Larger images are downscaled.</p>
+        <p class="mt-1 text-xs text-stone-500">JPEG, PNG, or similar — up to 10 MB. Larger images are downscaled.{% if reptile %} Leave empty to keep the current photo.{% endif %}</p>
       </div>
 
       {% if reptile and reptile.photo_path %}

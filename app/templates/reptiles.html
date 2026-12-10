@@ -80,6 +80,10 @@
           {% endif %}
         </div>
         <p class="mt-0.5 truncate text-sm text-stone-500">{{ reptile.species }}{% if reptile.morph %} — {{ reptile.morph }}{% endif %}</p>
+        {% set card_location = reptile.location or (reptile.enclosure.location if reptile.enclosure else none) %}
+        {% if card_location %}
+        <p class="mt-0.5 truncate text-sm text-stone-500">📍 {{ card_location }}</p>
+        {% endif %}
       </div>
     </div>
     {% endfor %}

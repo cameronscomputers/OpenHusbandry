@@ -116,7 +116,7 @@ def bulk_page(
             "species": r.species,
             "enclosure_id": r.enclosure_id,
             "enclosure_name": r.enclosure.name if r.enclosure is not None else None,
-            "location": r.enclosure.location if r.enclosure is not None else None,
+            "location": r.location or (r.enclosure.location if r.enclosure is not None else None),
         }
         for r in reptiles
     ]

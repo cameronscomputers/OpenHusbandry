@@ -31,6 +31,7 @@ CREATE TABLE reptiles (
     hatch_date    TEXT,                          -- ISO date, nullable
     acquired_date TEXT,
     enclosure_id  INTEGER REFERENCES enclosures(id) ON DELETE SET NULL,
+    location      TEXT,                          -- free text, e.g. "Vivarium room"
     photo_path    TEXT,                          -- /data/photos/<uuid>.jpg
     status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','deceased')),
     notes         TEXT,

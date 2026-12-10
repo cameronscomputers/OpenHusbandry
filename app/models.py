@@ -106,6 +106,9 @@ class Reptile(Base):
     enclosure_id: Mapped[int | None] = mapped_column(
         INTEGER, ForeignKey("enclosures.id", ondelete="SET NULL"), nullable=True
     )
+    # Free-text where the animal lives (room, shelf, garage…). Independent of
+    # the enclosure's own location: useful for unhoused reptiles too.
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)
     owner_id: Mapped[int | None] = mapped_column(
         INTEGER, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

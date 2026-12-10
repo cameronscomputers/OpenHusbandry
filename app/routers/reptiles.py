@@ -194,14 +194,18 @@ def reptile_list(
     reptiles = db.scalars(
         _reptiles_query(q, species, include_inactive, scope, user, ownership)
     ).all()
-    # Enclosure locations of the visible reptiles drive the filter dropdown.
+    # Filter dropdown: free-text locations set directly on the visible
+    # reptiles, plus the enclosure locations they are housed in.
+    enclosures_by_id = {
+        e.id: e
+        for e in db.scalars(select(Enclosure).where(Enclosure.id.is_not(None))).all()
+    }
     locations = sorted(
-        {
-            enc.location
-            for enc in db.scalars(
-                select(Enclosure).where(Enclosure.id.is_not(None))
-            ).all()
-            if enc.location and any(r.enclosure_id == enc.id for r in reptiles)
+        {r.location for r in reptiles if r.location}
+        | {
+            e.location
+            for e in enclosures_by_id.values()
+            if e.location and any(r.enclosure_id == e.id for r in reptiles)
         }
     )
     if location:
@@ -211,8 +215,12 @@ def reptile_list(
                 select(Enclosure).where(Enclosure.location == location)
             ).all()
         }
+        # A reptile matches when its own location or its enclosure's location
+        # equals the filter. Unhoused reptiles only match on their own field.
         reptiles = [
-            r for r in reptiles if r.enclosure_id in loc_ids or r.enclosure_id is None
+            r
+            for r in reptiles
+            if r.location == location or (r.enclosure_id in loc_ids and r.enclosure_id is not None)
         ]
     # Species dropdown is driven strictly by the reptiles this user can see
     # (scope is None only for an admin viewing all keepers).
@@ -282,6 +290,7 @@ def reptile_create(
     hatch_date: str = Form(""),
     acquired_date: str = Form(""),
     enclosure_id: str = Form(""),
+    location: str = Form(""),
     status: str = Form("active"),
     notes: str = Form(""),
     photo: UploadFile | None = File(None),
@@ -311,6 +320,7 @@ def reptile_create(
         hatch_date=hatch_date or None,
         acquired_date=acquired_date or None,
         enclosure_id=enc_id,
+        location=location.strip() or None,
         owner_id=user.id,
         photo_path=photo_path,
         status=status,
@@ -431,6 +441,7 @@ def reptile_update(
     hatch_date: str = Form(""),
     acquired_date: str = Form(""),
     enclosure_id: str = Form(""),
+    location: str = Form(""),
     status: str = Form("active"),
     notes: str = Form(""),
     photo: UploadFile | None = File(None),
@@ -463,16 +474,24 @@ def reptile_update(
             reptile.status_date = None
             reptile.status_notes = None
 
-    # Photo handling: replace > keep > remove
+    # Photo handling: replace > keep > remove. Old photo files are only
+    # deleted after a successful commit, so a rollback (e.g. duplicate name)
+    # never leaves photo_path pointing at a file that no longer exists.
+    stale_photo = None
+    saved_photo = None
     if photo is not None:
         try:
             new_path = _save_photo(photo)
         except ValueError as exc:
             return flash_redirect(f"/reptiles/{reptile_id}/edit", str(exc))
-        _remove_photo_file(reptile.photo_path)
-        reptile.photo_path = new_path
+        if new_path is not None:
+            # _save_photo returns None for an empty/blank upload: that means
+            # "keep the current photo", not "delete it".
+            stale_photo = reptile.photo_path
+            saved_photo = new_path
+            reptile.photo_path = new_path
     elif remove_photo:
-        _remove_photo_file(reptile.photo_path)
+        stale_photo = reptile.photo_path
         reptile.photo_path = None
 
     reptile.name = name
@@ -482,15 +501,20 @@ def reptile_update(
     reptile.hatch_date = hatch_date or None
     reptile.acquired_date = acquired_date or None
     reptile.enclosure_id = int(enclosure_id) if enclosure_id.isdigit() else None
+    reptile.location = location.strip() or None
     reptile.status = status
     reptile.notes = notes.strip() or None
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
+        # Rollback restores the old photo_path in the DB; drop the newly
+        # saved file so it doesn't linger orphaned in /data/photos.
+        _remove_photo_file(saved_photo)
         return flash_redirect(
             f"/reptiles/{reptile_id}/edit", "A reptile with that name already exists."
         )
+    _remove_photo_file(stale_photo)
     return flash_redirect(f"/reptiles/{reptile_id}", f"Updated {name}.")
 
 

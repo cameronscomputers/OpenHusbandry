@@ -81,12 +81,16 @@ def _visible_rows(db, user, model, resource_type, all_keepers, query) -> list:
 def _reptile_csv(db, user, all_keepers: bool) -> str:
     rows = [
         [r.name, r.species, r.morph or "", r.sex or "",
-         _local_date(r.hatch_date), _local_date(r.acquired_date), r.status or "", r.notes or ""]
+         _local_date(r.hatch_date), _local_date(r.acquired_date), r.location or "",
+         r.status or "", r.notes or ""]
         for r in _visible_rows(db, user, Reptile, "reptile", all_keepers, select(Reptile).order_by(Reptile.name))
     ]
     # Custom/manual header set (not Husbandry.Pro's): the importer's alias
     # map accepts these names, so the export is directly re-importable.
-    return _to_csv(["animal name", "species", "morph", "sex", "hatch date", "acquired date", "status", "notes"], rows)
+    return _to_csv(
+        ["animal name", "species", "morph", "sex", "hatch date", "acquired date", "location", "status", "notes"],
+        rows,
+    )
 
 
 def _feeder_csv(db, user, all_keepers: bool) -> str:

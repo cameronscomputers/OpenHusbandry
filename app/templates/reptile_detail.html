@@ -50,9 +50,15 @@
       <div class="flex justify-between sm:col-span-2 sm:block">
         <dt class="text-stone-500">Enclosure</dt>
         <dd class="font-medium text-stone-900">
-          {% if reptile.enclosure %}<a href="/enclosures/{{ reptile.enclosure.id }}" class="text-scale-700 hover:text-scale-900">{{ reptile.enclosure.name }}</a>{% else %}Unhoused{% endif %}
+          {% if reptile.enclosure %}<a href="/enclosures/{{ reptile.enclosure.id }}" class="text-scale-700 hover:text-scale-900">{{ reptile.enclosure.name }}</a>{% if reptile.enclosure.location %} — {{ reptile.enclosure.location }}{% endif %}{% else %}Unhoused{% endif %}
         </dd>
       </div>
+      {% if reptile.location %}
+      <div class="flex justify-between sm:block">
+        <dt class="text-stone-500">Location</dt>
+        <dd class="font-medium text-stone-900">{{ reptile.location }}</dd>
+      </div>
+      {% endif %}
       {% if reptile.notes %}
       <div class="col-span-2 sm:col-span-3">
         <dt class="text-stone-500">Notes</dt>
