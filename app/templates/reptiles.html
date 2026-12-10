@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Reptiles · {{ settings.app_name }}{% endblock %}
 {% block content %}
-<div class="space-y-6">
+<div x-data="{ lightbox: null }" class="space-y-6">
   <div class="flex items-baseline justify-between">
     <h1 class="text-xl font-semibold text-stone-900">Reptiles</h1>
     {% if user.role != 'viewer' %}
@@ -63,13 +63,21 @@
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
     {% for reptile in reptiles %}
     <div class="card overflow-hidden">
+      {% if reptile.photo_path %}
+      {# Photo click opens the lightbox instead of navigating — the card body
+         and name link below still go to the detail page. #}
+      <button type="button"
+              data-photo="/photos/{{ reptile.photo_path }}" data-name="{{ reptile.name }}"
+              @click="lightbox = { src: $el.dataset.photo, name: $el.dataset.name }"
+              class="group block w-full" title="View larger photo"
+              aria-label="View larger photo of {{ reptile.name }}">
+        <img src="/photos/{{ reptile.photo_path }}" alt="{{ reptile.name }}" class="h-44 w-full object-cover transition group-hover:opacity-90">
+      </button>
+      {% else %}
       <a href="/reptiles/{{ reptile.id }}" class="block">
-        {% if reptile.photo_path %}
-        <img src="/photos/{{ reptile.photo_path }}" alt="{{ reptile.name }}" class="h-44 w-full object-cover">
-        {% else %}
         <div class="flex h-44 w-full items-center justify-center bg-stone-100 text-4xl text-stone-400">🦎</div>
-        {% endif %}
       </a>
+      {% endif %}
       <div class="p-4">
         <div class="flex items-center justify-between gap-2">
           <a href="/reptiles/{{ reptile.id }}" class="text-base font-semibold text-stone-900 hover:text-scale-700">{{ reptile.name }}</a>
@@ -98,5 +106,7 @@
     {% endif %}
   </div>
   {% endif %}
+
+  {% include "partials/photo_lightbox.html" %}
 </div>
 {% endblock %}

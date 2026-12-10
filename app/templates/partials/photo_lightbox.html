@@ -1,0 +1,21 @@
+{# Photo lightbox — full-size view of a reptile photo.
+
+   Include inside an element whose x-data scope exposes `lightbox`
+   ({ src, name } object, or null when closed). Set `lightbox` to open;
+   close via the X button, a backdrop click, or Escape. #}
+<div x-show="lightbox" x-cloak
+     class="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/85 p-4"
+     @click="lightbox = null"
+     @keydown.escape.window="lightbox = null"
+     role="dialog" aria-modal="true" aria-label="Photo viewer">
+  <div class="relative max-w-full" @click.stop>
+    <img :src="lightbox?.src" alt="" class="max-h-[85vh] w-auto max-w-full rounded-lg object-contain shadow-2xl">
+    <p x-show="lightbox?.name" x-text="lightbox?.name" class="mt-2 truncate text-center text-sm font-medium text-white"></p>
+    <button type="button" @click="lightbox = null" aria-label="Close"
+            class="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center rounded-full bg-white text-stone-600 shadow-lg transition hover:bg-stone-100 hover:text-stone-900">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
+        <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 001.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+      </svg>
+    </button>
+  </div>
+</div>

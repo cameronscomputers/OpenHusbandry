@@ -2,13 +2,27 @@
 {% from "partials/share_controls.html" import share_controls %}
 {% block title %}{{ reptile.name }} · {{ settings.app_name }}{% endblock %}
 {% block content %}
-<div x-data="{ tab: 'feedings' }" class="space-y-6">
+<div x-data="{ tab: 'feedings', lightbox: null }" class="space-y-6">
+  <div>
+    <a href="/reptiles" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 hover:text-scale-900">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
+        <path fill-rule="evenodd" d="M17 10a.75.75 0 0 1-.75.75H4.28l4.72 4.72a.75.75 0 1 1-1.06 1.06l-6-6a.75.75 0 0 1 0-1.06l6-6a.75.75 0 1 1 1.06 1.06L4.28 9.25h11.97A.75.75 0 0 1 17 10Z" clip-rule="evenodd" />
+      </svg>
+      All reptiles
+    </a>
+  </div>
   <div class="flex items-start justify-between gap-3">
     <div class="flex items-center gap-4">
       {% if reptile.photo_path %}
-      <img src="/photos/{{ reptile.photo_path }}" alt="{{ reptile.name }}" class="h-16 w-16 rounded-xl object-cover">
+      <button type="button"
+              data-photo="/photos/{{ reptile.photo_path }}" data-name="{{ reptile.name }}"
+              @click="lightbox = { src: $el.dataset.photo, name: $el.dataset.name }"
+              class="group shrink-0" title="View larger photo"
+              aria-label="View larger photo of {{ reptile.name }}">
+        <img src="/photos/{{ reptile.photo_path }}" alt="{{ reptile.name }}" class="h-16 w-16 rounded-xl object-cover transition group-hover:opacity-90">
+      </button>
       {% else %}
-      <div class="flex h-16 w-16 items-center justify-center rounded-xl bg-stone-100 text-2xl text-stone-400">🦎</div>
+      <div class="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-stone-100 text-2xl text-stone-400">🦎</div>
       {% endif %}
       <div>
         <div class="flex items-center gap-2">
@@ -546,5 +560,7 @@
     </div>
   </div>
   {% endif %}
+
+  {% include "partials/photo_lightbox.html" %}
 </div>
 {% endblock %}
