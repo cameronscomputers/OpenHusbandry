@@ -289,11 +289,11 @@ def feeder_list(
 ):
     if user is None:
         return _login_redirect()
-    q = select(FeederItem)
+    stmt = select(FeederItem)
     scope = scoped_filter(FeederItem, user, db, "feeder", all_keepers)
     if scope is not None:
-        q = q.where(scope)
-    items = db.scalars(q.order_by(FeederItem.name)).all()
+        stmt = stmt.where(scope)
+    items = db.scalars(stmt.order_by(FeederItem.name)).all()
     all_locations = sorted({i.storage_location for i in items if i.storage_location})
     # Categories present on feeders this user can see (incl. archived, so the
     # filter bar doesn't reshuffle when toggling the archive view).
