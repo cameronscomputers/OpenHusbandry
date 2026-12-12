@@ -8,6 +8,8 @@ The deployment is a git checkout rebuilt with ``docker compose up -d --build``
   handling, result cached in memory for the session),
 * writes a request file (``<data_dir>/.update-requested``) that a host-side
   watcher picks up to run the actual ``git pull && rebuild``,
+* toggles automatic updates via ``<data_dir>/.update-config`` — the watcher
+  reads it and installs new releases on its own periodic GitHub checks,
 * exposes a small JSON status endpoint that polls ``<data_dir>/update.log``
   (written by that watcher) so the page can follow progress.
 
@@ -21,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse
 
 from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
@@ -107,6 +109,19 @@ def _update_log_path(settings) -> Path:
     return Path(settings.data_dir) / "update.log"
 
 
+def _update_config_path(settings) -> Path:
+    """File bridge for the host-side watcher: {"auto_update": true|false}."""
+    return Path(settings.data_dir) / ".update-config"
+
+
+def _read_auto_update(settings) -> bool:
+    try:
+        data = json.loads(_update_config_path(settings).read_text())
+        return bool(data.get("auto_update"))
+    except (OSError, ValueError):
+        return False
+
+
 @router.get("/settings")
 def settings_page(request: Request, user: User = Depends(require_admin)):
     """Admin Settings → System page: version info + the update card."""
@@ -135,6 +150,7 @@ def settings_page(request: Request, user: User = Depends(require_admin)):
             ),
             "update_available": update_available,
             "update_requested": _update_requested_path(settings).exists(),
+            "auto_update": _read_auto_update(settings),
         },
     )
     if request.cookies.get(FLASH_COOKIE):
@@ -181,6 +197,33 @@ def update_trigger(request: Request, user: User = Depends(require_admin)):
         "Update requested. The host will pull and rebuild shortly — "
         "this page will reload once the app is back.",
     )
+
+
+@router.post("/settings/update/auto")
+def update_auto(
+    request: Request,
+    auto_update: str = Form("0"),
+    user: User = Depends(require_admin),
+):
+    """Toggle automatic updates (the host watcher checks GitHub periodically).
+
+    The setting is written to ``<data_dir>/.update-config`` — the same file
+    bridge the watcher uses — so it takes effect without an app restart.
+    """
+    settings = get_settings()
+    enabled = auto_update == "1"
+    payload = json.dumps({"auto_update": enabled}, indent=2)
+    try:
+        _update_config_path(settings).write_text(payload)
+    except OSError as exc:
+        return flash_redirect("/settings", f"Could not save auto-update setting: {exc}")
+    if enabled:
+        return flash_redirect(
+            "/settings",
+            "Automatic updates enabled — the host will check for new "
+            "releases periodically and install them automatically.",
+        )
+    return flash_redirect("/settings", "Automatic updates disabled.")
 
 
 @router.get("/settings/update/status")
