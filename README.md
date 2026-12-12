@@ -28,9 +28,12 @@ cp .env.example .env        # optional — or edit docker-compose.yml directly
 #   ADMIN_EMAIL / ADMIN_PASSWORD  (first-boot admin only)
 #   SECRET_KEY                    (openssl rand -hex 32)
 podman compose up -d --build   # or: docker compose up -d --build
+./scripts/install-updater.sh   # optional — enables "Update now" + auto-updates
 ```
 
 Open http://localhost:8085 and log in with the admin credentials. The admin account is created **only on the very first boot** (empty database) and afterwards the env vars are ignored — create other accounts under Settings → Users.
+
+The updater step is optional but recommended: it lets you update from **Settings → System** and — once you flip the *Automatic updates* toggle there — install new releases hands-off. It's a single systemd user service with no configuration; see [Auto-update](#auto-update-host-watcher) for the details.
 
 > **Podman note:** `podman compose up --build` builds the image but does *not* recreate an already-running container — it will keep serving the old image. After a rebuild, run `podman compose down && podman compose up -d` (or add `--force-recreate`).
 
@@ -55,6 +58,27 @@ Passwords are hashed with argon2id. Sessions are signed cookies (no JWT).
 - **Non-root** — the app runs as the unprivileged `keeper` user (uid 10001) inside the image.
 - **Health check** — `GET /healthz` (wired into the compose healthcheck) returns 200 when the app is up.
 - **Reverse proxy** — point nginx/Caddy at the container port. The app itself is plain HTTP; put TLS in front. Set `X-Forwarded-For` if you need per-IP login throttling behind the proxy.
+
+## Auto-update (host watcher)
+
+Updates are performed by a small **host-side watcher** (`scripts/host-updater.sh`) that runs *outside* the app container, so an update can restart the container without the watcher killing itself mid-update. It handles two flows:
+
+- **Manual** — Settings → System → **Update now** writes `data/.update-requested`; the watcher picks it up, runs `git pull` + `podman compose down && up -d --build`, and the app comes back on the new version. Progress is tailed live in the Settings page.
+- **Automatic** — with **Settings → System → Automatic updates** enabled, the watcher also checks GitHub Releases every 6h and installs a newer version on its own. The setting is stored in `data/.update-config`; **if that file is missing, auto-update is off** (fail safe) and only manual "Update now" works.
+
+### Installing the watcher
+
+```sh
+./scripts/install-updater.sh
+```
+
+This installs `openhusbandry-updater.service` as a **systemd user service** and enables lingering, so it keeps running after you log out. It auto-detects everything — no configuration needed:
+
+- **Repo location** is derived from the script's own path (no hardcoded `/opt/...`).
+- **Runtime** is detected: podman is preferred, docker is the fallback. File writes into `data/` (which is owned by the container runtime, not your host user) go through `podman unshare` or a throwaway alpine container accordingly.
+- The unit uses `KillMode=mixed`, so restarting the watcher never takes down the app container's port forwarding.
+
+Logs go to `data/update.log` (viewable in Settings → System) and `journalctl --user -u openhusbandry-updater.service`.
 
 ## Backups
 
