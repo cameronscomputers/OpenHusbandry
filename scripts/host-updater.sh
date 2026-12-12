@@ -18,7 +18,8 @@
 #   - docker: file I/O in ./data goes through a throwaway alpine container
 #     (container files are owned by UID 10001, not the host user).
 #
-# Install as a systemd user service: ./scripts/install-updater.sh
+# Install as a background service (systemd user service, OpenRC service on
+# Alpine, or a nohup fallback where neither exists): ./scripts/install-updater.sh
 set -u
 
 REPO_DIR="${OPENHUSBANDRY_REPO:-}"

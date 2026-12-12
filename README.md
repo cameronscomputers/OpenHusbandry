@@ -33,7 +33,7 @@ podman compose up -d --build   # or: docker compose up -d --build
 
 Open http://localhost:8085 and log in with the admin credentials. The admin account is created **only on the very first boot** (empty database) and afterwards the env vars are ignored — create other accounts under Settings → Users.
 
-The updater step is optional but recommended: it lets you update from **Settings → System** and — once you flip the *Automatic updates* toggle there — install new releases hands-off. It's a single systemd user service with no configuration; it detects your container runtime (podman or docker) automatically, so the same script works on either. See [Auto-update](#auto-update-host-watcher) for the details.
+The updater step is optional but recommended: it lets you update from **Settings → System** and — once you flip the *Automatic updates* toggle there — install new releases hands-off. The installer adapts to your host's init system (systemd user service, OpenRC service on Alpine, or a plain background process where neither exists) and detects your container runtime (podman or docker) automatically, so the same script works everywhere. See [Auto-update](#auto-update-host-watcher) for the details.
 
 > **Podman note:** `podman compose up --build` builds the image but does *not* recreate an already-running container — it will keep serving the old image. After a rebuild, run `podman compose down && podman compose up -d` (or add `--force-recreate`).
 
@@ -72,13 +72,19 @@ Updates are performed by a small **host-side watcher** (`scripts/host-updater.sh
 ./scripts/install-updater.sh
 ```
 
-This installs `openhusbandry-updater.service` as a **systemd user service** and enables lingering, so it keeps running after you log out. It auto-detects everything — no configuration needed:
+The installer detects the host's init system and picks the matching mechanism — no configuration needed:
+
+- **systemd hosts** — installs `openhusbandry-updater.service` as a **systemd user service** and enables lingering, so it keeps running after you log out.
+- **OpenRC hosts (Alpine)** — installs `/etc/init.d/openhusbandry-updater` as a system service (installed via `sudo`/root, runs as your user), adds it to the `default` runlevel, and starts it right away. Manage it with `rc-service openhusbandry-updater {start|stop|status|restart}`.
+- **Neither present** — falls back to a `nohup` background process for the current session, with a warning that it won't survive a reboot.
+
+Everything else is auto-detected:
 
 - **Repo location** is derived from the script's own path (no hardcoded `/opt/...`).
 - **Runtime** is detected at startup — podman is preferred, docker is the fallback — and every compose/file operation adjusts accordingly. File writes into `data/` (which is owned by the container runtime, not your host user) go through `podman unshare` on podman hosts, or a throwaway alpine container on docker hosts.
-- The unit uses `KillMode=mixed`, so restarting the watcher never takes down the app container's port forwarding.
+- On systemd, the unit uses `KillMode=mixed`, so restarting the watcher never takes down the app container's port forwarding.
 
-Logs go to `data/update.log` (viewable in Settings → System) and `journalctl --user -u openhusbandry-updater.service`.
+Logs go to `data/update.log` (viewable in Settings → System). Service-level output goes to `journalctl --user -u openhusbandry-updater.service` on systemd hosts, or `/var/log/openhusbandry-updater.log` on OpenRC hosts.
 
 ## Backups
 
