@@ -289,9 +289,13 @@ def _size_options(
     db: Session, user: User | None = None, all_keepers: bool = False
 ) -> list[tuple[int, str]]:
     """Feeder-size choices, limited to feeders the user owns or has an
-    ``edit`` share on (``user=None`` = unscoped, e.g. read-only contexts)."""
-    query = select(FeederSize).order_by(
-        FeederSize.feeder_item_id, FeederSize.sort_order, FeederSize.name
+    ``edit`` share on (``user=None`` = unscoped, e.g. read-only contexts).
+    Archived feeders are excluded — they're out of active rotation."""
+    query = (
+        select(FeederSize)
+        .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
+        .where(FeederItem.is_archived.is_(False))
+        .order_by(FeederSize.feeder_item_id, FeederSize.sort_order, FeederSize.name)
     )
     if user is not None:
         feeder_scope = scoped_edit_filter(FeederItem, user, db, "feeder", all_keepers)
@@ -647,27 +651,30 @@ def schedule_done(
         # Enclosure target: no single reptile to log a Feeding against.
         if schedule.feeder_size_id is not None:
             size = schedule.feeder_size
-            stock = size.stock
-            if stock is None:
-                stock = FeederStock(feeder_size_id=size.id)
-                db.add(stock)
-            if stock.quantity < 1:
-                db.rollback()
-                return flash_redirect(
-                    "/schedules",
-                    f"Out of stock for {size.item.name} — {size.name}; restock first.",
+            # Untracked consumables and archived feeders have no live stock to
+            # deduct — record the cycle without touching the ledger.
+            if size is not None and size.item.track_inventory and not size.item.is_archived:
+                stock = size.stock
+                if stock is None:
+                    stock = FeederStock(feeder_size_id=size.id)
+                    db.add(stock)
+                if stock.quantity < 1:
+                    db.rollback()
+                    return flash_redirect(
+                        "/schedules",
+                        f"Out of stock for {size.item.name} — {size.name}; restock first.",
+                    )
+                stock.quantity -= 1
+                stock.updated_at = now
+                db.add(
+                    StockMovement(
+                        feeder_size_id=size.id,
+                        delta=-1,
+                        reason="feeding",
+                        feeding_id=None,
+                        user_id=user.id,
+                    )
                 )
-            stock.quantity -= 1
-            stock.updated_at = now
-            db.add(
-                StockMovement(
-                    feeder_size_id=size.id,
-                    delta=-1,
-                    reason="feeding",
-                    feeding_id=None,
-                    user_id=user.id,
-                )
-            )
         message = "Enclosure feeding cycle recorded (no reptile feeding entry)."
     else:
         event_type = KIND_EVENT_TYPE[schedule.kind]
@@ -771,12 +778,15 @@ def schedule_done_feeding(
     size_id = int(feeder_size_id) if feeder_size_id.strip() else None
     if size_id is not None:
         size = db.get(FeederSize, size_id)
-        if size is None:
+        if size is None or size.item is None or not size.item.is_active or size.item.is_archived:
             return flash_redirect("/schedules", "Feeder size not found.")
 
     # Explicit checkbox wins: present with a truthy value → deduct; absent → no.
     should_deduct = deduct_stock.strip().lower() in ("on", "1", "true", "yes")
     if should_deduct and size is None:
+        should_deduct = False
+    # Untracked consumables have no stock count to deduct — ignore the flag.
+    if should_deduct and size is not None and not size.item.track_inventory:
         should_deduct = False
 
     now = utcnow()

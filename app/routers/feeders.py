@@ -28,6 +28,7 @@ from ..models import (
     FeederItem,
     FeederSize,
     FeederStock,
+    Feeding,
     HASettings,
     ResourceShare,
     ShoppingListItem,
@@ -43,9 +44,29 @@ from ..jinja import templates  # shared env — see app/jinja.py
 
 router = APIRouter()
 
-CATEGORIES = ["rodent", "roach", "insect", "worm", "other"]
+# Standard presets offered in the create/edit forms — free text is still
+# allowed (the form uses a ``datalist``), and legacy values like "rodent"
+# stay valid since the CHECK constraint was dropped in 0017.
+CATEGORIES = [
+    "Mouse",
+    "Rat",
+    "Roach",
+    "Cricket",
+    "Worm",
+    "Quail",
+    "Chick",
+    "Powdered Diet",
+    "Supplement",
+    "Other",
+]
 ADJUST_KINDS = ["restock", "waste", "correction"]
 ADJUST_LABELS = {"restock": "restocked", "waste": "discarded", "correction": "correction"}
+
+
+def _normalize_category(raw: str) -> str:
+    """Trim custom category text; fall back to "Other" when blank. Any
+    non-blank value is kept as-is (presets are only suggestions)."""
+    return (raw or "").strip() or "Other"
 
 
 def _login_redirect() -> RedirectResponse:
@@ -63,7 +84,7 @@ def _render(request: Request, template: str, context: dict):
 
 def _get_size_or_none(db: Session, size_id: int) -> FeederSize | None:
     size = db.get(FeederSize, size_id)
-    if size is None or size.item is None or not size.item.is_active:
+    if size is None or size.item is None or not size.item.is_active or size.item.is_archived:
         return None
     return size
 
@@ -232,6 +253,8 @@ def _apply_adjustment(
 def feeder_list(
     request: Request,
     location: str = "",
+    category: str = "",
+    show_archived: bool = False,
     all_keepers: bool = Depends(get_all_keepers),
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
@@ -244,8 +267,19 @@ def feeder_list(
         q = q.where(scope)
     items = db.scalars(q.order_by(FeederItem.name)).all()
     all_locations = sorted({i.storage_location for i in items if i.storage_location})
+    # Categories present on feeders this user can see (incl. archived, so the
+    # filter bar doesn't reshuffle when toggling the archive view).
+    active_categories = sorted({i.category for i in items if i.category}, key=str.lower)
+    has_archived = any(i.is_archived for i in items)
+    if not show_archived:
+        items = [i for i in items if not i.is_archived]
     if location:
         items = [i for i in items if i.storage_location == location]
+    if category:
+        items = [i for i in items if i.category == category]
+    # Group headings come from the categories actually on this page — custom
+    # text categories wouldn't be in CATEGORIES.
+    page_categories = sorted({i.category for i in items}, key=str.lower)
     size_ids = [size.id for item in items for size in item.sizes]
     # Pre-format last-restocked timestamps (UTC → viewer tz) router-side so the
     # template can render them as-is.
@@ -273,6 +307,11 @@ def feeder_list(
             "settings": get_settings(),
             "items": items,
             "categories": CATEGORIES,
+            "page_categories": page_categories,
+            "active_categories": active_categories,
+            "category": category,
+            "show_archived": show_archived,
+            "has_archived": has_archived,
             "adjust_kinds": ADJUST_KINDS,
             "adjust_labels": ADJUST_LABELS,
             "recent_movements": recent_movements,
@@ -294,19 +333,19 @@ def feeder_create(
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
     name: str = Form(""),
-    category: str = Form("other"),
+    category: str = Form("Other"),
     storage_location: str = Form(""),
+    track_inventory: bool = Form(True),
 ):
     name = name.strip()
     if not name:
         return flash_redirect("/feeders", "Feeder name is required.")
-    if category not in CATEGORIES:
-        category = "other"
     db.add(
         FeederItem(
             name=name,
-            category=category,
+            category=_normalize_category(category),
             storage_location=storage_location.strip() or None,
+            track_inventory=track_inventory,
             owner_id=user.id,
         )
     )
@@ -319,32 +358,59 @@ def feeder_create(
 
 
 @router.post("/feeders/{item_id}")
+@router.post("/feeders/{item_id}/edit")
 def feeder_update(
     item_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
     name: str = Form(""),
-    category: str = Form("other"),
+    category: str = Form("Other"),
     is_active: bool = Form(True),
     storage_location: str = Form(""),
+    track_inventory: bool = Form(True),
+    low_stock_threshold: str = Form(""),
+    supplier: str = Form(""),
 ):
+    """Edit a feeder's item-level fields plus its first size's threshold and
+    supplier. Stock quantities and historical ``stock_movements`` are never
+    touched here — only the threshold/target metadata. ``low_stock_threshold``
+    and ``supplier`` apply to the item's first size (by sort order); blank
+    threshold keeps the current value."""
     item = db.get(FeederItem, item_id)
     if item is None or not can_edit(db, user, item):
         return flash_redirect("/feeders", "Feeder not found.")
     name = name.strip()
     if not name:
         return flash_redirect("/feeders", "Feeder name is required.")
-    if category not in CATEGORIES:
-        category = "other"
     item.name = name
-    item.category = category
+    item.category = _normalize_category(category)
     item.is_active = is_active
     item.storage_location = storage_location.strip() or None
+    item.track_inventory = track_inventory
+    sizes = sorted(item.sizes, key=lambda s: (s.sort_order, s.name))
+    target_size = sizes[0] if sizes else None
+    changed_sizes: list[FeederSize] = []
+    if target_size is not None:
+        if low_stock_threshold.strip():
+            try:
+                threshold = max(0, int(low_stock_threshold))
+            except ValueError:
+                return flash_redirect("/feeders", "Low-stock threshold must be a whole number.")
+            if target_size.stock is not None and target_size.stock.low_stock_at != threshold:
+                target_size.stock.low_stock_at = threshold
+                changed_sizes.append(target_size)
+        if supplier.strip():
+            target_size.supplier = supplier.strip()
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         return flash_redirect("/feeders", f"A feeder named {name} already exists.")
+    for size in changed_sizes:
+        _sync_low_stock_alert(db, size)
+    if changed_sizes:
+        db.commit()
     return flash_redirect("/feeders", f"Updated feeder {name}.")
 
 
@@ -354,7 +420,10 @@ def feeder_delete(
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
 ):
-    """Hard delete: removes the item, its sizes, stock, and ledger rows.
+    """Hard delete: removes the item, its sizes, stock, ledger rows, and its
+    ``resource_shares``. Historical feeding logs are kept — their
+    ``feeder_size_id`` is detached (set to NULL) first so the history
+    survives without a linked feeder item.
 
     Gated to owners and admins: other keepers can't delete someone else's
     feeder, and viewers are read-only.
@@ -363,12 +432,68 @@ def feeder_delete(
     if item is None or (item.owner_id != user.id and user.role != "admin"):
         return flash_redirect("/feeders", "Feeder not found.")
     name = item.name
-    # Collect size ids before the cascade removes them, then resolve any
-    # open low-stock alerts they own (alerts are not cascaded).
-    _clear_size_alerts(db, [size.id for size in item.sizes])
+    size_ids = [size.id for size in item.sizes]
+    # Detach historical feeding logs so they survive the cascade.
+    for feeding in db.scalars(
+        select(Feeding).where(Feeding.feeder_size_id.in_(size_ids))
+    ):
+        feeding.feeder_size_id = None
+    # Resolve any open low-stock alerts the sizes own (alerts are not cascaded).
+    _clear_size_alerts(db, size_ids)
+    # Remove share rows explicitly (the FK has no cascade).
+    for share in db.scalars(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "feeder",
+            ResourceShare.resource_id == item.id,
+        )
+    ):
+        db.delete(share)
     db.delete(item)  # cascades to sizes, stock rows, and ledger rows
     db.commit()
     return flash_redirect("/feeders", f"Deleted feeder {name}.")
+
+
+@router.post("/feeders/{item_id}/archive")
+def feeder_archive(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """Toggle a feeder's archived state.
+
+    Archived feeders are hidden from the default list, the feeding/schedule
+    dropdowns, and the shopping list; their open low-stock alerts are
+    resolved so they don't linger. Owners and admins only.
+    """
+    item = db.get(FeederItem, item_id)
+    if item is None or (item.owner_id != user.id and user.role != "admin"):
+        return flash_redirect("/feeders", "Feeder not found.")
+    item.is_archived = not item.is_archived
+    if item.is_archived:
+        _clear_size_alerts(db, [size.id for size in item.sizes])
+    db.commit()
+    action = "Archived" if item.is_archived else "Unarchived"
+    return flash_redirect("/feeders", f"{action} {item.name}.")
+
+
+@router.post("/feeders/{item_id}/restock-flag")
+def feeder_restock_flag(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """Toggle the "flag for restock" marker.
+
+    Untracked consumables (powdered diets, supplements) have no stock count;
+    flagging one puts it on the shopping list until the flag is cleared.
+    """
+    item = db.get(FeederItem, item_id)
+    if item is None or not can_edit(db, user, item):
+        return flash_redirect("/feeders", "Feeder not found.")
+    item.needs_restock = not item.needs_restock
+    db.commit()
+    state = "flagged for restock" if item.needs_restock else "no longer flagged"
+    return flash_redirect("/feeders", f"{item.name} is {state}.")
 
 
 # ---------- Size CRUD ----------
@@ -513,7 +638,32 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
     if scope is not None:
         q = q.where(scope)
     for item in db.scalars(q.order_by(FeederItem.name)).all():
-        if not item.is_active:
+        if not item.is_active or item.is_archived:
+            continue
+        if not item.track_inventory:
+            # Untracked consumables (powdered diets, supplements) have no
+            # stock count — they only surface while flagged for restock, and
+            # as one item-level entry (no per-size stock to track).
+            if not item.needs_restock:
+                continue
+            sizes = sorted(item.sizes, key=lambda s: (s.sort_order, s.name))
+            entries.append(
+                {
+                    "kind": "auto",
+                    "untracked": True,
+                    "id": None,
+                    "item_id": item.id,
+                    "name": item.name,
+                    "qty": None,
+                    "order_qty": 1,
+                    "qty_pinned": False,
+                    "threshold": None,
+                    "supplier": sizes[0].supplier if sizes else None,
+                    "location": item.storage_location,
+                    "can_edit": can_edit(db, user, item),
+                    "last_restocked": None,
+                }
+            )
             continue
         for size in item.sizes:
             stock = size.stock
@@ -523,7 +673,9 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
             entries.append(
                 {
                     "kind": "auto",
+                    "untracked": False,
                     "id": size.id,
+                    "item_id": item.id,
                     "name": f"{item.name} — {size.name}",
                     "qty": stock.quantity,
                     "order_qty": _order_qty(stock, override),
@@ -541,14 +693,19 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
         .order_by(ShoppingListItem.created_at.desc(), ShoppingListItem.id)
     ).all():
         size = entry.feeder_size
-        if size is not None and size.item is not None and size.item.is_active:
+        if size is not None and size.item is not None and size.item.is_active and not size.item.is_archived:
             name = f"{size.item.name} — {size.name}"
             linked = True
             supplier = size.supplier or entry.supplier
             location = size.item.storage_location
             editable = can_edit(db, user, size.item)
         else:
-            name = entry.custom_name or "Unknown item"
+            if size is not None and size.item is not None:
+                # Linked feeder was archived or deactivated — keep the label,
+                # but treat the entry as a plain manual item.
+                name = f"{size.item.name} — {size.name}"
+            else:
+                name = entry.custom_name or "Unknown item"
             linked = False
             supplier = entry.supplier
             location = None
@@ -626,7 +783,7 @@ def shopping_list_page(
     scope = scoped_filter(FeederItem, user, db, "feeder", all_keepers)
     if scope is not None:
         size_q = size_q.where(scope)
-    size_q = size_q.where(FeederItem.is_active.is_(True))
+    size_q = size_q.where(FeederItem.is_active.is_(True), FeederItem.is_archived.is_(False))
     sizes = [
         {"id": size.id, "label": f"{size.item.name} — {size.name}"}
         for size in db.scalars(size_q.order_by(FeederItem.name, FeederSize.name)).all()
@@ -677,6 +834,7 @@ def shopping_item_add(
             size is None
             or size.item is None
             or not size.item.is_active
+            or size.item.is_archived
             or not can_view(db, user, size.item)
         ):
             return flash_redirect("/feeders/shopping-list", "That feeder size is not available.")

@@ -162,12 +162,17 @@ class FeederItem(Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("1")
     )
+    is_archived: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("0"), nullable=False
+    )
+    track_inventory: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("1"), nullable=False
+    )
+    needs_restock: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("0"), nullable=False
+    )
     created_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
-    )
-
-    __table_args__ = (
-        CheckConstraint("category IN ('rodent','roach','insect','worm','other')"),
     )
 
     owner: Mapped["User | None"] = relationship()

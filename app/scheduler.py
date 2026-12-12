@@ -42,6 +42,8 @@ from .ha import HAError, InvalidToken, decrypt_token, ha_history_period, ha_noti
 from .models import (
     Alert,
     Enclosure,
+    FeederItem,
+    FeederSize,
     FeederStock,
     HAEntityMapping,
     HACache,
@@ -142,9 +144,18 @@ def _overdue_schedules(db: Session) -> list[Schedule]:
 
 
 def _low_stock(db: Session) -> list[FeederStock]:
+    """Low-stock rows for tracked feeders only — archived feeders are out of
+    rotation, and untracked consumables have no stock to track."""
     return list(
         db.scalars(
-            select(FeederStock).where(FeederStock.quantity <= FeederStock.low_stock_at)
+            select(FeederStock)
+            .join(FeederSize, FeederStock.feeder_size_id == FeederSize.id)
+            .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
+            .where(
+                FeederStock.quantity <= FeederStock.low_stock_at,
+                FeederItem.is_archived.is_(False),
+                FeederItem.track_inventory.is_(True),
+            )
         ).all()
     )
 

@@ -24,7 +24,8 @@
     {% endif %}
   </div>
   {% else %}
-  <form method="post" action="/feedings" class="card space-y-5 p-5">
+  <form method="post" action="/feedings" class="card space-y-5 p-5"
+        x-data="{ sizeId: '{{ sel_size or 0 }}', untracked: {{ untracked_size_ids_json }} }">
     <div>
       <label for="feeding-reptile" class="label">Reptile</label>
       <select id="feeding-reptile" name="reptile_id" class="input" required>
@@ -37,7 +38,8 @@
 
     <div>
       <label for="feeding-size" class="label">Feeder</label>
-      <select id="feeding-size" name="feeder_size_id" class="input" required>
+      <select id="feeding-size" name="feeder_size_id" class="input" required
+              @change="sizeId = Number($event.target.value)">
         <option value="" disabled {% if not sel_size %}selected{% endif %}>Choose a feeder size…</option>
         {% for sid, slabel in sizes %}
         <option value="{{ sid }}" {% if sid == sel_size %}selected{% endif %}>{{ slabel }}</option>
@@ -74,11 +76,15 @@
         <input type="checkbox" name="assisted" value="on" {% if sel_assisted %}checked{% endif %}>
         Assisted feed
       </label>
-      <label class="flex items-center gap-2 text-sm text-stone-700">
+      <label class="flex items-center gap-2 text-sm text-stone-700"
+             x-show="!untracked.includes(sizeId)">
         <input type="hidden" name="deduct_stock" value="off">
         <input type="checkbox" name="deduct_stock" value="on" checked>
         Deduct from feeder stock
       </label>
+      <span class="text-sm text-stone-400" x-show="untracked.includes(sizeId)" x-cloak>
+        Untracked consumable — no stock to deduct.
+      </span>
     </div>
 
     <div>

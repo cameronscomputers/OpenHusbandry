@@ -359,7 +359,11 @@ def home(
         select(FeederItem.name, FeederSize.name, FeederStock.quantity, FeederStock.low_stock_at)
         .join(FeederSize, FeederSize.feeder_item_id == FeederItem.id)
         .join(FeederStock, FeederStock.feeder_size_id == FeederSize.id)
-        .where(FeederStock.quantity <= FeederStock.low_stock_at)
+        .where(
+            FeederStock.quantity <= FeederStock.low_stock_at,
+            FeederItem.is_archived.is_(False),
+            FeederItem.track_inventory.is_(True),
+        )
         .order_by(FeederItem.name, FeederSize.name)
     )
     if feeder_ids is not None:

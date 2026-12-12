@@ -14,9 +14,10 @@
     </div>
   </div>
 
-  {% if all_locations %}
+  {% if all_locations or active_categories %}
   <div class="card p-4">
     <form method="get" action="/feeders" class="flex flex-col gap-3 sm:flex-row sm:items-end">
+      {% if all_locations %}
       <div>
         <label for="location" class="label">Location</label>
         <select id="location" name="location" class="input">
@@ -26,16 +27,40 @@
           {% endfor %}
         </select>
       </div>
+      {% endif %}
+      {% if active_categories %}
+      <div>
+        <label for="category" class="label">Category</label>
+        <select id="category" name="category" class="input">
+          <option value="">All categories</option>
+          {% for c in active_categories %}
+          <option value="{{ c }}" {% if c == category %}selected{% endif %}>{{ c }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endif %}
       <button type="submit" class="btn-secondary">Filter</button>
-      {% if location %}
+      {% if location or category %}
       <a href="/feeders" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
       {% endif %}
     </form>
   </div>
   {% endif %}
 
+  {% if has_archived %}
+  <div class="flex items-center gap-3 px-1">
+    <a href="/feeders?{{ {'location': location, 'category': category, 'show_archived': '0' if show_archived else '1'} | urlencode }}"
+       class="text-sm font-medium text-scale-700 hover:text-scale-900"
+       x-text="'{{ 'Hide archived' if show_archived else 'Show archived' }}'">{{ 'Hide archived' if show_archived else 'Show archived' }}</a>
+    {% if show_archived %}
+    <span class="text-xs text-stone-400">Archived feeders are hidden from feeding and shopping lists.</span>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if user.role != 'viewer' %}
   <template x-if="showNew">
-    <div class="card p-4">
+    <div class="card p-4" x-data="{ track: true }">
       <form method="post" action="/feeders" class="flex flex-col gap-3 sm:flex-row sm:items-end">
         <div class="flex-1">
           <label for="new-feeder-name" class="label">Name</label>
@@ -43,20 +68,31 @@
         </div>
         <div>
           <label for="new-feeder-category" class="label">Category</label>
-          <select id="new-feeder-category" name="category" class="input">
+          <input type="text" id="new-feeder-category" name="category" class="input" list="feeder-category-presets"
+                 placeholder="Other" autocomplete="off">
+          <datalist id="feeder-category-presets">
             {% for c in categories %}
-            <option value="{{ c }}" {% if c == 'other' %}selected{% endif %}>{{ c | capitalize }}</option>
+            <option value="{{ c }}"></option>
             {% endfor %}
-          </select>
+          </datalist>
         </div>
         <div class="flex-1">
           <label for="new-feeder-location" class="label">Storage location</label>
           <input type="text" id="new-feeder-location" name="storage_location" class="input" placeholder="e.g. Fridge, Basement" autocomplete="off">
         </div>
+        <label class="flex items-center gap-2 pb-2 text-sm text-stone-700">
+          <input type="hidden" name="track_inventory" value="off">
+          <input type="checkbox" name="track_inventory" value="on" checked @change="track = $event.target.checked">
+          Track stock quantity
+        </label>
         <button type="submit" class="btn-primary">Create</button>
       </form>
+      <p class="mt-2 text-xs text-stone-400" x-show="!track" x-cloak>
+        Untracked consumables (powdered diets, supplements) have no stock count — flag them for restock from the shopping list instead.
+      </p>
     </div>
   </template>
+  {% endif %}
 
   {% if not items %}
   <div class="card p-8 text-center">
@@ -64,56 +100,94 @@
   </div>
   {% endif %}
 
-  {% for category in categories %}
+  {% for category in page_categories %}
   {% set cat_items = items | selectattr('category', 'equalto', category) | list %}
   {% if cat_items %}
   <section class="space-y-3">
-    <h2 class="px-1 text-xs font-semibold uppercase tracking-wide text-stone-500">{{ category | capitalize }}</h2>
+    <h2 class="px-1 text-xs font-semibold uppercase tracking-wide text-stone-500">{{ category }}</h2>
     {% for item in cat_items %}
-    <div class="card p-4" x-data="{ showEdit: false, showAddSize: false }">
+    <div class="card p-4 {% if item.is_archived %}opacity-75{% endif %}" x-data="{ showEdit: false, showAddSize: false }">
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div class="flex items-center gap-2">
           <h3 class="text-base font-medium text-stone-900">{{ item.name }}</h3>
-          {% if not item.is_active %}
+          {% if item.is_archived %}
+          <span class="badge bg-stone-200 text-stone-600">archived</span>
+          {% endif %}
+          {% if not item.track_inventory %}
+          <span class="badge bg-stone-100 text-stone-600">consumable</span>
+          {% elif not item.is_active %}
           <span class="badge bg-stone-200 text-stone-600">inactive</span>
           {% endif %}
         </div>
         {% if user.role != 'viewer' %}
         <div class="flex items-center gap-2">
+          {% if not item.track_inventory %}
+          <form method="post" action="/feeders/{{ item.id }}/restock-flag">
+            <button type="submit" class="text-xs font-medium {% if item.needs_restock %}text-amber-700 hover:text-amber-900{% else %}text-scale-700 hover:text-scale-900{% endif %}">{{ 'In stock' if item.needs_restock else 'Flag for restock' }}</button>
+          </form>
+          {% endif %}
           <button type="button" @click="showEdit = !showEdit" class="text-xs font-medium text-scale-700 hover:text-scale-900"
                   x-text="showEdit ? 'Close' : 'Edit'">Edit</button>
+          {% if item.owner_id == user.id or user.role == 'admin' %}
+          <form method="post" action="/feeders/{{ item.id }}/archive">
+            <button type="submit" class="text-xs font-medium text-scale-700 hover:text-scale-900">{{ 'Unarchive' if item.is_archived else 'Archive' }}</button>
+          </form>
           <form method="post" action="/feeders/{{ item.id }}/delete"
-                onsubmit="return confirm('Delete {{ item.name }} and all its sizes, stock, and history? This cannot be undone.');">
+                onsubmit="return confirm('Delete {{ item.name }} and all its sizes, stock, and history? Past feeding logs are kept (the feeder link is removed). This cannot be undone.');">
             <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
           </form>
+          {% endif %}
         </div>
         {% endif %}
       </div>
 
       <template x-if="showEdit">
-        <form method="post" action="/feeders/{{ item.id }}" class="mt-3 flex flex-col gap-3 rounded-lg bg-stone-50 p-3 sm:flex-row sm:items-end">
-          <div class="flex-1">
-            <label for="edit-name-{{ item.id }}" class="label">Name</label>
-            <input type="text" id="edit-name-{{ item.id }}" name="name" value="{{ item.name }}" class="input" required>
+        <form method="post" action="/feeders/{{ item.id }}/edit" class="mt-3 flex flex-col gap-3 rounded-lg bg-stone-50 p-3">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div class="flex-1">
+              <label for="edit-name-{{ item.id }}" class="label">Name</label>
+              <input type="text" id="edit-name-{{ item.id }}" name="name" value="{{ item.name }}" class="input" required>
+            </div>
+            <div>
+              <label for="edit-category-{{ item.id }}" class="label">Category</label>
+              <input type="text" id="edit-category-{{ item.id }}" name="category" value="{{ item.category }}" class="input"
+                     list="feeder-category-presets" autocomplete="off">
+            </div>
+            <div class="flex-1">
+              <label for="edit-location-{{ item.id }}" class="label">Storage location</label>
+              <input type="text" id="edit-location-{{ item.id }}" name="storage_location" value="{{ item.storage_location or '' }}" class="input" placeholder="e.g. Fridge, Basement" autocomplete="off">
+            </div>
           </div>
-          <div>
-            <label for="edit-category-{{ item.id }}" class="label">Category</label>
-            <select id="edit-category-{{ item.id }}" name="category" class="input">
-              {% for c in categories %}
-              <option value="{{ c }}" {% if c == item.category %}selected{% endif %}>{{ c | capitalize }}</option>
-              {% endfor %}
-            </select>
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label class="flex items-center gap-2 pb-2 text-sm text-stone-700">
+              <input type="hidden" name="track_inventory" value="off">
+              <input type="checkbox" name="track_inventory" value="on" {% if item.track_inventory %}checked{% endif %}>
+              Track stock quantity
+            </label>
+            <label class="flex items-center gap-2 pb-2 text-sm text-stone-700">
+              <input type="hidden" name="is_active" value="off">
+              <input type="checkbox" name="is_active" value="on" {% if item.is_active %}checked{% endif %}>
+              Active
+            </label>
+            <button type="submit" class="btn-secondary">Save</button>
           </div>
-          <div class="flex-1">
-            <label for="edit-location-{{ item.id }}" class="label">Storage location</label>
-            <input type="text" id="edit-location-{{ item.id }}" name="storage_location" value="{{ item.storage_location or '' }}" class="input" placeholder="e.g. Fridge, Basement" autocomplete="off">
+          {% if item.track_inventory and item.sizes %}
+          {% set first_size = item.sizes | sort(attribute='sort_order') | first %}
+          <div class="flex flex-col gap-3 border-t border-stone-200 pt-3 sm:flex-row sm:items-end">
+            <div class="w-36">
+              <label for="edit-threshold-{{ item.id }}" class="label">Low stock at</label>
+              <input type="number" id="edit-threshold-{{ item.id }}" name="low_stock_threshold" class="input"
+                     value="{{ first_size.stock.low_stock_at if first_size.stock else '' }}" min="0" step="1"
+                     placeholder="unchanged">
+            </div>
+            <div class="flex-1">
+              <label for="edit-supplier-{{ item.id }}" class="label">Supplier</label>
+              <input type="text" id="edit-supplier-{{ item.id }}" name="supplier" class="input"
+                     value="{{ first_size.supplier or '' }}" placeholder="unchanged" autocomplete="off">
+            </div>
           </div>
-          <label class="flex items-center gap-2 pb-2 text-sm text-stone-700">
-            <input type="hidden" name="is_active" value="off">
-            <input type="checkbox" name="is_active" value="on" {% if item.is_active %}checked{% endif %}>
-            Active
-          </label>
-          <button type="submit" class="btn-secondary">Save</button>
+          <p class="text-xs text-stone-400">These apply to the first size ({{ first_size.name }}); leave blank to keep the current value.</p>
+          {% endif %}
         </form>
       </template>
 
@@ -123,7 +197,7 @@
           <div class="flex flex-wrap items-center justify-between gap-2 p-3">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-medium text-stone-900">{{ size.name }}</span>
-              {% if size.stock and size.stock.quantity <= size.stock.low_stock_at %}
+              {% if item.track_inventory and size.stock and size.stock.quantity <= size.stock.low_stock_at %}
               <span class="badge bg-amber-100 text-amber-800">low stock</span>
               {% endif %}
               {% if size.supplier %}
@@ -134,7 +208,11 @@
               {% endif %}
             </div>
             <div class="flex items-center gap-3">
+              {% if item.track_inventory %}
               <span class="text-sm font-semibold tabular-nums text-stone-900">{{ size.stock.quantity if size.stock else 0 }} in stock</span>
+              {% else %}
+              <span class="text-xs text-stone-400">untracked</span>
+              {% endif %}
               {% if user.role != 'viewer' %}
               <button type="button" @click="showSizeEdit = !showSizeEdit" class="text-xs font-medium text-scale-700 hover:text-scale-900"
                       x-text="showSizeEdit ? 'Close' : 'Edit'">Edit</button>
@@ -148,6 +226,7 @@
                 <label for="size-supplier-{{ size.id }}" class="label">Supplier</label>
                 <input type="text" id="size-supplier-{{ size.id }}" name="supplier" value="{{ size.supplier or '' }}" class="input" placeholder="e.g. local feed store" autocomplete="off">
               </div>
+              {% if item.track_inventory %}
               <div class="w-32 sm:w-36">
                 <label for="size-threshold-{{ size.id }}" class="label">Low stock at</label>
                 <input type="number" id="size-threshold-{{ size.id }}" name="low_stock_at" class="input" value="{{ size.stock.low_stock_at if size.stock else 5 }}" min="0" step="1">
@@ -158,10 +237,11 @@
                        value="{{ size.stock.max_stock if size.stock and size.stock.max_stock is not none else '' }}"
                        placeholder="optional" min="0" step="1">
               </div>
+              {% endif %}
               <button type="submit" class="btn-secondary">Save</button>
             </form>
           </template>
-          {% if user.role != 'viewer' %}
+          {% if user.role != 'viewer' and item.track_inventory %}
           <form method="post" action="/feeders/sizes/{{ size.id }}/adjust"
                 class="flex flex-col gap-2 border-t border-stone-200 p-3 sm:flex-row sm:items-end">
             <div class="w-32 sm:w-36">
@@ -199,6 +279,7 @@
               <label for="new-size-name-{{ item.id }}" class="label">Size name</label>
               <input type="text" id="new-size-name-{{ item.id }}" name="name" class="input" placeholder="e.g. F2" required>
             </div>
+            {% if item.track_inventory %}
             <div class="w-32 sm:w-40">
               <label for="new-size-threshold-{{ item.id }}" class="label">Low stock at</label>
               <input type="number" id="new-size-threshold-{{ item.id }}" name="low_stock_at" class="input" value="5" min="0" step="1">
@@ -208,6 +289,7 @@
               <input type="number" id="new-size-max-{{ item.id }}" name="max_stock" class="input"
                      placeholder="optional" min="0" step="1">
             </div>
+            {% endif %}
             <div class="w-40 sm:w-56">
               <label for="new-size-supplier-{{ item.id }}" class="label">Supplier</label>
               <input type="text" id="new-size-supplier-{{ item.id }}" name="supplier" class="input" placeholder="optional" autocomplete="off">

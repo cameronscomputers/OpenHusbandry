@@ -10,6 +10,7 @@ refusals (the prey is still used up); unchecked for live/other refusals (the
 prey goes back in the container). An explicit checkbox value always wins.
 """
 from datetime import timezone
+import json
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import RedirectResponse
@@ -127,7 +128,7 @@ def _size_options(
     query = (
         select(FeederSize)
         .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
-        .where(FeederItem.is_active.is_(True))
+        .where(FeederItem.is_active.is_(True), FeederItem.is_archived.is_(False))
         .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
     )
     if user is not None:
@@ -156,12 +157,27 @@ def _prefill_form(
     all_keepers: bool = False,
 ):
     """Build the feeding form context, prefilling from the reptile's last feeding."""
+    # Sizes whose feeder doesn't track stock (consumables) — the form hides the
+    # deduct-from-stock checkbox for these (the server refuses to deduct anyway).
+    untracked_ids = [
+        s.id
+        for s in db.scalars(
+            select(FeederSize)
+            .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
+            .where(
+                FeederItem.is_active.is_(True),
+                FeederItem.is_archived.is_(False),
+                FeederItem.track_inventory.is_(False),
+            )
+        )
+    ]
     context = {
         "user": user,
         "settings": get_settings(),
         "reptile_id": reptile_id,
         "reptiles": _reptile_options(db, user, all_keepers),
         "sizes": _size_options(db, user, all_keepers),
+        "untracked_size_ids_json": json.dumps(untracked_ids),
         "accepted_options": ACCEPTED_OPTIONS,
         "feed_types": FEED_TYPES,
         "prefill": None,
@@ -263,7 +279,7 @@ def feeding_create(
     size_id = int(feeder_size_id) if feeder_size_id.strip() else None
     if size_id is not None:
         size = db.get(FeederSize, size_id)
-        if size is None:
+        if size is None or size.item is None or not size.item.is_active or size.item.is_archived:
             return flash_redirect("/feedings/new", "Feeder size not found.")
 
     # Explicit value always wins; field absent → default for this combination
@@ -277,6 +293,10 @@ def feeding_create(
     else:
         should_deduct = size_id is not None and _default_deduct(accepted, feed_type)
     if should_deduct and size is None:
+        should_deduct = False
+    # Untracked consumables (powdered diets, supplements) have no stock count
+    # to deduct — ignore the flag so no ledger row or negative stock appears.
+    if should_deduct and size is not None and not size.item.track_inventory:
         should_deduct = False
 
     feeding = Feeding(
@@ -365,20 +385,30 @@ def _render_edit(
 ):
     """Render the edit form prefilled from the feeding's current values."""
     size = feeding.feeder_size
+    size_options = [
+        (s.id, f"{s.item.name} — {s.name}")
+        for s in db.scalars(
+            select(FeederSize)
+            .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
+            .where(FeederItem.is_active.is_(True), FeederItem.is_archived.is_(False))
+            .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
+        )
+    ]
+    # Keep the feeding's current size selectable even if its feeder has been
+    # archived, so saving the form doesn't silently drop the link.
+    if (
+        size is not None
+        and size.item is not None
+        and size.item.is_archived
+        and all(sid != size.id for sid, _ in size_options)
+    ):
+        size_options.append((size.id, f"{size.item.name} — {size.name} (archived)"))
     context = {
         "user": user,
         "settings": get_settings(),
         "feeding": feeding,
         "reptile": reptile,
-        "sizes": [
-            (s.id, f"{s.item.name} — {s.name}")
-            for s in db.scalars(
-                select(FeederSize)
-                .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
-                .where(FeederItem.is_active.is_(True))
-                .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
-            )
-        ],
+        "sizes": size_options,
         "accepted_options": ACCEPTED_OPTIONS,
         "error": error,
         "fed_at_input": utc_to_local_input(feeding.fed_at),
