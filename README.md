@@ -33,7 +33,7 @@ podman compose up -d --build   # or: docker compose up -d --build
 
 Open http://localhost:8085 and log in with the admin credentials. The admin account is created **only on the very first boot** (empty database) and afterwards the env vars are ignored — create other accounts under Settings → Users.
 
-The updater step is optional but recommended: it lets you update from **Settings → System** and — once you flip the *Automatic updates* toggle there — install new releases hands-off. It's a single systemd user service with no configuration; see [Auto-update](#auto-update-host-watcher) for the details.
+The updater step is optional but recommended: it lets you update from **Settings → System** and — once you flip the *Automatic updates* toggle there — install new releases hands-off. It's a single systemd user service with no configuration; it detects your container runtime (podman or docker) automatically, so the same script works on either. See [Auto-update](#auto-update-host-watcher) for the details.
 
 > **Podman note:** `podman compose up --build` builds the image but does *not* recreate an already-running container — it will keep serving the old image. After a rebuild, run `podman compose down && podman compose up -d` (or add `--force-recreate`).
 
@@ -63,7 +63,7 @@ Passwords are hashed with argon2id. Sessions are signed cookies (no JWT).
 
 Updates are performed by a small **host-side watcher** (`scripts/host-updater.sh`) that runs *outside* the app container, so an update can restart the container without the watcher killing itself mid-update. It handles two flows:
 
-- **Manual** — Settings → System → **Update now** writes `data/.update-requested`; the watcher picks it up, runs `git pull` + `podman compose down && up -d --build`, and the app comes back on the new version. Progress is tailed live in the Settings page.
+- **Manual** — Settings → System → **Update now** writes `data/.update-requested`; the watcher picks it up, runs `git pull` + the container runtime's compose `down` + `up -d --build`, and the app comes back on the new version. Progress is tailed live in the Settings page.
 - **Automatic** — with **Settings → System → Automatic updates** enabled, the watcher also checks GitHub Releases every 6h and installs a newer version on its own. The setting is stored in `data/.update-config`; **if that file is missing, auto-update is off** (fail safe) and only manual "Update now" works.
 
 ### Installing the watcher
@@ -75,7 +75,7 @@ Updates are performed by a small **host-side watcher** (`scripts/host-updater.sh
 This installs `openhusbandry-updater.service` as a **systemd user service** and enables lingering, so it keeps running after you log out. It auto-detects everything — no configuration needed:
 
 - **Repo location** is derived from the script's own path (no hardcoded `/opt/...`).
-- **Runtime** is detected: podman is preferred, docker is the fallback. File writes into `data/` (which is owned by the container runtime, not your host user) go through `podman unshare` or a throwaway alpine container accordingly.
+- **Runtime** is detected at startup — podman is preferred, docker is the fallback — and every compose/file operation adjusts accordingly. File writes into `data/` (which is owned by the container runtime, not your host user) go through `podman unshare` on podman hosts, or a throwaway alpine container on docker hosts.
 - The unit uses `KillMode=mixed`, so restarting the watcher never takes down the app container's port forwarding.
 
 Logs go to `data/update.log` (viewable in Settings → System) and `journalctl --user -u openhusbandry-updater.service`.
@@ -94,10 +94,10 @@ Each download is a fresh, consistent point-in-time snapshot taken with SQLite's 
 
 ### Restoring
 
-1. Stop the app: `podman compose down`
+1. Stop the app: `podman compose down` (or `docker compose down`)
 2. For a `.zip`: extract and replace the whole `data/` directory with its contents.
    For a `.db`: copy it over `data/keeper.db` (any `-wal`/`-shm` sidecars should be removed first).
-3. Start the app again: `podman compose up -d`
+3. Start the app again: `podman compose up -d` (or `docker compose up -d`)
 
 Keep a backup somewhere *outside* the app volume — if the host disk dies, a backup stored in the same directory is gone with it. A simple cron like this keeps a rolling copy:
 
@@ -114,7 +114,7 @@ Settings → Home Assistant: enter your HA base URL and a long-lived access toke
 
 ## Development
 
-- **Run:** `podman compose up -d --build` — app at http://localhost:8085
+- **Run:** `podman compose up -d --build` (or `docker compose up -d --build`) — app at http://localhost:8085
 - **CSS:** Tailwind is compiled in the Dockerfile's Node stage. There is no host-side build dependency; just rebuild the image. (Locally: `npm run build` writes `app/static/css/app.css`, which is gitignored and baked into the image.)
 - **Time:** everything is stored in UTC (`YYYY-MM-DDTHH:MM:SS.mmmZ` text) and rendered in `TZ`. Don't store or compare local time.
 - **Testing:** no committed test suite yet (planned: pytest at the API level + Playwright for the critical mobile flows).
