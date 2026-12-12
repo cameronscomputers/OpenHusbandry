@@ -22,7 +22,8 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import or_, select
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,6 +46,7 @@ from ..models import (
     FeederStock,
     Feeding,
     Reptile,
+    ResourceShare,
     Schedule,
     ScheduleRun,
     StockMovement,
@@ -53,11 +55,14 @@ from ..models import (
     utcnow,
 )
 from ..scoping import (
-    can_edit,
+    can_manage,
     can_view,
+    schedule_can_manage_definition,
+    schedule_can_view,
+    schedule_owner,
+    schedule_visible_ids,
     scoped_edit_filter,
     scoped_filter,
-    visible_ids,
 )
 from .feeders import _size_label
 
@@ -205,6 +210,40 @@ def _finish_cycle(db: Session, schedule: Schedule, user: User, record: object,
     return flash_redirect("/schedules", message)
 
 
+def _share_context(db: Session, user: User, schedule: Schedule) -> dict:
+    """Context for the share controls on a schedule card.
+
+    Schedules have no owner of their own — the linked target's owner and
+    admins manage shares; everyone who can see the schedule sees the
+    current share list.
+    """
+    can = schedule_can_manage_definition(db, user, schedule)
+    owner = schedule_owner(db, schedule)
+    shares = (
+        db.scalars(
+            select(ResourceShare).where(
+                ResourceShare.resource_type == "schedule",
+                ResourceShare.resource_id == schedule.id,
+            )
+        ).all()
+        if schedule_can_view(db, user, schedule)
+        else []
+    )
+    conds = [User.id != user.id]
+    if owner is not None:
+        conds.append(User.id != owner.id)
+    return {
+        "shares": shares,
+        "other_users": (
+            db.scalars(select(User).where(*conds).order_by(User.display_name)).all()
+            if can and can_manage(user)
+            else []
+        ),
+        "can_manage_shares": can and can_manage(user),
+        "owner_name": (owner.display_name or owner.email) if owner is not None else None,
+    }
+
+
 # ---------- List ----------
 
 
@@ -217,23 +256,12 @@ def schedule_list(
 ):
     if user is None:
         return _login_redirect()
-    # A schedule is visible when its target reptile or enclosure is.
+    # A schedule is visible when its target reptile or enclosure is, or
+    # when it's explicitly shared with the user.
     query = select(Schedule)
-    reptile_ids = visible_ids(db, user, Reptile, "reptile", all_keepers)
-    enclosure_ids = visible_ids(db, user, Enclosure, "enclosure", all_keepers)
-    if reptile_ids is not None or enclosure_ids is not None:
-        clauses = []
-        if reptile_ids is not None:
-            clauses.append(
-                (Schedule.target_type == "reptile")
-                & Schedule.target_id.in_(reptile_ids or [-1])
-            )
-        if enclosure_ids is not None:
-            clauses.append(
-                (Schedule.target_type == "enclosure")
-                & Schedule.target_id.in_(enclosure_ids or [-1])
-            )
-        query = query.where(or_(*clauses))
+    visible = schedule_visible_ids(db, user, all_keepers)
+    if visible is not None:
+        query = query.where(Schedule.id.in_(visible or [-1]))
     schedules = db.scalars(query.order_by(Schedule.next_due_at.asc(), Schedule.id)).all()
     visible_reptile_ids = {s.target_id for s in schedules if s.target_type == "reptile"}
     visible_enclosure_ids = {s.target_id for s in schedules if s.target_type == "enclosure"}
@@ -262,6 +290,7 @@ def schedule_list(
             "quick_log_prefills": _quick_log_prefills(db, list(schedules), user, all_keepers),
             "quick_log_statuses": QUICK_LOG_STATUSES,
             "size_options": _size_options(db, user, all_keepers),
+            "share_contexts": {s.id: _share_context(db, user, s) for s in schedules},
             "now_ts": utcnow(),
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
@@ -273,16 +302,37 @@ def schedule_list(
 
 
 def _target_options(db: Session, user: User, all_keepers: bool = False):
-    reptile_scope = scoped_filter(Reptile, user, db, "reptile", all_keepers)
-    query = select(Reptile).where(Reptile.status == "active").order_by(Reptile.name)
-    if reptile_scope is not None:
-        query = query.where(reptile_scope)
-    reptiles = [(r.id, r.name) for r in db.scalars(query).all()]
-    enclosure_scope = scoped_filter(Enclosure, user, db, "enclosure", all_keepers)
-    query = select(Enclosure).order_by(Enclosure.name)
-    if enclosure_scope is not None:
-        query = query.where(enclosure_scope)
-    enclosures = [(e.id, e.name) for e in db.scalars(query).all()]
+    """Selectable targets for the create/edit forms.
+
+    Only the target's owner (or an admin) may manage a schedule's
+    definition, so keepers only see targets they own; admins see everything
+    scoped to them."""
+    if user.role == "admin":
+        reptile_scope = scoped_filter(Reptile, user, db, "reptile", all_keepers)
+        query = select(Reptile).where(Reptile.status == "active").order_by(Reptile.name)
+        if reptile_scope is not None:
+            query = query.where(reptile_scope)
+        reptiles = [(r.id, r.name) for r in db.scalars(query).all()]
+        enclosure_scope = scoped_filter(Enclosure, user, db, "enclosure", all_keepers)
+        query = select(Enclosure).order_by(Enclosure.name)
+        if enclosure_scope is not None:
+            query = query.where(enclosure_scope)
+        enclosures = [(e.id, e.name) for e in db.scalars(query).all()]
+        return reptiles, enclosures
+    reptiles = [
+        (r.id, r.name)
+        for r in db.scalars(
+            select(Reptile)
+            .where(Reptile.status == "active", Reptile.owner_id == user.id)
+            .order_by(Reptile.name)
+        ).all()
+    ]
+    enclosures = [
+        (e.id, e.name)
+        for e in db.scalars(
+            select(Enclosure).where(Enclosure.owner_id == user.id).order_by(Enclosure.name)
+        ).all()
+    ]
     return reptiles, enclosures
 
 
@@ -396,14 +446,18 @@ def schedule_edit_form(
     all_keepers: bool = Depends(get_all_keepers),
 ):
     """Prefilled edit form — unlike the done routes, paused schedules are
-    editable here (resume first isn't required to fix a typo)."""
+    editable here (resume first isn't required to fix a typo). Gated to
+    the linked target's owner and admins: shared keepers can only mark
+    tasks done."""
     if user is None:
         return _login_redirect()
     schedule = db.get(Schedule, schedule_id)
     if schedule is None:
         return flash_redirect("/schedules", "Schedule not found.")
+    if not schedule_can_manage_definition(db, user, schedule):
+        return flash_redirect("/schedules", "Schedule not found.")
     target = _target_resource(db, schedule)
-    if target is None or not can_edit(db, user, target):
+    if target is None:
         return flash_redirect("/schedules", "Schedule not found.")
     reptiles, enclosures = _target_options(db, user, all_keepers)
     sizes = _size_options(db, user, all_keepers)
@@ -485,7 +539,9 @@ def schedule_create(
     if target is None:
         label = "Reptile" if target_type == "reptile" else "Enclosure"
         return flash_redirect("/schedules/new", f"{label} not found.")
-    if not can_view(db, user, target):
+    # Only the target's owner (or an admin) may create a schedule for it —
+    # a shared keeper could never edit or delete the definition afterwards.
+    if user.role != "admin" and target.owner_id != user.id:
         return flash_redirect("/schedules/new", "You don't have access to that target.")
 
     size: FeederSize | None = None
@@ -539,12 +595,12 @@ def schedule_edit(
     """Update a schedule's settings. Changing the anchor, period, or unit
     re-anchors ``next_due_at`` to anchor + period — past work stays recorded
     in the run history, and the overdue alert re-raises on the next check if
-    the new due date has already passed."""
+    the new due date has already passed. Gated to the linked target's owner
+    and admins only."""
     schedule = db.get(Schedule, schedule_id)
     if schedule is None:
         return flash_redirect("/schedules", "Schedule not found.")
-    target = _target_resource(db, schedule)
-    if target is None or not can_edit(db, user, target):
+    if not schedule_can_manage_definition(db, user, schedule):
         return flash_redirect("/schedules", "Schedule not found.")
     if target_type not in ("reptile", "enclosure"):
         target_type = "reptile"
@@ -612,11 +668,13 @@ def _target_resource(db: Session, schedule: Schedule):
 def _load_schedule(
     db: Session, user: User, schedule_id: int
 ) -> tuple[Schedule | None, RedirectResponse | None]:
+    """Load a schedule for marking done: any user who can *see* the
+    schedule (owner, target-shared, or explicitly shared) may complete
+    its cycles."""
     schedule = db.get(Schedule, schedule_id)
     if schedule is None:
         return None, flash_redirect("/schedules", "Schedule not found.")
-    target = _target_resource(db, schedule)
-    if target is None or not can_view(db, user, target):
+    if not schedule_can_view(db, user, schedule):
         return None, flash_redirect("/schedules", "Schedule not found.")
     if not schedule.is_active:
         return None, flash_redirect("/schedules", "That schedule is paused — resume it first.")
@@ -853,12 +911,12 @@ def schedule_toggle(
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
 ):
-    """Pause a schedule, or resume a paused one."""
+    """Pause a schedule, or resume a paused one. Gated to the linked
+    target's owner and admins only."""
     schedule = db.get(Schedule, schedule_id)
     if schedule is None:
         return flash_redirect("/schedules", "Schedule not found.")
-    target = _target_resource(db, schedule)
-    if target is None or not can_edit(db, user, target):
+    if not schedule_can_manage_definition(db, user, schedule):
         return flash_redirect("/schedules", "Schedule not found.")
     schedule.is_active = not schedule.is_active
     db.commit()
@@ -875,10 +933,15 @@ def schedule_delete(
     schedule = db.get(Schedule, schedule_id)
     if schedule is None:
         return flash_redirect("/schedules", "Schedule not found.")
-    target = _target_resource(db, schedule)
-    if target is None or not can_edit(db, user, target):
+    if not schedule_can_manage_definition(db, user, schedule):
         return flash_redirect("/schedules", "Schedule not found.")
     name = schedule.name
+    db.execute(
+        sa_delete(ResourceShare).where(
+            ResourceShare.resource_type == "schedule",
+            ResourceShare.resource_id == schedule.id,
+        )
+    )
     db.delete(schedule)
     try:
         db.commit()
@@ -886,3 +949,93 @@ def schedule_delete(
         db.rollback()
         return flash_redirect("/schedules", "Could not delete the schedule.")
     return flash_redirect("/schedules", f"Schedule deleted: {name}.")
+
+
+# ---------- Sharing ----------
+
+
+@router.post("/schedules/{schedule_id}/share")
+def schedule_share(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    user_id: int = Form(...),
+    permission: str = Form("view"),
+):
+    """Share a schedule with another user. Gated to the linked target's
+    owner and admins — a share grants *visibility* (and task completion);
+    it never grants definition editing."""
+    if user is None:
+        return _login_redirect()
+    if permission not in ("view", "edit"):
+        permission = "view"
+    schedule = db.get(Schedule, schedule_id)
+    if schedule is None or not schedule_can_view(db, user, schedule):
+        return flash_redirect("/schedules", "Schedule not found.")
+    if not schedule_can_manage_definition(db, user, schedule):
+        return flash_redirect(
+            "/schedules", "Only the owner or an admin can manage shares."
+        )
+    target = db.get(User, user_id)
+    if target is None:
+        return flash_redirect("/schedules", "Unknown user.")
+    owner = schedule_owner(db, schedule)
+    if owner is not None and target.id == owner.id:
+        return flash_redirect(
+            "/schedules",
+            f"{target.display_name or target.email} already owns this schedule.",
+        )
+    existing = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "schedule",
+            ResourceShare.resource_id == schedule.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if existing:
+        existing.permission = permission
+        message = f"Updated share: {target.display_name or target.email} can now {permission} this schedule."
+    else:
+        db.add(
+            ResourceShare(
+                resource_type="schedule",
+                resource_id=schedule.id,
+                shared_with_user_id=user_id,
+                permission=permission,
+            )
+        )
+        message = f"Shared with {target.display_name or target.email} ({permission})."
+    db.commit()
+    return flash_redirect("/schedules", message)
+
+
+@router.post("/schedules/{schedule_id}/unshare")
+def schedule_unshare(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+    user_id: int = Form(...),
+):
+    if user is None:
+        return _login_redirect()
+    schedule = db.get(Schedule, schedule_id)
+    if schedule is None or not schedule_can_view(db, user, schedule):
+        return flash_redirect("/schedules", "Schedule not found.")
+    if not schedule_can_manage_definition(db, user, schedule):
+        return flash_redirect(
+            "/schedules", "Only the owner or an admin can manage shares."
+        )
+    share = db.scalar(
+        select(ResourceShare).where(
+            ResourceShare.resource_type == "schedule",
+            ResourceShare.resource_id == schedule.id,
+            ResourceShare.shared_with_user_id == user_id,
+        )
+    )
+    if share is not None:
+        db.delete(share)
+        db.commit()
+        message = "Share removed."
+    else:
+        message = "No share to remove."
+    return flash_redirect("/schedules", message)

@@ -458,6 +458,39 @@
     {{ share_controls(shares, other_users, can_manage_shares, owner_name, '/enclosures/' ~ enclosure.id ~ '/share', '/enclosures/' ~ enclosure.id ~ '/unshare') }}
   </div>
 
+  {% if can_transfer_enclosure %}
+  <div x-data="{ open: false }" class="card overflow-hidden p-0">
+    <button type="button" @click="open = !open" class="flex w-full items-center justify-between px-5 py-4 text-left" aria-expanded="false">
+      <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Transfer ownership</span>
+      <svg class="h-4 w-4 text-stone-400 transition-transform" :class="open &amp;&amp; 'rotate-180'" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06z" clip-rule="evenodd" />
+      </svg>
+    </button>
+    <div x-show="open" x-cloak class="space-y-3 border-t border-stone-100 p-5">
+      <p class="text-sm text-stone-500">
+        Transfers ownership to another keeper or admin.
+        {% if mapped_sensor_count %}
+          Its {{ mapped_sensor_count }} mapped sensor{{ 's' if mapped_sensor_count != 1 }} will transfer with it.
+        {% else %}
+          This enclosure has no mapped HA sensors.
+        {% endif %}
+      </p>
+      {% if transfer_users %}
+      <form method="post" action="/enclosures/{{ enclosure.id }}/transfer" class="flex flex-wrap items-end gap-3" onsubmit="return confirm('Transfer {{ enclosure.name }} to this user? They will become the owner.');">
+        <select name="target_user_id" class="input">
+          {% for u in transfer_users %}
+          <option value="{{ u.id }}">{{ u.display_name or u.email }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn-primary">Transfer</button>
+      </form>
+      {% else %}
+      <p class="text-sm text-stone-400">No other keepers or admins available to transfer to.</p>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
   <form method="post" action="/enclosures/{{ enclosure.id }}/delete" onsubmit="return confirm('Delete this enclosure? Housed reptiles are kept and become unhoused.');" class="flex justify-end">
     <button type="submit" class="btn-danger">Delete enclosure</button>
   </form>

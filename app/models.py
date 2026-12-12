@@ -597,7 +597,9 @@ class ResourceShare(Base):
     shared_with: Mapped["User"] = relationship("User")
 
     __table_args__ = (
-        CheckConstraint("resource_type IN ('enclosure','reptile','feeder','ha_sensor')"),
+        CheckConstraint(
+            "resource_type IN ('enclosure','reptile','feeder','ha_sensor','schedule')"
+        ),
         CheckConstraint("permission IN ('view','edit')"),
         UniqueConstraint("resource_type", "resource_id", "shared_with_user_id"),
         Index("idx_resource_shares_user", "shared_with_user_id"),

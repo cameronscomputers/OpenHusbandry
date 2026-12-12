@@ -77,6 +77,7 @@
               <a href="/settings/import" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Import / Export</a>
               {% endif %}
               {% if user.role == 'admin' %}
+              <a href="/settings" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">System</a>
               <a href="/settings/backup" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Backups</a>
               <a href="/settings/email" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Email</a>
               <a href="/admin/users" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Users</a>
@@ -117,7 +118,8 @@
             <a href="/settings/import" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/import' else 'nav-link' }}">Import / Export</a>
             {% endif %}
             {% if user.role == 'admin' %}
-            <a href="/settings/backup" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/backup' else 'nav-link' }}">Backups</a>
+            <a href="/settings" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings' else 'nav-link' }}">System</a>
+            <a href="/settings/backup" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/settings/backup') else 'nav-link' }}">Backups</a>
             <a href="/settings/email" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/email' else 'nav-link' }}">Email</a>
             <a href="/admin/users" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/admin/users') else 'nav-link' }}">Users</a>
             {% endif %}
@@ -151,7 +153,7 @@
     </main>
 
     <footer class="mt-8 border-t border-stone-200 pt-4 text-center text-xs text-stone-400">
-      OpenHusbandry v1.0.2 — self-hosted husbandry tracker
+      OpenHusbandry v{{ app_version }} — self-hosted husbandry tracker
     </footer>
   </div>
 </body>

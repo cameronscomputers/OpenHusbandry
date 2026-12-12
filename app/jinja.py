@@ -34,6 +34,11 @@ def _ha_connected() -> bool:
 
 templates.env.globals["ha_connected"] = _ha_connected
 
+# Footer / About version (see app/config.py — bump on every release).
+from .config import APP_VERSION  # noqa: E402
+
+templates.env.globals["app_version"] = APP_VERSION
+
 
 def _parse_stored(value: str | None) -> datetime | None:
     """Parse a stored UTC ISO string (``YYYY-MM-DDTHH:MM:SS.fffZ`` or

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .auth import (
@@ -42,7 +42,7 @@ from .models import (
     User,
     utcnow,
 )
-from .scoping import can_edit, visible_ids
+from .scoping import can_edit, schedule_visible_ids, visible_ids
 from .timeutil import format_local_date, local_today, local_tz
 from . import scheduler
 from .routers import alerts as alerts_router
@@ -58,6 +58,7 @@ from .routers import ha as ha_router
 from .routers import importer as importer_router
 from .routers import reptiles as reptiles_router
 from .routers import schedules as schedules_router
+from .routers import updates as updates_router
 
 settings = get_settings()
 # Surface app-level logs (e.g. the scheduler's check summaries) in container
@@ -158,6 +159,7 @@ app.include_router(feedings_router.router)
 app.include_router(ha_router.router)
 app.include_router(importer_router.router)
 app.include_router(schedules_router.router)
+app.include_router(updates_router.router)
 app.include_router(alerts_router.router)
 
 
@@ -303,20 +305,14 @@ def home(
         )
         .order_by(Schedule.next_due_at)
     )
-    if reptile_ids is not None or enclosure_ids is not None:
-        # A schedule is shown when its target reptile or enclosure is.
-        clauses = []
-        if reptile_ids is not None:
-            clauses.append(
-                (Schedule.target_type == "reptile")
-                & Schedule.target_id.in_(reptile_ids or [-1])
-            )
-        if enclosure_ids is not None:
-            clauses.append(
-                (Schedule.target_type == "enclosure")
-                & Schedule.target_id.in_(enclosure_ids or [-1])
-            )
-        due_schedule_query = due_schedule_query.where(or_(*clauses))
+    # A schedule is shown when its linked reptile/enclosure is visible, or
+    # when the schedule itself is explicitly shared with the user (None =
+    # admins with "All Keepers", no restriction).
+    schedule_ids = schedule_visible_ids(db, user, all_keepers)
+    if schedule_ids is not None:
+        due_schedule_query = due_schedule_query.where(
+            Schedule.id.in_(schedule_ids or [-1])
+        )
     due_schedules = db.scalars(due_schedule_query).all()
     reptile_names = dict(
         db.execute(select(Reptile.id, Reptile.name).where(Reptile.status == "active")).all()

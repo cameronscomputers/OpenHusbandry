@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -14,6 +15,7 @@ from ..auth import (
     get_all_keepers,
     get_current_user,
     get_flash,
+    require_writer,
 )
 from ..config import get_settings
 from ..database import get_db
@@ -306,6 +308,20 @@ def enclosure_detail(
     reptiles = [r for r in enclosure.reptiles if can_view(db, user, r)]
     reptiles.sort(key=lambda r: (r.status != "active", r.name.lower()))
     tiles = _ha_tiles(db, [enclosure])
+    can_transfer_enclosure = user.role == "admin" or enclosure.owner_id == user.id
+    transfer_users = (
+        db.scalars(
+            select(User)
+            .where(
+                User.role.in_(("keeper", "admin")),
+                User.id != user.id,
+                User.id != enclosure.owner_id,
+            )
+            .order_by(User.display_name)
+        ).all()
+        if can_transfer_enclosure
+        else []
+    )
     return _render(
         request,
         "enclosure_detail.html",
@@ -319,6 +335,9 @@ def enclosure_detail(
             "unit_for": {t["entity_id"]: t["value"] for t in tiles.get(enclosure.id, [])},
             "sparklines": _ha_sparklines(db, enclosure),
             "notify_enabled": _notify_enabled(db, user, "enclosure", enclosure.id),
+            "can_transfer_enclosure": can_transfer_enclosure,
+            "transfer_users": transfer_users,
+            "mapped_sensor_count": len(enclosure.ha_mappings),
             **_share_context(db, user, enclosure),
         },
     )
@@ -408,6 +427,58 @@ def enclosure_delete(
     if housed:
         message += f" Its {housed} reptile{'s' if housed != 1 else ''} are now unhoused."
     return flash_redirect("/enclosures", message)
+
+
+@router.post("/enclosures/{enclosure_id}/transfer")
+def enclosure_transfer(
+    enclosure_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    target_user_id: int = Form(...),
+):
+    """Transfer ownership to another keeper or admin.
+
+    Gated to owners and admins only. Mapped HA sensors follow the
+    enclosure (their access flows through it), and any share rows the new
+    owner had on the enclosure or its sensors are removed — ownership
+    replaces them.
+    """
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not (user.role == "admin" or enclosure.owner_id == user.id):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    target = db.get(User, target_user_id)
+    if target is None or target.role not in ("keeper", "admin"):
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Transfer needs a keeper or admin.")
+    target_name = target.display_name or target.email
+    if target.id == enclosure.owner_id:
+        return flash_redirect(
+            f"/enclosures/{enclosure_id}", f"{target_name} already owns this enclosure."
+        )
+    sensor_ids = [m.id for m in enclosure.ha_mappings]
+    # Clean up the new owner's now-redundant shares: on the enclosure and
+    # on each mapped sensor (sensors are shared via ha_sensor rows).
+    for resource_type, resource_ids in (
+        ("enclosure", [enclosure.id]),
+        ("ha_sensor", sensor_ids),
+    ):
+        if not resource_ids:
+            continue
+        db.execute(
+            sa_delete(ResourceShare).where(
+                ResourceShare.resource_type == resource_type,
+                ResourceShare.resource_id.in_(resource_ids),
+                ResourceShare.shared_with_user_id == target.id,
+            )
+        )
+    enclosure.owner_id = target.id
+    db.commit()
+    message = f"Transferred {enclosure.name} to {target_name}."
+    if sensor_ids:
+        message += (
+            f" Its {len(sensor_ids)} mapped sensor"
+            f"{'s' if len(sensor_ids) != 1 else ''} transferred with it."
+        )
+    return flash_redirect(f"/enclosures/{enclosure_id}", message)
 
 
 @router.post("/enclosures/{enclosure_id}/share")

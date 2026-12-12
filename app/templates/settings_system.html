@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}System · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+  <h1 class="text-xl font-semibold text-stone-900">System</h1>
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">About</h2>
+    <dl class="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+      <div class="flex gap-2">
+        <dt class="text-stone-500">Application</dt>
+        <dd class="font-medium text-stone-800">{{ settings.app_name }}</dd>
+      </div>
+      <div class="flex gap-2">
+        <dt class="text-stone-500">Version</dt>
+        <dd class="font-medium text-stone-800">v{{ app_version }}</dd>
+      </div>
+      <div class="flex gap-2">
+        <dt class="text-stone-500">Repository</dt>
+        <dd class="font-medium text-stone-800">
+          <a href="https://github.com/cameronscomputers/OpenHusbandry" class="text-scale-600 underline" target="_blank" rel="noopener">cameronscomputers/OpenHusbandry</a>
+        </dd>
+      </div>
+      <div class="flex gap-2">
+        <dt class="text-stone-500">Updates</dt>
+        <dd class="font-medium text-stone-800">git pull + rebuild on the host</dd>
+      </div>
+    </dl>
+  </div>
+
+  <div class="card p-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-sm font-semibold text-stone-700">Updates</h2>
+      <span class="text-xs text-stone-400">Current version: v{{ app_version }}</span>
+    </div>
+
+    {% if update_requested %}
+    <div id="update-progress" class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200"
+         data-status-url="/settings/update/status">
+      <p class="font-medium">Update requested — waiting for the host to pull and rebuild…</p>
+      <p class="mt-1 text-xs">The app may briefly go offline while it restarts. This page will reload automatically once it is back.</p>
+      <pre id="update-log" class="mt-2 hidden max-h-48 overflow-y-auto whitespace-pre-wrap rounded bg-stone-900 p-2 text-xs text-stone-100"></pre>
+    </div>
+    {% endif %}
+
+    {% if check_error and not latest %}
+    <div class="mt-3 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 ring-1 ring-red-200">
+      Could not reach GitHub: {{ check_error }}
+      <span class="block mt-1 text-xs">Check your internet connection and try again.</span>
+    </div>
+    {% elif check_error %}
+    <div class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+      Last check failed ({{ check_error }}) — showing the most recent successful result below.
+    </div>
+    {% endif %}
+
+    {% if latest %}
+    <div class="mt-3 space-y-3">
+      <div class="flex flex-wrap items-center gap-2">
+        {% if update_available %}
+        <span class="badge bg-green-100 text-green-800">Update available</span>
+        {% else %}
+        <span class="badge bg-stone-100 text-stone-500">Up to date</span>
+        {% endif %}
+        <span class="text-sm text-stone-600">
+          Latest release:
+          {% if latest.html_url %}
+          <a href="{{ latest.html_url }}" class="font-medium text-scale-600 underline" target="_blank" rel="noopener">{{ latest.tag }}</a>
+          {% else %}
+          <span class="font-medium text-stone-800">{{ latest.tag }}</span>
+          {% endif %}
+          {% if latest.published_at %}<span class="text-xs text-stone-400">({{ latest.published_at | fmt_datetime }})</span>{% endif %}
+        </span>
+      </div>
+      {% if latest.body %}
+      <details class="text-sm text-stone-600">
+        <summary class="cursor-pointer text-xs font-medium uppercase tracking-wide text-stone-400">Release notes</summary>
+        <pre class="mt-2 whitespace-pre-wrap rounded-lg bg-stone-50 p-3 text-xs text-stone-600 ring-1 ring-stone-200">{{ latest.body }}</pre>
+      </details>
+      {% endif %}
+      {% if update_available %}
+      <form method="post" action="/settings/update/trigger"
+            onsubmit="return confirm('Request an update to {{ latest.tag }}?\n\nThe host will pull the new code and rebuild the container. The app will be briefly offline.');">
+        <button type="submit" class="btn-primary">Update now to {{ latest.tag }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% elif not check_error %}
+    <p class="mt-3 text-sm text-stone-500">No check run yet — use “Check for updates” below.</p>
+    {% endif %}
+
+    <div class="mt-4 flex flex-wrap items-center gap-2">
+      <form method="post" action="/settings/update/check">
+        <button type="submit" class="btn-secondary">Check for updates</button>
+      </form>
+      {% if checked_at %}
+      <span class="text-xs text-stone-400">Last checked {{ checked_at | fmt_datetime }}</span>
+      {% endif %}
+    </div>
+
+    <details class="mt-4 text-sm text-stone-500">
+      <summary class="cursor-pointer text-xs font-medium uppercase tracking-wide text-stone-400">Manual update</summary>
+      <p class="mt-2">If the automatic request doesn’t work, run this on the host:</p>
+      <pre class="mt-2 overflow-x-auto rounded-lg bg-stone-900 p-3 text-xs text-stone-100">cd /opt/openhusbandry &amp;&amp; git pull &amp;&amp; docker compose up -d --build</pre>
+    </details>
+  </div>
+</div>
+
+{% if update_requested %}
+<script>
+  (function () {
+    var box = document.getElementById('update-progress');
+    var log = document.getElementById('update-log');
+    if (!box) return;
+    var url = box.getAttribute('data-status-url');
+    var polls = 0;
+    var maxPolls = 100; // ~5 minutes at 3s intervals
+    function tick() {
+      polls += 1;
+      if (polls > maxPolls) return;
+      fetch(url, { headers: { Accept: 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (!data) { setTimeout(tick, 5000); return; }
+          if (data.log_tail && data.log_tail.length) {
+            log.textContent = data.log_tail.join('\n');
+            log.classList.remove('hidden');
+          }
+          if (data.requested) {
+            // Still waiting for the host watcher to pick it up.
+            setTimeout(tick, 3000);
+          } else {
+            // Request handled — the app is rebuilding; poll until it returns.
+            box.querySelector('p.font-medium').textContent =
+              'Update in progress — waiting for the app to come back…';
+            setTimeout(function () { window.location.reload(); }, 5000);
+          }
+        })
+        .catch(function () {
+          // App is restarting; keep trying with backoff.
+          setTimeout(tick, 5000);
+        });
+    }
+    setTimeout(tick, 3000);
+  })();
+</script>
+{% endif %}
+{% endblock %}
