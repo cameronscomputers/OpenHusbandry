@@ -99,14 +99,14 @@
       {% if user.role != 'viewer' %}
       <div class="mt-3 flex items-center justify-between border-t border-stone-100 pt-2">
         <span class="text-xs text-stone-400">Anchor {{ s.anchor_date }}</span>
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-3 leading-none">
           <a href="/schedules/{{ s.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
-          <form method="post" action="/schedules/{{ s.id }}/toggle">
+          <form method="post" action="/schedules/{{ s.id }}/toggle" class="contents">
             <button type="submit" class="text-xs font-medium text-scale-700 hover:text-scale-900">
               {{ 'Pause' if s.is_active else 'Resume' }}
             </button>
           </form>
-          <form method="post" action="/schedules/{{ s.id }}/delete"
+          <form method="post" action="/schedules/{{ s.id }}/delete" class="contents"
                 onsubmit="return confirm('Delete {{ s.name }} and its run history? This cannot be undone.');">
             <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
           </form>

@@ -134,13 +134,13 @@
                 <span class="w-full text-xs text-stone-500">{{ f.notes }}</span>
                 {% endif %}
               </div>
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-3 leading-none">
                 <span class="text-xs text-stone-400">
                   {{ f.fed_at | fmt_datetime }}{% if f.user %} · {{ f.user.display_name }}{% endif %}
                 </span>
                 {% if can_edit_reptile %}
                 <a href="/feedings/{{ f.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
-                <form method="post" action="/feedings/{{ f.id }}/delete"
+                <form method="post" action="/feedings/{{ f.id }}/delete" class="contents"
                       onsubmit="return confirm('Delete this feeding? Current stock is not affected.');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
                 </form>
@@ -215,11 +215,11 @@
                 <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ w.notes }}</span>
                 {% endif %}
               </div>
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-3 leading-none">
                 <span class="text-xs text-stone-400">{{ w.weighed_at | fmt_date }}{% if w.user %} · {{ w.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
                 <a href="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
-                <form method="post" action="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/delete" onsubmit="return confirm('Delete this weight entry?');">
+                <form method="post" action="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/delete" class="contents" onsubmit="return confirm('Delete this weight entry?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
                 </form>
                 {% endif %}
@@ -301,11 +301,11 @@
                 <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ e.notes }}</span>
                 {% endif %}
               </div>
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-3 leading-none">
                 <span class="text-xs text-stone-400">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
                 <a href="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
-                <form method="post" action="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/delete" onsubmit="return confirm('Delete this shed record?');">
+                <form method="post" action="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/delete" class="contents" onsubmit="return confirm('Delete this shed record?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
                 </form>
                 {% endif %}
@@ -380,13 +380,13 @@
                 <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ e.notes }}</span>
                 {% endif %}
               </div>
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-3 leading-none">
                 <span class="text-xs text-stone-400">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
                 {% if not e.shed %}
                 <a href="/reptiles/{{ reptile.id }}/events/{{ e.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
                 {% endif %}
-                <form method="post" action="/reptiles/{{ reptile.id }}/events/{{ e.id }}/delete" onsubmit="return confirm('Delete this event?');">
+                <form method="post" action="/reptiles/{{ reptile.id }}/events/{{ e.id }}/delete" class="contents" onsubmit="return confirm('Delete this event?');">
                   <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
                 </form>
                 {% endif %}

@@ -162,11 +162,6 @@
               <input type="checkbox" name="track_inventory" value="on" {% if item.track_inventory %}checked{% endif %}>
               Track stock quantity
             </label>
-            <label class="flex items-center gap-2 pb-2 text-sm text-stone-700">
-              <input type="hidden" name="is_active" value="off">
-              <input type="checkbox" name="is_active" value="on" {% if item.is_active %}checked{% endif %}>
-              Active
-            </label>
             <button type="submit" class="btn-secondary">Save</button>
           </div>
           {% if item.track_inventory and item.sizes %}
@@ -233,6 +228,10 @@
           <template x-if="showSizeEdit">
             <form method="post" action="/feeders/sizes/{{ size.id }}"
                   class="flex flex-col gap-3 border-t border-stone-200 p-3 sm:flex-row sm:items-end">
+              <div class="flex-1">
+                <label for="size-name-{{ size.id }}" class="label">Name</label>
+                <input type="text" id="size-name-{{ size.id }}" name="name" value="{{ size.name }}" class="input" required>
+              </div>
               <div class="flex-1">
                 <label for="size-supplier-{{ size.id }}" class="label">Supplier</label>
                 <input type="text" id="size-supplier-{{ size.id }}" name="supplier" value="{{ size.supplier or '' }}" class="input" placeholder="e.g. local feed store" autocomplete="off">

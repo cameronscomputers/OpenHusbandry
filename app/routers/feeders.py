@@ -319,24 +319,35 @@ def feeder_list(
         )
         for item in items
     }
-    size_ids = [size.id for sizes in visible_sizes.values() for size in sizes]
-    # Client-style search across parent name, size name, category and supplier.
+    # Search across parent name, size name, category and supplier. A hit on
+    # the parent (name/category) keeps every visible size; a hit only inside
+    # the size rows keeps just the matching sizes, so the card doesn't bury
+    # the match among the rest of the item's sizes.
     q = q.strip()
     if q:
         needle = q.lower()
 
-        def _matches(item: FeederItem) -> bool:
-            if needle in (item.name or "").lower():
-                return True
-            if needle in (item.category or "").lower():
-                return True
-            return any(
-                needle in (s.name or "").lower() or needle in (s.supplier or "").lower()
-                for s in visible_sizes.get(item.id, [])
-            )
+        def _size_matches(s: FeederSize) -> bool:
+            return needle in (s.name or "").lower() or needle in (s.supplier or "").lower()
 
-        items = [i for i in items if _matches(i)]
+        kept_items: list[FeederItem] = []
+        kept_sizes: dict[int, list[FeederSize]] = {}
+        for item in items:
+            sizes = visible_sizes.get(item.id, [])
+            if needle in (item.name or "").lower() or needle in (item.category or "").lower():
+                kept_items.append(item)
+                kept_sizes[item.id] = sizes
+            else:
+                matching = [s for s in sizes if _size_matches(s)]
+                if matching:
+                    kept_items.append(item)
+                    kept_sizes[item.id] = matching
+        items = kept_items
+        visible_sizes = kept_sizes
         page_categories = sorted({i.category for i in items}, key=str.lower)
+    # Recomputed after the search filter so the movements ledger below only
+    # shows rows for the sizes actually on the page.
+    size_ids = [size.id for sizes in visible_sizes.values() for size in sizes]
     # Pre-format last-restocked timestamps (UTC → viewer tz) router-side so the
     # template can render them as-is.
     restock_dates = {
@@ -426,7 +437,7 @@ def feeder_update(
     user: User = Depends(require_writer),
     name: str = Form(""),
     category: str = Form("Other"),
-    is_active: bool = Form(True),
+    is_active: bool | None = Form(None),
     storage_location: str = Form(""),
     track_inventory: bool = Form(True),
     low_stock_threshold: str = Form(""),
@@ -436,7 +447,9 @@ def feeder_update(
     supplier. Stock quantities and historical ``stock_movements`` are never
     touched here — only the threshold/target metadata. ``low_stock_threshold``
     and ``supplier`` apply to the item's first size (by sort order); blank
-    threshold keeps the current value."""
+    threshold keeps the current value. ``is_active`` is only changed when the
+    form sends it — the edit form no longer exposes it (archiving covers
+    deactivation), but older clients/imports may still post it."""
     item = db.get(FeederItem, item_id)
     if item is None or not can_edit(db, user, item):
         return flash_redirect("/feeders", "Feeder not found.")
@@ -445,7 +458,8 @@ def feeder_update(
         return flash_redirect("/feeders", "Feeder name is required.")
     item.name = name
     item.category = _normalize_category(category)
-    item.is_active = is_active
+    if is_active is not None:
+        item.is_active = is_active
     item.storage_location = storage_location.strip() or None
     item.track_inventory = track_inventory
     # Toggling to untracked gives the item its implicit "Standard" size so it
@@ -596,17 +610,20 @@ def feeder_size_update(
     size_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
+    name: str = Form(""),
     supplier: str = Form(""),
     low_stock_at: str = Form("5"),
     max_stock: str = Form(""),
 ):
-    """Edit a size's supplier, low-stock threshold and restock-up-to target
-    (name changes go through delete + recreate to keep the unique
-    name-per-item simple). Blank "restock up to" clears the target."""
+    """Edit a size's name, supplier, low-stock threshold and restock-up-to
+    target. Blank "restock up to" clears the target."""
     size = _get_size_or_none(db, size_id)
     item = size.item if size is not None else None
     if size is None or item is None or not can_edit(db, user, item):
         return flash_redirect("/feeders", "Feeder size not found.")
+    name = name.strip()
+    if not name:
+        return flash_redirect("/feeders", "Size name is required.")
     try:
         threshold = max(0, int(low_stock_at))
     except ValueError:
@@ -617,12 +634,18 @@ def feeder_size_update(
             target = max(0, int(max_stock))
         except ValueError:
             return flash_redirect("/feeders", "Restock up to must be a whole number.")
+    old_name = size.name
+    size.name = name
     size.supplier = supplier.strip() or None
     threshold_changed = size.stock is not None and size.stock.low_stock_at != threshold
     if size.stock is not None:
         size.stock.low_stock_at = threshold
         size.stock.max_stock = target
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return flash_redirect("/feeders", f"{name} already exists under {item.name}.")
     if threshold_changed:
         # The open alert's message embeds the old threshold (and whether one
         # is raised at all depends on it) — re-sync it after committing.
