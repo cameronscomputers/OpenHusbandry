@@ -653,6 +653,7 @@ def feeder_size_update(
         db.commit()
         if alert is not None:
             scheduler._push_ha(db.get(HASettings, 1), [alert])
+            scheduler._push_web([alert])
     return flash_redirect(
         "/feeders", f"Updated {item.name} — {size.name}."
     )
@@ -1024,6 +1025,7 @@ def shopping_item_restock(
     # alert was created or re-opened (rare; normally restocks resolve it).
     if low_stock_alert is not None:
         scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
+        scheduler._push_web([low_stock_alert])
     return flash_redirect(
         "/feeders/shopping-list",
         f"{size.item.name} — {size.name}: restocked {entry.desired_qty}, now {stock.quantity} in stock.",
@@ -1067,6 +1069,7 @@ def feeder_size_restock(
     # threshold — push if the alert was created or re-opened.
     if low_stock_alert is not None:
         scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
+        scheduler._push_web([low_stock_alert])
     return flash_redirect(
         "/feeders/shopping-list",
         f"{size.item.name} — {size.name}: restocked {quantity}, now {stock.quantity} in stock.",
@@ -1176,6 +1179,7 @@ def feeder_stock_adjust(
     # (or re-opens) the alert here, the same way a feeding does.
     if low_stock_alert is not None:
         scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
+        scheduler._push_web([low_stock_alert])
     item, label = size.item, ADJUST_LABELS[kind]
     return flash_redirect(
         "/feeders",

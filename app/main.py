@@ -2,6 +2,7 @@
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -56,6 +57,7 @@ from .routers import feeders as feeders_router
 from .routers import feedings as feedings_router
 from .routers import ha as ha_router
 from .routers import importer as importer_router
+from .routers import push as push_router
 from .routers import reptiles as reptiles_router
 from .routers import schedules as schedules_router
 from .routers import updates as updates_router
@@ -158,9 +160,26 @@ app.include_router(feeders_router.router)
 app.include_router(feedings_router.router)
 app.include_router(ha_router.router)
 app.include_router(importer_router.router)
+app.include_router(push_router.router)
 app.include_router(schedules_router.router)
 app.include_router(updates_router.router)
 app.include_router(alerts_router.router)
+
+
+@app.get("/sw.js", include_in_schema=False)
+def service_worker() -> Response:
+    """Serve the service worker at the site root.
+
+    A worker registered from /static/sw.js would be scoped to /static/ only;
+    serving it from / (with Service-Worker-Allowed) lets it control the whole
+    app. Read from disk on each request so container rebuilds never ship a
+    stale worker.
+    """
+    return Response(
+        content=(Path("app/static") / "sw.js").read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
 
 
 def home_redirect() -> RedirectResponse:

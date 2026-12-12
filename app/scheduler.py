@@ -56,6 +56,7 @@ from .models import (
     UserNotificationPref,
     utcnow,
 )
+from .webpush import send_to_user
 
 logger = logging.getLogger("keeper.scheduler")
 
@@ -294,6 +295,76 @@ def _push_ha(ha: HASettings | None, alerts: list[Alert]) -> None:
                     )
 
 
+def _alert_url(db: Session, alert: Alert) -> str:
+    """Deep link for a pushed notification: the resource the alert is about.
+
+    - schedule alerts → the schedule's target (reptile/enclosure detail),
+      falling back to /schedules when the target is gone or unsupported;
+    - sensor alerts → the mapped enclosure's detail page;
+    - low stock → the feeder inventory page;
+    - anything else (HA offline, …) → the dashboard.
+    """
+    if alert.reference_type == "schedule":
+        schedule = db.get(Schedule, alert.reference_id or 0)
+        if schedule is not None:
+            if schedule.target_type == "reptile":
+                return f"/reptiles/{schedule.target_id}"
+            if schedule.target_type == "enclosure":
+                return f"/enclosures/{schedule.target_id}"
+        return "/schedules"
+    if alert.reference_type == "ha_entity_mapping":
+        mapping = db.get(HAEntityMapping, alert.reference_id or 0)
+        if mapping is not None:
+            return f"/enclosures/{mapping.enclosure_id}"
+        return "/"
+    if alert.reference_type == "feeder_size":
+        return "/feeders"
+    return "/"
+
+
+def _push_web(alerts: list[Alert]) -> None:
+    """Fan newly raised alerts out to Web Push subscriptions (v1.2.0).
+
+    Mirrors ``_push_ha``'s fan-out: the same recipients (owner/share-holders/
+    admins, every user for room-wide alerts), the same per-resource mute, the
+    same ``alert.silenced`` skip. Payloads carry ``title``/``body``/``url``/
+    ``icon``; the service worker renders them as notifications. Push delivery
+    is best-effort — ``send_to_user`` never raises and prunes dead
+    subscriptions (HTTP 404/410) itself, and this wrapper logs any surprise
+    instead of breaking the alert engine (the rows are already committed).
+    """
+    if not alerts:
+        return
+    try:
+        # Callers have already committed; a fresh session keeps the recipient
+        # lookups independent of their (possibly closed) sessions.
+        with SessionLocal() as db:
+            for alert in alerts:
+                if alert.silenced:
+                    continue
+                resource = _alert_resource(db, alert)
+                if resource is None:
+                    recipients = list(db.scalars(select(User).order_by(User.id)).all())
+                else:
+                    recipients = _resource_recipients(db, resource[0], resource[1])
+                url = _alert_url(db, alert)
+                for user in recipients:
+                    if _muted(db, user, resource):
+                        continue
+                    send_to_user(
+                        db,
+                        user,
+                        {
+                            "title": NOTIFY_TITLE,
+                            "body": alert.message,
+                            "url": url,
+                            "icon": "/static/img/icon-192.png",
+                        },
+                    )
+    except Exception as exc:
+        logger.warning("Web push fan-out failed: %s", exc)
+
+
 def run_check_now(db: Session) -> dict:
     """Evaluate due schedules and stock levels, upserting alerts.
 
@@ -333,6 +404,7 @@ def run_check_now(db: Session) -> dict:
     db.commit()
 
     _push_ha(db.get(HASettings, 1), newly_raised)
+    _push_web(newly_raised)
     return {
         "overdue_schedules": len(schedules),
         "low_stock_sizes": len(_low_stock(db)),
@@ -462,6 +534,7 @@ def _ha_poll_once(db: Session, ha: HASettings) -> dict:
         logger.info("Resolved %s", open_offline.dedupe_key)
     db.commit()
     _push_ha(db.get(HASettings, 1), newly_raised)
+    _push_web(newly_raised)
     return {"mappings": len(mappings), "readings": updated, "new_alerts": len(newly_raised)}
 
 
@@ -490,6 +563,7 @@ def _ha_poll_job() -> None:
                 db.commit()
                 if created is not None:
                     _push_ha(db.get(HASettings, 1), [created])
+                    _push_web([created])
                 logger.warning("HA poll failed: %s", exc)
     except Exception:
         logger.exception("HA poll job failed")

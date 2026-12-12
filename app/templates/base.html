@@ -5,12 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ settings.app_name }}{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="OpenHusbandry">
+  <meta name="theme-color" content="#059669">
   <link rel="stylesheet" href="/static/css/app.css">
   <style>[x-cloak] { display: none !important; }</style>
   {# data-cfasync="false": keep Cloudflare Rocket Loader from rewriting these —
      it breaks Alpine.js initialization, which kills all interactive elements. #}
   <script src="/static/js/htmx.min.js" defer data-cfasync="false"></script>
   <script src="/static/js/alpine.min.js" defer data-cfasync="false"></script>
+  <script>
+    // Service worker (PWA install + Web Push). Only register over a secure
+    // context — browsers refuse SWs on plain HTTP except for localhost.
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' })
+          .catch(function (err) { console.warn('SW registration failed:', err); });
+      });
+    }
+  </script>
 </head>
 <body class="min-h-full">
   <div class="mx-auto flex min-h-full max-w-5xl flex-col px-4 py-4 sm:px-6">
@@ -70,6 +87,7 @@
             </button>
             <div x-show="settings" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200">
               <a href="/profile" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Profile</a>
+              <a href="/settings/device" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Device &amp; notifications</a>
               {% if ha_connected and user.role != 'viewer' %}
               <a href="/settings/ha" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Home Assistant</a>
               {% endif %}
@@ -111,6 +129,7 @@
             {% endif %}
             <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Settings</p>
             <a href="/profile" @click="mobile = false" class="{{ 'nav-link-active' if p == '/profile' else 'nav-link' }}">Profile</a>
+            <a href="/settings/device" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/device' else 'nav-link' }}">Device &amp; notifications</a>
             {% if ha_connected and user.role != 'viewer' %}
             <a href="/settings/ha" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/ha' else 'nav-link' }}">Home Assistant</a>
             {% endif %}

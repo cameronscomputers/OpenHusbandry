@@ -308,6 +308,7 @@ def _apply_feeding(
     # a warning on failure, so a bad HA state never fails the batch.
     if newly_raised:
         scheduler._push_ha(db.get(HASettings, 1), newly_raised)
+        scheduler._push_web(newly_raised)
 
     message = f"Feeding logged for {len(fed)} of {len(reptiles)} reptile(s)."
     if skipped:

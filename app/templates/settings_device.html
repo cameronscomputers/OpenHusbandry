@@ -1,0 +1,397 @@
+{% extends "base.html" %}
+{% block title %}Device &amp; notifications · {{ settings.app_name }}{% endblock %}
+{% block content %}
+{# Capture the install prompt as early as possible: beforeinstallprompt fires
+   at most once and only while we call preventDefault(), and it can beat
+   Alpine's deferred boot to the punch. The page component below picks the
+   stashed event up in init(). #}
+<script>
+  window.__ohDeferredPrompt = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    window.__ohDeferredPrompt = e;
+  });
+</script>
+{# Endpoints for the JS-side subscription management (tojson is safe in a
+   double-quoted attribute: Jinja escapes <, >, &, ' as \uXXXX). #}
+{% set endpoints_json = subscriptions | map(attribute='endpoint') | list | tojson %}
+<div class="mx-auto max-w-2xl space-y-6" x-data="devicePage({{ endpoints_json }})">
+
+  <div>
+    <h1 class="text-xl font-semibold text-stone-900">Device &amp; notifications</h1>
+    <p class="mt-1 text-sm text-stone-500">
+      Install OpenHusbandry as an app and get push notifications for due tasks,
+      low feeder stock, and sensor alerts — on this device only.
+    </p>
+  </div>
+
+  {# ------------------------------------------------------------------ #}
+  {# Install app                                                       #}
+  {# ------------------------------------------------------------------ #}
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Install app</h2>
+
+    {# Already running as an installed PWA #}
+    <div x-show="installed" x-cloak class="mt-3">
+      <span class="badge bg-scale-100 text-scale-800 ring-1 ring-scale-200">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="mr-1 h-3.5 w-3.5" aria-hidden="true">
+          <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clip-rule="evenodd"/>
+        </svg>
+        Installed as app
+      </span>
+      <p class="mt-2 text-sm text-stone-500">OpenHusbandry is running from your home screen.</p>
+    </div>
+
+    {# Native install available (Chrome/Edge/etc.) — not yet installed #}
+    <div x-show="!installed && canInstall" x-cloak class="mt-3">
+      <button type="button" class="btn-primary" @click="install()">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
+          <path d="M10.75 2.75a.75.75 0 00-1.5 0v8.614L6.295 8.235a.75.75 0 10-1.09 1.03l4.25 4.5a.75.75 0 001.09 0l4.25-4.5a.75.75 0 00-1.09-1.03l-2.955 3.129V2.75z"/>
+          <path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z"/>
+        </svg>
+        Install app
+      </button>
+      <p class="mt-2 text-xs text-stone-400">
+        Adds OpenHusbandry to your home screen / desktop and enables push notifications.
+      </p>
+    </div>
+
+    {# iOS Safari: no beforeinstallprompt — manual Add to Home Screen #}
+    <div x-show="!installed && isIOS" x-cloak class="mt-3">
+      <button type="button" class="btn-secondary" @click="iosHelp = !iosHelp" :aria-expanded="iosHelp">
+        How to install on iPhone / iPad
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" :class="iosHelp && 'rotate-180'" aria-hidden="true">
+          <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
+        </svg>
+      </button>
+      <div x-show="iosHelp" x-transition x-cloak class="mt-3 rounded-lg bg-stone-50 p-3 text-sm text-stone-600 ring-1 ring-stone-200">
+        <ol class="list-decimal space-y-1 pl-5">
+          <li>Tap the <strong>Share</strong> button <span aria-hidden="true">—</span> the square with an arrow pointing up.</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+          <li>Tap <strong>Add</strong> — OpenHusbandry appears on your home screen.</li>
+        </ol>
+      </div>
+    </div>
+
+    {# No install affordances: either the browser hasn't offered one yet, or
+       the page isn't a secure context (installs need HTTPS or localhost). #}
+    <div x-show="!installed && !canInstall && !isIOS" x-cloak class="mt-3 text-sm text-stone-500">
+      <template x-if="secure">
+        <p>
+          Your browser hasn't offered an install prompt yet. Installability is
+          earned — visit the site a few times and let it sit open for a bit,
+          then look for &ldquo;Install app&rdquo; / &ldquo;Add to Home
+          screen&rdquo; in your browser's menu.
+        </p>
+      </template>
+      <template x-if="!secure">
+        <p>
+          This page isn't a secure context, so browsers block both installing
+          and push notifications. Chrome and other browsers only allow PWA
+          installs over <strong>HTTPS</strong> or <strong>localhost</strong>.
+          Put OpenHusbandry behind TLS (Caddy, nginx + Let's Encrypt), a
+          Cloudflare Tunnel, or Tailscale, then revisit this page.
+        </p>
+      </template>
+    </div>
+  </div>
+
+  {# ------------------------------------------------------------------ #}
+  {# Push notifications                                                 #}
+  {# ------------------------------------------------------------------ #}
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">Push notifications</h2>
+    <p class="mt-1 text-sm text-stone-500">
+      Get notified on this device when a task is due, feeder stock runs low, or
+      a sensor leaves its safe range.
+    </p>
+
+    {% if not secure %}
+    {# Non-secure context: browsers only allow Service Workers over HTTPS #}
+    <div class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+      <p class="font-medium">Push notifications need HTTPS.</p>
+      <p class="mt-1">
+        You're reaching OpenHusbandry over plain HTTP on a non-localhost
+        address, which browsers block service workers on — and without a
+        service worker, browsers also refuse to install the app. Put it behind
+        a reverse proxy with TLS (Caddy, nginx + Let's Encrypt), a Cloudflare
+        Tunnel, or Tailscale, then revisit this page. (On
+        <code>localhost</code> itself, installs and push work over HTTP.)
+      </p>
+    </div>
+    {% else %}
+    <div class="mt-3 space-y-4">
+
+      {# Status line + toggle #}
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <p class="text-sm font-medium text-stone-700">Enable push notifications</p>
+          <p class="text-xs text-stone-400" x-show="!supported">
+            This browser doesn't support the Push API.
+          </p>
+          <p class="text-xs text-stone-400" x-show="supported && subscribed">
+            On — alerts raised in the app will appear on this device.
+          </p>
+          <p class="text-xs text-stone-400" x-show="supported && !subscribed && !busy">
+            Off — tap to allow notifications for this browser.
+          </p>
+        </div>
+        <button type="button" role="switch" :aria-checked="subscribed" x-cloak
+                x-show="supported"
+                :disabled="busy"
+                :class="subscribed ? 'bg-scale-600' : 'bg-stone-300'"
+                class="relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition disabled:opacity-50"
+                @click="togglePush()">
+          <span class="inline-block h-4 w-4 transform rounded-full bg-white transition"
+                :class="subscribed ? 'translate-x-6' : 'translate-x-1'"></span>
+        </button>
+      </div>
+
+      {# Feedback message #}
+      <div x-show="message" x-cloak
+           :class="messageKind === 'ok'
+             ? 'bg-green-50 text-green-800 ring-green-200'
+             : 'bg-red-50 text-red-800 ring-red-200'"
+           class="rounded-lg px-4 py-3 text-sm font-medium ring-1"
+           x-text="message"></div>
+
+      {# Test button #}
+      <div x-show="supported && subscribed" x-cloak>
+        <button type="button" class="btn-secondary" :disabled="busy" @click="sendTest()">
+          Send test push
+        </button>
+        <p class="mt-1 text-xs text-stone-400">
+          Sends a notification to every device subscribed below.
+        </p>
+      </div>
+
+      {# Subscribed devices #}
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-stone-400">
+          Subscribed devices
+        </h3>
+        {% if subscriptions %}
+        <ul class="mt-2 divide-y divide-stone-100 rounded-lg ring-1 ring-stone-200">
+          {% for sub in subscriptions %}
+          <li class="flex items-center justify-between gap-3 px-3 py-2"
+              data-endpoint="{{ sub.endpoint }}">
+            <div class="min-w-0">
+              <p class="truncate text-sm font-medium text-stone-700">
+                {{ sub.device_label or 'This device' }}
+              </p>
+              <p class="text-xs text-stone-400">
+                Added {{ sub.created_at | fmt_datetime }}
+              </p>
+            </div>
+            <button type="button"
+                    class="text-sm font-medium text-red-600 hover:text-red-700"
+                    @click="removeDevice($el.closest('li').dataset.endpoint)">
+              Remove
+            </button>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="mt-2 text-sm text-stone-400">No devices subscribed yet.</p>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+  // PWA install + Web Push page logic (v1.2.0). Plain JS in a global factory
+  // function so the Alpine x-data above can call it; runs after Alpine's
+  // deferred init, so navigator/DOM are ready.
+  window.devicePage = function (endpoints) {
+    return {
+      endpoints: Array.isArray(endpoints) ? endpoints.slice() : [],
+      installed: window.matchMedia('(display-mode: standalone)').matches
+        || window.navigator.standalone === true,
+      isIOS: /iphone|ipad|ipod/i.test(navigator.userAgent)
+        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+      canInstall: false,
+      iosHelp: false,
+      _deferredPrompt: null,
+
+      // Push state
+      secure: window.isSecureContext === true,
+      supported: 'serviceWorker' in navigator && 'PushManager' in window,
+      subscribed: false,
+      busy: false,
+      message: '',
+      messageKind: 'ok',
+
+      init() {
+        // Capture the install prompt if the browser already fired it before
+        // Alpine booted; otherwise wait for it.
+        if (window.__ohDeferredPrompt) {
+          this._deferredPrompt = window.__ohDeferredPrompt;
+          this.canInstall = true;
+        }
+        window.addEventListener('beforeinstallprompt', (e) => {
+          e.preventDefault();
+          this._deferredPrompt = e;
+          this.canInstall = true;
+        });
+        window.addEventListener('appinstalled', () => {
+          this.installed = true;
+          this.canInstall = false;
+        });
+        this.refreshSubscribed();
+      },
+
+      async install() {
+        if (!this._deferredPrompt) return;
+        this._deferredPrompt.prompt();
+        try { await this._deferredPrompt.userChoice; } catch (_) { /* dismissed */ }
+        this._deferredPrompt = null;
+        this.canInstall = false;
+      },
+
+      async _registration() {
+        return navigator.serviceWorker.ready;
+      },
+
+      async refreshSubscribed() {
+        if (!this.supported) return;
+        try {
+          const reg = await this._registration();
+          const sub = await reg.pushManager.getSubscription();
+          this.subscribed = !!sub;
+        } catch (_) {
+          this.subscribed = false;
+        }
+      },
+
+      _urlBase64ToUint8Array(base64String) {
+        const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+        const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const raw = window.atob(base64);
+        return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+      },
+
+      _guessLabel() {
+        const ua = navigator.userAgent;
+        let browser = 'Browser';
+        if (/Edg\//.test(ua)) browser = 'Edge';
+        else if (/Firefox\//.test(ua)) browser = 'Firefox';
+        else if (/Chrome\//.test(ua)) browser = 'Chrome';
+        else if (/Safari\//.test(ua)) browser = 'Safari';
+        const mobile = /Android|iPhone|iPad|iPod/i.test(ua)
+          || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        return (mobile ? 'Mobile · ' : 'Desktop · ') + browser;
+      },
+
+      _flash(kind, text) {
+        this.messageKind = kind;
+        this.message = text;
+      },
+
+      async togglePush() {
+        if (this.busy) return;
+        this.busy = true;
+        this.message = '';
+        try {
+          if (this.subscribed) {
+            await this.disablePush();
+          } else {
+            await this.enablePush();
+          }
+        } catch (err) {
+          this._flash('err', err && err.message ? err.message : 'Something went wrong.');
+        } finally {
+          this.busy = false;
+        }
+      },
+
+      async enablePush() {
+        const reg = await this._registration();
+        const resp = await fetch('/push/vapid-public-key');
+        if (!resp.ok) throw new Error('Could not fetch the push public key.');
+        const { public_key } = await resp.json();
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: this._urlBase64ToUint8Array(public_key),
+        });
+        const json = sub.toJSON();
+        const r = await fetch('/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: json.endpoint,
+            keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+            device_label: this._guessLabel(),
+          }),
+        });
+        if (!r.ok) {
+          // Server rejected it — undo the browser-side subscription.
+          try { await sub.unsubscribe(); } catch (_) { /* ignore */ }
+          throw new Error('The server rejected the subscription.');
+        }
+        if (!this.endpoints.includes(json.endpoint)) this.endpoints.push(json.endpoint);
+        this.subscribed = true;
+        this._flash('ok', 'Push notifications enabled on this device.');
+      },
+
+      async disablePush() {
+        const reg = await this._registration();
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          const endpoint = sub.endpoint;
+          await fetch('/push/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint }),
+          });
+          await sub.unsubscribe();
+          this.endpoints = this.endpoints.filter((e) => e !== endpoint);
+        }
+        this.subscribed = false;
+        this._flash('ok', 'Push notifications turned off for this browser.');
+      },
+
+      async sendTest() {
+        if (this.busy) return;
+        this.busy = true;
+        this.message = '';
+        try {
+          const r = await fetch('/push/test', { method: 'POST' });
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(data.error || 'Test push failed.');
+          this._flash('ok', `Test notification sent to ${data.sent} device(s).`);
+        } catch (err) {
+          this._flash('err', err && err.message ? err.message : 'Test push failed.');
+        } finally {
+          this.busy = false;
+        }
+      },
+
+      async removeDevice(endpoint) {
+        if (!endpoint || this.busy) return;
+        this.busy = true;
+        try {
+          const r = await fetch('/push/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint }),
+          });
+          if (!r.ok) throw new Error('Could not remove that device.');
+          this.endpoints = this.endpoints.filter((e) => e !== endpoint);
+          // Refresh the row from the server list: simplest is a reload, but
+          // keep it gentle — remove the <li> if it's still on the page.
+          const li = document.querySelector(`li[data-endpoint="${CSS.escape(endpoint)}"]`);
+          if (li) li.remove();
+          await this.refreshSubscribed();
+          this._flash('ok', 'Device removed.');
+        } catch (err) {
+          this._flash('err', err && err.message ? err.message : 'Could not remove that device.');
+        } finally {
+          this.busy = false;
+        }
+      },
+    };
+  };
+</script>
+{% endblock %}

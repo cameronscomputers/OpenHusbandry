@@ -363,6 +363,7 @@ def feeding_create(
     # a warning on failure, so a bad HA state never fails the feeding.
     if low_stock_alert is not None:
         scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
+        scheduler._push_web([low_stock_alert])
 
     message = f"Logged {count_int}x {'frozen-thawed' if feed_type == 'frozen_thawed' else feed_type or 'prey'} " \
         f"for {reptile.name} ({accepted})."

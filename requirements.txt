@@ -12,3 +12,4 @@ argon2-cffi==23.1.0
 itsdangerous==2.2.0
 pillow==11.3.0
 cryptography==44.0.2
+pywebpush==2.3.0

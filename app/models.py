@@ -709,6 +709,36 @@ class UserNotificationPref(Base):
     user: Mapped["User"] = relationship(back_populates="notification_prefs")
 
 
+class PushSubscription(Base):
+    """One browser/device Web Push subscription (v1.2.0).
+
+    ``endpoint`` is the push-service URL the browser registered; ``p256dh``
+    and ``auth`` are the browser's public key material needed to encrypt a
+    payload for it. ``device_label`` is a user-supplied name ("Pixel on the
+    shelf") shown in Settings → Device so a keeper can tell subscriptions
+    apart and remove the right one. The endpoint is unique: re-subscribing
+    the same browser refreshes the row in place instead of stacking dupes.
+    """
+
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(Text)
+    auth: Mapped[str] = mapped_column(Text)
+    device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (Index("idx_push_subscriptions_user", "user_id"),)
+
+    user: Mapped["User"] = relationship()
+
+
 class PasswordResetOTP(Base):
     """One-shot 6-digit code for the forgot-password flow.
 
