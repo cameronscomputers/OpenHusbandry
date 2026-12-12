@@ -144,8 +144,8 @@ def _overdue_schedules(db: Session) -> list[Schedule]:
 
 
 def _low_stock(db: Session) -> list[FeederStock]:
-    """Low-stock rows for tracked feeders only — archived feeders are out of
-    rotation, and untracked consumables have no stock to track."""
+    """Low-stock rows for tracked feeders only — archived feeders and sizes
+    are out of rotation, and untracked consumables have no stock to track."""
     return list(
         db.scalars(
             select(FeederStock)
@@ -155,6 +155,7 @@ def _low_stock(db: Session) -> list[FeederStock]:
                 FeederStock.quantity <= FeederStock.low_stock_at,
                 FeederItem.is_archived.is_(False),
                 FeederItem.track_inventory.is_(True),
+                FeederSize.is_archived.is_(False),
             )
         ).all()
     )

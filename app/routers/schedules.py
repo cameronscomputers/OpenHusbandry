@@ -59,6 +59,7 @@ from ..scoping import (
     scoped_filter,
     visible_ids,
 )
+from .feeders import _size_label
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -290,11 +291,11 @@ def _size_options(
 ) -> list[tuple[int, str]]:
     """Feeder-size choices, limited to feeders the user owns or has an
     ``edit`` share on (``user=None`` = unscoped, e.g. read-only contexts).
-    Archived feeders are excluded — they're out of active rotation."""
+    Archived feeders and sizes are excluded — they're out of active rotation."""
     query = (
         select(FeederSize)
         .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
-        .where(FeederItem.is_archived.is_(False))
+        .where(FeederItem.is_archived.is_(False), FeederSize.is_archived.is_(False))
         .order_by(FeederSize.feeder_item_id, FeederSize.sort_order, FeederSize.name)
     )
     if user is not None:
@@ -302,7 +303,7 @@ def _size_options(
         if feeder_scope is not None:
             query = query.where(FeederSize.feeder_item_id.in_(select(FeederItem.id).where(feeder_scope)))
     sizes = db.scalars(query).all()
-    return [(s.id, f"{s.item.name} — {s.name}") for s in sizes]
+    return [(s.id, _size_label(s)) for s in sizes]
 
 
 # The quick-log feeding form offers a third status the full feeding form
@@ -778,7 +779,13 @@ def schedule_done_feeding(
     size_id = int(feeder_size_id) if feeder_size_id.strip() else None
     if size_id is not None:
         size = db.get(FeederSize, size_id)
-        if size is None or size.item is None or not size.item.is_active or size.item.is_archived:
+        if (
+            size is None
+            or size.item is None
+            or not size.item.is_active
+            or size.item.is_archived
+            or size.is_archived
+        ):
             return flash_redirect("/schedules", "Feeder size not found.")
 
     # Explicit checkbox wins: present with a truthy value → deduct; absent → no.

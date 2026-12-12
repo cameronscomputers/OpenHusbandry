@@ -365,6 +365,7 @@ def home(
             FeederStock.quantity <= FeederStock.low_stock_at,
             FeederItem.is_archived.is_(False),
             FeederItem.track_inventory.is_(True),
+            FeederSize.is_archived.is_(False),
         )
         .order_by(FeederItem.name, FeederSize.name)
     )

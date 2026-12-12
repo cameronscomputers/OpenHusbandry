@@ -24,11 +24,11 @@
   </div>
 
   <p class="px-1 text-sm text-stone-500">
-    Feeders at or below their low-stock threshold appear here automatically, along with any flagged
-    untracked consumables (powdered diets, supplements). Mark Restocked adds each entry's order
-    quantity — by default the top-up to the size's "restock up to" target, or the low-stock threshold
-    if no target is set — and you can override the order quantity on any entry. Add manual items for
-    anything else you need to buy — link one to a feeder size to use one-click Mark Restocked.
+    Feeders at or below their low-stock threshold appear here automatically. Mark Restocked adds each
+    entry's order quantity — by default the top-up to the size's "restock up to" target, or the
+    low-stock threshold if no target is set — and you can override the order quantity on any entry.
+    Add manual items for anything else you need to buy, including untracked consumables (powdered
+    diets, supplements) — link one to a feeder size to use one-click Mark Restocked.
   </p>
 
   <template x-if="showAdd">
@@ -109,12 +109,8 @@
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-medium {{ 'text-stone-400 line-through' if entry.kind == 'manual' and entry.purchased else 'text-stone-900' }}">{{ entry.name }}</span>
               {% if entry.kind == 'auto' %}
-              {% if entry.untracked %}
-              <span class="badge bg-stone-100 text-stone-600">flagged for restock</span>
-              {% else %}
               <span class="badge bg-amber-100 text-amber-800">low stock</span>
               <span class="text-xs text-stone-500">{{ entry.qty }} left (low at {{ entry.threshold }})</span>
-              {% endif %}
               {% else %}
               {% if entry.purchased %}
               <span class="badge bg-scale-100 text-scale-700">purchased</span>
@@ -130,15 +126,7 @@
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-3">
-            {% if entry.kind == 'auto' and entry.untracked %}
-            {% if entry.can_edit and user.role != 'viewer' %}
-            <form method="post" action="/feeders/{{ entry.item_id }}/restock-flag">
-              <button type="submit" class="btn-primary">Mark Restocked</button>
-            </form>
-            {% else %}
-            <span class="text-xs text-stone-400">no edit access</span>
-            {% endif %}
-            {% elif entry.kind == 'auto' %}
+            {% if entry.kind == 'auto' %}
             {% if entry.can_edit and user.role != 'viewer' %}
             <form method="post" action="/feeders/sizes/{{ entry.id }}/restock">
               <button type="submit" class="btn-primary">Mark Restocked</button>

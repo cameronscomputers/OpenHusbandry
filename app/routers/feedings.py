@@ -42,6 +42,7 @@ from ..models import (
     utcnow,
 )
 from ..scoping import can_edit, scoped_edit_filter
+from .feeders import _size_label
 from ..timeutil import (
     is_future_local,
     local_now_input,
@@ -128,7 +129,11 @@ def _size_options(
     query = (
         select(FeederSize)
         .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
-        .where(FeederItem.is_active.is_(True), FeederItem.is_archived.is_(False))
+        .where(
+            FeederItem.is_active.is_(True),
+            FeederItem.is_archived.is_(False),
+            FeederSize.is_archived.is_(False),
+        )
         .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
     )
     if user is not None:
@@ -136,7 +141,7 @@ def _size_options(
         if feeder_scope is not None:
             query = query.where(feeder_scope)
     sizes = db.scalars(query).all()
-    return [(s.id, f"{s.item.name} — {s.name}") for s in sizes]
+    return [(s.id, _size_label(s)) for s in sizes]
 
 
 def _last_feeding(db: Session, reptile_id: int) -> Feeding | None:
@@ -167,6 +172,7 @@ def _prefill_form(
             .where(
                 FeederItem.is_active.is_(True),
                 FeederItem.is_archived.is_(False),
+                FeederSize.is_archived.is_(False),
                 FeederItem.track_inventory.is_(False),
             )
         )
@@ -279,7 +285,13 @@ def feeding_create(
     size_id = int(feeder_size_id) if feeder_size_id.strip() else None
     if size_id is not None:
         size = db.get(FeederSize, size_id)
-        if size is None or size.item is None or not size.item.is_active or size.item.is_archived:
+        if (
+            size is None
+            or size.item is None
+            or not size.item.is_active
+            or size.item.is_archived
+            or size.is_archived
+        ):
             return flash_redirect("/feedings/new", "Feeder size not found.")
 
     # Explicit value always wins; field absent → default for this combination
@@ -386,23 +398,28 @@ def _render_edit(
     """Render the edit form prefilled from the feeding's current values."""
     size = feeding.feeder_size
     size_options = [
-        (s.id, f"{s.item.name} — {s.name}")
+        (s.id, _size_label(s))
         for s in db.scalars(
             select(FeederSize)
             .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
-            .where(FeederItem.is_active.is_(True), FeederItem.is_archived.is_(False))
+            .where(
+                FeederItem.is_active.is_(True),
+                FeederItem.is_archived.is_(False),
+                FeederSize.is_archived.is_(False),
+            )
             .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
         )
     ]
-    # Keep the feeding's current size selectable even if its feeder has been
-    # archived, so saving the form doesn't silently drop the link.
+    # Keep the feeding's current size selectable even if its feeder (or the
+    # size itself) has been archived, so saving the form doesn't silently
+    # drop the link.
     if (
         size is not None
         and size.item is not None
-        and size.item.is_archived
+        and (size.item.is_archived or size.is_archived)
         and all(sid != size.id for sid, _ in size_options)
     ):
-        size_options.append((size.id, f"{size.item.name} — {size.name} (archived)"))
+        size_options.append((size.id, f"{_size_label(size)} (archived)"))
     context = {
         "user": user,
         "settings": get_settings(),

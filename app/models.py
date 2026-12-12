@@ -168,9 +168,6 @@ class FeederItem(Base):
     track_inventory: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("1"), nullable=False
     )
-    needs_restock: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=text("0"), nullable=False
-    )
     created_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
     )
@@ -192,6 +189,9 @@ class FeederSize(Base):
     sort_order: Mapped[int] = mapped_column(INTEGER, default=0, server_default=text("0"))
     supplier: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_restocked_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_archived: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("0"), nullable=False
+    )
 
     __table_args__ = (UniqueConstraint("feeder_item_id", "name"),)
 

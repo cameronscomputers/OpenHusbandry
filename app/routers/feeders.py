@@ -64,9 +64,11 @@ ADJUST_LABELS = {"restock": "restocked", "waste": "discarded", "correction": "co
 
 
 def _normalize_category(raw: str) -> str:
-    """Trim custom category text; fall back to "Other" when blank. Any
-    non-blank value is kept as-is (presets are only suggestions)."""
-    return (raw or "").strip() or "Other"
+    """Trim custom category text and store it in Title Case; fall back to
+    "Other" when blank. Presets are only suggestions — any non-blank value
+    is kept (e.g. "rodent" → "Rodent")."""
+    value = (raw or "").strip()
+    return value.title() if value else "Other"
 
 
 def _login_redirect() -> RedirectResponse:
@@ -86,6 +88,31 @@ def _get_size_or_none(db: Session, size_id: int) -> FeederSize | None:
     size = db.get(FeederSize, size_id)
     if size is None or size.item is None or not size.item.is_active or size.item.is_archived:
         return None
+    return size
+
+
+def _size_label(size: FeederSize) -> str:
+    """Dropdown label for a feeder size. Untracked consumables carry a single
+    implicit "Standard" size, so the redundant suffix is elided there."""
+    if size.name == "Standard" and not size.item.track_inventory:
+        return size.item.name
+    return f"{size.item.name} — {size.name}"
+
+
+def _ensure_default_size(db: Session, item: FeederItem) -> FeederSize | None:
+    """Create the implicit "Standard" size for an untracked consumable.
+
+    Untracked feeders (powdered diets, supplements) have no stock counts, but
+    they still need one selectable size so feeding logs and schedules can
+    link to them. Called when a feeder is created untracked or toggled to
+    untracked; a no-op when the item already has sizes.
+    """
+    if item.track_inventory or item.sizes:
+        return None
+    size = FeederSize(feeder_item_id=item.id, name="Standard", sort_order=1)
+    db.add(size)
+    db.flush()  # populate size.id before the stock row's FK needs it
+    db.add(FeederStock(feeder_size_id=size.id, quantity=0, low_stock_at=5, max_stock=None))
     return size
 
 
@@ -254,6 +281,7 @@ def feeder_list(
     request: Request,
     location: str = "",
     category: str = "",
+    q: str = "",
     show_archived: bool = False,
     all_keepers: bool = Depends(get_all_keepers),
     db: Session = Depends(get_db),
@@ -270,17 +298,45 @@ def feeder_list(
     # Categories present on feeders this user can see (incl. archived, so the
     # filter bar doesn't reshuffle when toggling the archive view).
     active_categories = sorted({i.category for i in items if i.category}, key=str.lower)
-    has_archived = any(i.is_archived for i in items)
+    has_archived = any(i.is_archived or any(s.is_archived for s in i.sizes) for i in items)
     if not show_archived:
         items = [i for i in items if not i.is_archived]
     if location:
         items = [i for i in items if i.storage_location == location]
     if category:
-        items = [i for i in items if i.category == category]
+        # Case-insensitive: legacy rows may still hold lowercase values while
+        # new saves normalize to Title Case.
+        items = [i for i in items if (i.category or "").lower() == category.lower()]
     # Group headings come from the categories actually on this page — custom
     # text categories wouldn't be in CATEGORIES.
     page_categories = sorted({i.category for i in items}, key=str.lower)
-    size_ids = [size.id for item in items for size in item.sizes]
+    # Archived sizes are hidden unless the archive view is on, so the size
+    # count, rows and low-stock badges all respect the toggle.
+    visible_sizes = {
+        item.id: sorted(
+            (s for s in item.sizes if show_archived or not s.is_archived),
+            key=lambda s: (s.sort_order, s.name),
+        )
+        for item in items
+    }
+    size_ids = [size.id for sizes in visible_sizes.values() for size in sizes]
+    # Client-style search across parent name, size name, category and supplier.
+    q = q.strip()
+    if q:
+        needle = q.lower()
+
+        def _matches(item: FeederItem) -> bool:
+            if needle in (item.name or "").lower():
+                return True
+            if needle in (item.category or "").lower():
+                return True
+            return any(
+                needle in (s.name or "").lower() or needle in (s.supplier or "").lower()
+                for s in visible_sizes.get(item.id, [])
+            )
+
+        items = [i for i in items if _matches(i)]
+        page_categories = sorted({i.category for i in items}, key=str.lower)
     # Pre-format last-restocked timestamps (UTC → viewer tz) router-side so the
     # template can render them as-is.
     restock_dates = {
@@ -306,10 +362,12 @@ def feeder_list(
             "user": user,
             "settings": get_settings(),
             "items": items,
+            "visible_sizes": visible_sizes,
             "categories": CATEGORIES,
             "page_categories": page_categories,
             "active_categories": active_categories,
             "category": category,
+            "q": q,
             "show_archived": show_archived,
             "has_archived": has_archived,
             "adjust_kinds": ADJUST_KINDS,
@@ -340,16 +398,18 @@ def feeder_create(
     name = name.strip()
     if not name:
         return flash_redirect("/feeders", "Feeder name is required.")
-    db.add(
-        FeederItem(
-            name=name,
-            category=_normalize_category(category),
-            storage_location=storage_location.strip() or None,
-            track_inventory=track_inventory,
-            owner_id=user.id,
-        )
+    item = FeederItem(
+        name=name,
+        category=_normalize_category(category),
+        storage_location=storage_location.strip() or None,
+        track_inventory=track_inventory,
+        owner_id=user.id,
     )
+    db.add(item)
     try:
+        db.flush()  # populate item.id so the implicit size can reference it
+        if not track_inventory:
+            _ensure_default_size(db, item)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -388,6 +448,10 @@ def feeder_update(
     item.is_active = is_active
     item.storage_location = storage_location.strip() or None
     item.track_inventory = track_inventory
+    # Toggling to untracked gives the item its implicit "Standard" size so it
+    # stays selectable in feeding logs and schedules.
+    if not track_inventory:
+        _ensure_default_size(db, item)
     sizes = sorted(item.sizes, key=lambda s: (s.sort_order, s.name))
     target_size = sizes[0] if sizes else None
     changed_sizes: list[FeederSize] = []
@@ -474,26 +538,6 @@ def feeder_archive(
     db.commit()
     action = "Archived" if item.is_archived else "Unarchived"
     return flash_redirect("/feeders", f"{action} {item.name}.")
-
-
-@router.post("/feeders/{item_id}/restock-flag")
-def feeder_restock_flag(
-    item_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_writer),
-):
-    """Toggle the "flag for restock" marker.
-
-    Untracked consumables (powdered diets, supplements) have no stock count;
-    flagging one puts it on the shopping list until the flag is cleared.
-    """
-    item = db.get(FeederItem, item_id)
-    if item is None or not can_edit(db, user, item):
-        return flash_redirect("/feeders", "Feeder not found.")
-    item.needs_restock = not item.needs_restock
-    db.commit()
-    state = "flagged for restock" if item.needs_restock else "no longer flagged"
-    return flash_redirect("/feeders", f"{item.name} is {state}.")
 
 
 # ---------- Size CRUD ----------
@@ -599,14 +643,44 @@ def feeder_size_delete(
 ):
     size = db.get(FeederSize, size_id)
     item = size.item if size is not None else None
-    if size is None or item is None or not can_edit(db, user, item):
+    if size is None or item is None or (item.owner_id != user.id and user.role != "admin"):
         return flash_redirect("/feeders", "Feeder size not found.")
     name = size.name
+    # Detach historical feeding logs so they survive the cascade — same
+    # pattern as feeder_delete.
+    for feeding in db.scalars(
+        select(Feeding).where(Feeding.feeder_size_id == size.id)
+    ):
+        feeding.feeder_size_id = None
     # Resolve this size's open low-stock alert before the cascade removes it.
     _clear_size_alerts(db, [size.id])
     db.delete(size)  # cascades to stock row and ledger rows
     db.commit()
     return flash_redirect("/feeders", f"Deleted {item.name} — {name}.")
+
+
+@router.post("/feeders/sizes/{size_id}/archive")
+def feeder_size_archive(
+    size_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+):
+    """Toggle a single size's archived state.
+
+    Archived sizes drop out of the feeding/schedule/shopping-list dropdowns
+    and the low-stock alerts, but their historical feeding rows stay linked
+    for reporting. Owners and admins only, matching the item-level archive.
+    """
+    size = db.get(FeederSize, size_id)
+    item = size.item if size is not None else None
+    if size is None or item is None or (item.owner_id != user.id and user.role != "admin"):
+        return flash_redirect("/feeders", "Feeder size not found.")
+    size.is_archived = not size.is_archived
+    if size.is_archived:
+        _clear_size_alerts(db, [size.id])
+    db.commit()
+    action = "Archived" if size.is_archived else "Unarchived"
+    return flash_redirect("/feeders", f"{action} {item.name} — {size.name}.")
 
 
 # ---------- Shopping list (per-keeper) ----------
@@ -642,30 +716,12 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
             continue
         if not item.track_inventory:
             # Untracked consumables (powdered diets, supplements) have no
-            # stock count — they only surface while flagged for restock, and
-            # as one item-level entry (no per-size stock to track).
-            if not item.needs_restock:
-                continue
-            sizes = sorted(item.sizes, key=lambda s: (s.sort_order, s.name))
-            entries.append(
-                {
-                    "kind": "auto",
-                    "untracked": True,
-                    "id": None,
-                    "item_id": item.id,
-                    "name": item.name,
-                    "qty": None,
-                    "order_qty": 1,
-                    "qty_pinned": False,
-                    "threshold": None,
-                    "supplier": sizes[0].supplier if sizes else None,
-                    "location": item.storage_location,
-                    "can_edit": can_edit(db, user, item),
-                    "last_restocked": None,
-                }
-            )
+            # stock count and never surface automatically — add them as
+            # manual items when they need restocking.
             continue
         for size in item.sizes:
+            if size.is_archived:
+                continue
             stock = size.stock
             if stock is None or stock.quantity > stock.low_stock_at:
                 continue
@@ -673,7 +729,6 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
             entries.append(
                 {
                     "kind": "auto",
-                    "untracked": False,
                     "id": size.id,
                     "item_id": item.id,
                     "name": f"{item.name} — {size.name}",
@@ -694,7 +749,7 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
     ).all():
         size = entry.feeder_size
         if size is not None and size.item is not None and size.item.is_active and not size.item.is_archived:
-            name = f"{size.item.name} — {size.name}"
+            name = _size_label(size)
             linked = True
             supplier = size.supplier or entry.supplier
             location = size.item.storage_location
@@ -784,8 +839,9 @@ def shopping_list_page(
     if scope is not None:
         size_q = size_q.where(scope)
     size_q = size_q.where(FeederItem.is_active.is_(True), FeederItem.is_archived.is_(False))
+    size_q = size_q.where(FeederSize.is_archived.is_(False))
     sizes = [
-        {"id": size.id, "label": f"{size.item.name} — {size.name}"}
+        {"id": size.id, "label": _size_label(size)}
         for size in db.scalars(size_q.order_by(FeederItem.name, FeederSize.name)).all()
     ]
     if supplier not in ("", None) and supplier not in suppliers:
@@ -835,6 +891,7 @@ def shopping_item_add(
             or size.item is None
             or not size.item.is_active
             or size.item.is_archived
+            or size.is_archived
             or not can_view(db, user, size.item)
         ):
             return flash_redirect("/feeders/shopping-list", "That feeder size is not available.")
