@@ -15,6 +15,14 @@ services:
       # Secret for signing session cookies — generate with: openssl rand -hex 32
       SECRET_KEY: CHANGE_ME_64_hex_chars
       ALLOW_REGISTRATION: "false"
+      # Outbound email for password-reset codes (optional; Settings → Email
+      # overrides these). Leave unset to disable email resets entirely.
+      # SMTP_HOST: smtp.example.com
+      # SMTP_PORT: "587"
+      # SMTP_USER: ""
+      # SMTP_PASSWORD: ""
+      # SMTP_FROM: ""
+      # SMTP_USE_TLS: "true"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).status==200 else 1)"]

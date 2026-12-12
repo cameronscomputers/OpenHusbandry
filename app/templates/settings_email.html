@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Email · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-2xl space-y-6">
+  <div>
+    <h1 class="text-xl font-semibold text-stone-900">Email</h1>
+    <p class="mt-1 text-sm text-stone-500">
+      Outbound email delivers password-reset codes on the login screen.
+      Settings saved here override the <code>SMTP_*</code> environment variables.
+    </p>
+  </div>
+
+  {% if effective %}
+  <div class="rounded-lg bg-green-50 px-4 py-3 text-sm font-medium text-green-800 ring-1 ring-green-200">
+    Email is configured
+    {% if source == 'database' %}(settings saved below)
+    {% elif source == 'environment' %}(via SMTP_* environment variables){% endif %}.
+  </div>
+  {% else %}
+  <div class="rounded-lg bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800 ring-1 ring-amber-200">
+    Email isn't configured yet, so password-reset codes can't be sent.
+    Enter an SMTP server below, or set the <code>SMTP_*</code> environment variables.
+  </div>
+  {% endif %}
+
+  <div class="card p-4">
+    <h2 class="text-sm font-semibold text-stone-700">SMTP settings</h2>
+    <form method="post" action="/settings/email" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <div>
+        <label for="smtp-host" class="label">SMTP host</label>
+        <input type="text" id="smtp-host" name="host" class="input" autocomplete="off"
+               placeholder="{{ settings.smtp_host or 'smtp.example.com' }}"
+               value="{{ form.host }}">
+      </div>
+      <div>
+        <label for="smtp-port" class="label">Port</label>
+        <input type="number" id="smtp-port" name="port" class="input" min="1" max="65535"
+               value="{{ form.port }}">
+      </div>
+      <div>
+        <label for="smtp-user" class="label">Username (optional)</label>
+        <input type="text" id="smtp-user" name="smtp_user" class="input" autocomplete="off"
+               placeholder="{{ settings.smtp_user or 'leave blank for no auth' }}"
+               value="{{ form.smtp_user }}">
+      </div>
+      <div>
+        <label for="smtp-password" class="label">Password</label>
+        <input type="password" id="smtp-password" name="password" class="input" autocomplete="off"
+               placeholder="{{ 'Stored — leave blank to keep' if password_saved else 'SMTP password' }}">
+        {% if password_saved %}
+        <p class="mt-1 text-xs text-stone-400">Encrypted at rest; leave blank to keep it.</p>
+        {% endif %}
+      </div>
+      <div>
+        <label for="smtp-from" class="label">From address (optional)</label>
+        <input type="email" id="smtp-from" name="from_addr" class="input" autocomplete="off"
+               placeholder="{{ settings.smtp_from or 'defaults to the username' }}"
+               value="{{ form.from_addr }}">
+      </div>
+      <div class="flex items-end pb-2">
+        <label class="flex items-center gap-2 text-sm text-stone-700">
+          <input type="checkbox" name="use_tls" class="rounded"
+                 {% if form.use_tls %}checked{% endif %}>
+          Use STARTTLS (recommended)
+        </label>
+      </div>
+      <div class="sm:col-span-2">
+        <label for="smtp-test-to" class="label">Send test email to</label>
+        <input type="email" id="smtp-test-to" name="to_addr" class="input" autocomplete="email"
+               value="{{ form.to_addr }}" placeholder="you@example.com">
+        <p class="mt-1 text-xs text-stone-400">
+          The test button sends with the values above, even before you save —
+          your entries stay put either way.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 sm:col-span-2">
+        <button type="submit" class="btn-primary">Save settings</button>
+        <button type="submit" formaction="/settings/email/test" class="btn-secondary">Send test email</button>
+      </div>
+    </form>
+    {% if row and row.host and row.host.strip() %}
+    <a href="/settings/email/clear"
+       class="mt-3 inline-block text-sm font-medium text-stone-500 hover:text-stone-700"
+       onclick="return confirm('Clear the saved SMTP host and fall back to the environment variables?');">
+      Clear (use env vars)
+    </a>
+    {% endif %}
+    {% if row and row.updated_at %}
+    <p class="mt-3 text-xs text-stone-500">Last updated {{ row.updated_at | fmt_datetime }}.</p>
+    {% endif %}
+  </div>
+
+  <p class="text-xs text-stone-400">
+    Common ports: 587 (STARTTLS), 465 (implicit TLS — not currently supported), 25 (plain, usually blocked).
+  </p>
+</div>
+{% endblock %}

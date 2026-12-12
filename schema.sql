@@ -13,6 +13,16 @@ CREATE TABLE users (
     last_login_at TEXT
 );
 
+CREATE TABLE password_reset_otps (               -- forgot-password flow
+    id            INTEGER PRIMARY KEY,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    otp_hash      TEXT NOT NULL,                 -- argon2id hash of the 6-digit code
+    expires_at    TEXT NOT NULL,                 -- UTC, 15 min after issue
+    attempts      INTEGER NOT NULL DEFAULT 0,    -- max 5 verification tries
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX idx_password_reset_otps_user ON password_reset_otps(user_id);
+
 -- ============ ENCLOSURES & REPTILES ============
 CREATE TABLE enclosures (
     id         INTEGER PRIMARY KEY,
@@ -195,3 +205,15 @@ CREATE TABLE alerts (
     resolved_at   TEXT
 );
 CREATE INDEX idx_alerts_open ON alerts(created_at DESC) WHERE resolved_at IS NULL;
+
+-- ============ EMAIL ============
+CREATE TABLE email_settings (                    -- exactly one row; SMTP for password resets
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    host          TEXT,                          -- NULL/empty = fall back to SMTP_* env vars
+    port          INTEGER,
+    user          TEXT,
+    password_ciphertext BLOB,                    -- Fernet-encrypted (same key as HA token)
+    from_addr     TEXT,
+    use_tls       INTEGER NOT NULL DEFAULT 1,
+    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);

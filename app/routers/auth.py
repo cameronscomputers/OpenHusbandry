@@ -1,6 +1,9 @@
 """Auth + account management routes (login, register, /admin/users, /profile)."""
+import logging
+import secrets
 import time
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
@@ -17,15 +20,30 @@ from ..auth import (
     hash_password,
     require_admin,
     set_session_cookie,
+    sign,
+    sign_flash,
     touch_last_login,
+    unsign,
     verify_password,
 )
 from ..config import get_settings
 from ..database import get_db
+from ..email import EmailError, send_password_reset_email, smtp_configured
 from ..ha import HAError, decrypt_token, ha_notify_push, ha_notify_services
-from ..models import Event, Feeding, HASettings, StockMovement, User, Weight
+from ..models import (
+    Event,
+    Feeding,
+    HASettings,
+    PasswordResetOTP,
+    StockMovement,
+    User,
+    Weight,
+    utcnow,
+)
 
 from ..jinja import templates  # shared env — see app/jinja.py
+
+logger = logging.getLogger("keeper.auth")
 
 router = APIRouter()
 ROLES = ("admin", "keeper", "viewer")
@@ -67,9 +85,14 @@ def email_exists(db: Session, email: str) -> bool:
 def login_page(request: Request, user: User | None = Depends(get_current_user)):
     if user is not None:
         return RedirectResponse("/", status_code=303)
-    return templates.TemplateResponse(
-        request, "login.html", {"settings": get_settings(), "error": None}
+    # Pick up a flash message (e.g. "Password updated" after a reset).
+    flash = get_flash(request)
+    response = templates.TemplateResponse(
+        request, "login.html", {"settings": get_settings(), "error": None, "flash": flash}
     )
+    if flash and request.cookies.get(FLASH_COOKIE):
+        response.delete_cookie(FLASH_COOKIE)
+    return response
 
 
 @router.post("/login")
@@ -190,6 +213,217 @@ def register(
     return redirect
 
 
+# ---------- Forgot password (email OTP) ----------
+
+# Pending-OTP cookie: links the "send me a code" step to the "enter code"
+# step without putting anything in the URL. Signed, short-lived (the OTP's
+# own TTL), and http-only.
+PENDING_RESET_COOKIE = "pwd_reset"
+OTP_TTL_MINUTES = 15
+OTP_MAX_ATTEMPTS = 5
+
+
+def _render_forgot(request: Request, db: Session, template_error: str | None = None,
+                   email: str = "", step: str | None = None, status_code: int = 200):
+    """Shared renderer for both forgot-password steps.
+
+    Picks up any flash message (e.g. the generic "code is on its way" notice
+    set by the POST redirect) and clears the flash cookie, matching the
+    pattern used by the admin users page.
+    """
+    flash = get_flash(request)
+    context = {
+        "settings": get_settings(),
+        "error": template_error,
+        "flash": flash,
+        "step": step,
+        "email": email,
+        "email_configured": smtp_configured(db),
+        "otp_ttl_minutes": OTP_TTL_MINUTES,
+    }
+    response = templates.TemplateResponse(
+        request, "forgot_password.html", context, status_code=status_code
+    )
+    if flash and request.cookies.get(FLASH_COOKIE):
+        response.delete_cookie(FLASH_COOKIE)
+    return response
+
+
+def _forgot_page(
+    request: Request,
+    db: Session,
+    error: str | None = None,
+    email: str = "",
+    status_code: int = 200,
+):
+    return _render_forgot(request, db, error, email, None, status_code)
+
+
+def _verify_page(
+    request: Request,
+    db: Session,
+    error: str | None = None,
+    status_code: int = 200,
+    email: str | None = None,
+):
+    return _render_forgot(request, db, error, email or "", "verify", status_code)
+
+
+@router.get("/forgot-password")
+def forgot_password_page(request: Request, db: Session = Depends(get_db)):
+    return _forgot_page(request, db)
+
+
+@router.post("/forgot-password")
+def forgot_password_request(
+    request: Request,
+    db: Session = Depends(get_db),
+    email: str = Form(...),
+):
+    email = email.strip()
+    # Format problems are the only thing revealed here — they depend solely on
+    # the submitted input, not on whether an account exists.
+    if not email or "@" not in email:
+        return _forgot_page(request, db, "Please enter a valid email address.", email)
+
+    # Enumeration-safe: the response below is identical whether or not the
+    # account exists — always advance to the verify step with the same
+    # generic flash. The pending cookie is only set when a code could
+    # actually be sent; without it the verify step answers with the same
+    # generic "invalid or expired" error an unknown email would get.
+    response = RedirectResponse("/forgot-password/verify", status_code=303)
+    response.set_cookie(
+        FLASH_COOKIE,
+        sign_flash(
+            "If an account exists for that email, a reset code is on its way. "
+            f"The code expires in {OTP_TTL_MINUTES} minutes."
+        ),
+        max_age=60,
+        httponly=True,
+        samesite="lax",
+    )
+
+    user = db.scalar(select(User).where(func.lower(User.email) == email.lower()))
+    if user is None or not smtp_configured(db):
+        if user is not None:
+            logger.warning(
+                "password reset requested for %s but email is not configured", user.email
+            )
+        return response
+
+    # One outstanding code per user: drop any earlier ones first.
+    db.execute(
+        PasswordResetOTP.__table__.delete().where(PasswordResetOTP.user_id == user.id)
+    )
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=OTP_TTL_MINUTES)
+    ).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    db.add(
+        PasswordResetOTP(
+            user_id=user.id,
+            otp_hash=hash_password(code),
+            expires_at=expires_at,
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        # The redirect above is returned regardless: internal failures must
+        # not become an enumeration signal (only this account's owner would
+        # ever notice — they simply won't receive a code).
+        logger.exception("could not create reset code for user %s", user.id)
+        return response
+
+    # Send outside the transaction: a failed SMTP send must not lose the row
+    # (the user can retry via "Send a new one"), and a slow SMTP server must
+    # not hold the DB open. Send failures stay in the logs — surfacing them
+    # on the page would reveal that the account exists.
+    try:
+        send_password_reset_email(db, user.email, code)
+    except EmailError:
+        logger.exception("reset code email failed for user %s", user.id)
+
+    response.set_cookie(
+        PENDING_RESET_COOKIE,
+        sign({"uid": user.id}),
+        max_age=OTP_TTL_MINUTES * 60,
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
+@router.get("/forgot-password/verify")
+def forgot_password_verify_page(request: Request, db: Session = Depends(get_db)):
+    # Render the verify step unconditionally. Bouncing cookie-less visitors
+    # back to step 1 would reveal that no code was issued for the email they
+    # just submitted — the verify form must look identical either way.
+    return _verify_page(request, db)
+
+
+@router.post("/forgot-password/verify")
+def forgot_password_verify(
+    request: Request,
+    db: Session = Depends(get_db),
+    otp: str = Form(...),
+    password: str = Form(...),
+    password_confirm: str = Form(...),
+):
+    # Only format-level errors are surfaced before the code is checked —
+    # they depend on the submitted input alone, not on account state.
+    if len(password) < 8:
+        return _verify_page(request, db, "New password must be at least 8 characters.", 400)
+    if password != password_confirm:
+        return _verify_page(request, db, "Passwords do not match.", 400)
+
+    # Enumeration-safe: a missing/expired cookie, a deleted account, or a
+    # missing/expired/voided code all produce the same generic error. Never
+    # redirect or hint at which of these actually happened.
+    invalid_code = _verify_page(
+        request, db, "Invalid or expired reset code — request a new one below.", 400
+    )
+    payload = unsign(request.cookies.get(PENDING_RESET_COOKIE) or "", max_age=OTP_TTL_MINUTES * 60)
+    user = db.get(User, payload.get("uid")) if payload else None
+    if user is None:
+        return invalid_code
+
+    pending = db.scalar(
+        select(PasswordResetOTP)
+        .where(PasswordResetOTP.user_id == user.id)
+        .order_by(PasswordResetOTP.id.desc())
+    )
+    if pending is None or pending.expires_at < utcnow() or pending.attempts >= OTP_MAX_ATTEMPTS:
+        if pending is not None:
+            db.delete(pending)
+            db.commit()
+        return invalid_code
+
+    otp = (otp or "").strip()
+    if not otp.isdigit() or len(otp) != 6 or not verify_password(pending.otp_hash, otp):
+        pending.attempts += 1
+        db.commit()
+        remaining = OTP_MAX_ATTEMPTS - pending.attempts
+        return _verify_page(
+            request,
+            db,
+            f"Invalid code. {remaining} attempt{'s' if remaining != 1 else ''} left before it's voided.",
+            400,
+        )
+
+    # Code valid: set the new password, consume the code, end the flow.
+    user.password_hash = hash_password(password)
+    db.delete(pending)
+    db.commit()
+
+    response = flash_redirect(
+        "/login", "Password updated — log in with your new password."
+    )
+    response.delete_cookie(PENDING_RESET_COOKIE)
+    return response
+
+
 # ---------- Admin: user management (admin role only) ----------
 
 
@@ -292,6 +526,31 @@ def admin_reset_password(
     return flash_redirect("/admin/users", f"Password reset for {user.email}.")
 
 
+@router.post("/admin/users/{user_id}/email")
+def admin_set_email(
+    user_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+    email: str = Form(...),
+):
+    user = db.get(User, user_id)
+    if user is None:
+        return flash_redirect("/admin/users", "User not found.")
+    email = email.strip()
+    if not email or "@" not in email:
+        return flash_redirect("/admin/users", "Please enter a valid email address.")
+    if email.lower() != user.email.lower():
+        if email_exists(db, email):
+            return flash_redirect("/admin/users", "That email is already registered.")
+        user.email = email
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return flash_redirect("/admin/users", "That email is already registered.")
+    return flash_redirect("/admin/users", f"Email updated for {email}.")
+
+
 @router.post("/admin/users/{user_id}/delete")
 def admin_delete_user(
     user_id: int,
@@ -388,6 +647,7 @@ def profile_update(
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
     display_name: str = Form(...),
+    email: str = Form(""),
     ha_notify_service: str = Form(""),
     current_password: str = Form(""),
     new_password: str = Form(""),
@@ -395,23 +655,44 @@ def profile_update(
     if user is None:
         return RedirectResponse("/login", status_code=303)
     display_name = display_name.strip()
+    email = email.strip()
     if not display_name:
-        return _profile_render(request, user, db, "Display name cannot be empty.")
+        return _profile_render(request, user, db, "Display name cannot be empty.", email)
+    if not email or "@" not in email:
+        return _profile_render(
+            request, user, db, "Please enter a valid email address.", email
+        )
+    if email.lower() != user.email.lower() and email_exists(db, email):
+        return _profile_render(
+            request, user, db, "An account with that email already exists.", email
+        )
     if new_password:
         if len(new_password) < 8:
             return _profile_render(
-                request, user, db, "New password must be at least 8 characters."
+                request, user, db, "New password must be at least 8 characters.", email
             )
         if not verify_password(user.password_hash, current_password):
-            return _profile_render(request, user, db, "Current password is incorrect.")
+            return _profile_render(
+                request, user, db, "Current password is incorrect.", email
+            )
         user.password_hash = hash_password(new_password)
         message = "Password updated."
     else:
         message = "Profile updated."
     user.display_name = display_name
+    if email.lower() != user.email.lower():
+        user.email = email
+        message = "Profile updated — your login email has changed."
     service = ha_notify_service.strip()
     user.ha_notify_service = service if service else None
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Lost a race against a concurrent signup for the same email.
+        db.rollback()
+        return _profile_render(
+            request, user, db, "An account with that email already exists.", email
+        )
     return flash_redirect("/profile", message)
 
 
@@ -459,7 +740,7 @@ def profile_ha_test(
     return flash_redirect("/profile", f"Test notification sent via {service}.")
 
 
-def _profile_render(request: Request, user: User, db: Session, error: str):
+def _profile_render(request: Request, user: User, db: Session, error: str, email: str = ""):
     return templates.TemplateResponse(
         request,
         "profile.html",
@@ -468,6 +749,7 @@ def _profile_render(request: Request, user: User, db: Session, error: str):
             "settings": get_settings(),
             "flash": None,
             "error": error,
+            "email_value": email or user.email,
             **_ha_notify_context(db),
         },
         status_code=400,

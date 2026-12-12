@@ -22,6 +22,17 @@ class Settings(BaseSettings):
     allow_registration: bool = False
     # Viewer timezone for rendering (storage is always UTC).
     tz: str = "America/Toronto"
+    # --- Email (password-reset OTP) -------------------------------------
+    # Leave SMTP_HOST empty to disable the forgot-password flow; the login
+    # page then tells users to ask an admin for a password reset. When set,
+    # these are the fallback defaults for Settings → Email (the admin UI can
+    # override them; the password is Fernet-encrypted at rest there).
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
 
     @property
     def database_url(self) -> str:

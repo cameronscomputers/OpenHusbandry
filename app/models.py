@@ -705,3 +705,61 @@ class UserNotificationPref(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="notification_prefs")
+
+
+class PasswordResetOTP(Base):
+    """One-shot 6-digit code for the forgot-password flow.
+
+    The code is stored argon2id-hashed (never plaintext) with a 15-minute UTC
+    expiry and a per-code attempt counter (max 5). Requesting a new code
+    deletes the user's outstanding ones, so only the latest email is valid.
+    """
+
+    __tablename__ = "password_reset_otps"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    otp_hash: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[str] = mapped_column(Text)  # UTC, YYYY-MM-DDTHH:MM:SS.mmmZ
+    attempts: Mapped[int] = mapped_column(
+        INTEGER, default=0, server_default=text("0"), nullable=False
+    )
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (
+        Index("idx_password_reset_otps_user", "user_id"),
+    )
+
+    user: Mapped["User"] = relationship()
+
+
+class EmailSettings(Base):
+    """SMTP configuration for outbound email (password-reset OTPs).
+
+    Exactly one row (id=1), mirroring HASettings. ``host`` empty/absent =
+    fall back to the SMTP_* environment variables in app/config.py; with
+    neither configured the forgot-password flow is disabled and the UI tells
+    users to contact an admin. ``password_ciphertext`` is Fernet-encrypted at
+    rest with the same data-volume key as the HA token (app/ha.py).
+    """
+
+    __tablename__ = "email_settings"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    host: Mapped[str | None] = mapped_column(Text, nullable=True)
+    port: Mapped[int | None] = mapped_column(INTEGER, nullable=True)
+    user: Mapped[str | None] = mapped_column(Text, nullable=True)
+    password_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    from_addr: Mapped[str | None] = mapped_column(Text, nullable=True)
+    use_tls: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("1"), nullable=False
+    )
+    updated_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (CheckConstraint("id = 1"),)
