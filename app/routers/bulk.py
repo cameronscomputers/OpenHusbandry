@@ -52,6 +52,7 @@ from .feedings import (
     _resolve_low_stock_alert,
     _size_options,
 )
+from .schedules import close_due_feeding_schedules
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -300,6 +301,9 @@ def _apply_feeding(
         if new_alert is not None:
             newly_raised.append(new_alert)
         _resolve_low_stock_alert(db, stock, size)
+        # This feeding satisfies the reptile's currently-due feeding
+        # schedules — staged with the rest of the batch, committed below.
+        close_due_feeding_schedules(db, reptile.id, feeding.id)
         fed.append(reptile.name)
 
     db.commit()

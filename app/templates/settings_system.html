@@ -240,10 +240,21 @@
         <div class="rounded-lg bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
           <dt class="text-xs font-medium text-stone-400">Database (keeper.db)</dt>
           <dd class="mt-0.5 text-sm text-stone-800">{{ db_human }}</dd>
+          {% if free_bytes > 0 %}
+          <dd class="text-xs text-stone-500">{{ free_human }} reclaimable after deletions</dd>
+          {% endif %}
         </div>
         <div class="rounded-lg bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
           <dt class="text-xs font-medium text-stone-400">Photos ({{ photo_count }} file{{ '' if photo_count == 1 else 's' }})</dt>
           <dd class="mt-0.5 text-sm text-stone-800">{{ photo_bytes }}</dd>
+          {% if orphan_count > 0 %}
+          <dd class="mt-1 text-xs text-amber-700">
+            {{ orphan_count }} orphaned ({{ orphan_bytes }}) — not linked to any reptile
+          </dd>
+          <form method="post" action="/settings/backup/clean-orphans" class="mt-2">
+            <button type="submit" class="btn-secondary">Remove orphaned photos</button>
+          </form>
+          {% endif %}
         </div>
       </dl>
       <p class="mt-3 text-xs text-stone-500">
@@ -251,6 +262,25 @@
         <code class="font-mono">/data</code> in the container). A backup is a read-only snapshot —
         downloading never locks or modifies the live database.
       </p>
+    </div>
+
+    <div class="card p-4">
+      <h3 class="text-sm font-semibold text-stone-700">Compact database</h3>
+      <p class="mt-1 text-sm text-stone-500">
+        Deleting records never shrinks <code class="font-mono">keeper.db</code> by itself —
+        SQLite keeps the freed pages in the file for reuse, so the size stays put
+        {% if free_bytes > 0 %}
+        (<span class="font-medium text-stone-700">{{ free_human }}</span> is currently free).
+        {% else %}
+        .
+        {% endif %}
+        Compacting rebuilds the database without those pages and hands the space back to
+        the disk. The app keeps serving, but writes pause while the rebuild runs (about a
+        second per 50&nbsp;MB).
+      </p>
+      <form method="post" action="/settings/backup/compact" class="mt-4">
+        <button type="submit" class="btn-secondary">Compact database</button>
+      </form>
     </div>
 
     <div class="card p-4">

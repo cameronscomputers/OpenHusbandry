@@ -65,6 +65,7 @@ from ..scoping import (
     scoped_filter,
     share_targets,
 )
+from ..timeutil import local_today, utc_to_local_date
 from .feeders import _size_label
 
 from ..jinja import templates  # shared env — see app/jinja.py
@@ -211,6 +212,61 @@ def _finish_cycle(db: Session, schedule: Schedule, user: User, record: object,
     return flash_redirect("/schedules", message)
 
 
+def close_due_feeding_schedules(db: Session, reptile_id: int, feeding_id: int) -> int:
+    """Close a reptile's currently-due feeding cycles after a feeding was
+    logged outside the schedules page (the feeding form or the bulk page).
+
+    A logged feeding satisfies every active feeding schedule targeting this
+    reptile whose current due date is today or earlier (viewer-local — the
+    same comparison the due/overdue badges use): each closed cycle gets a
+    ``ScheduleRun`` linked to the feeding, ``next_due_at`` advances one
+    period (rolled past ``now``), and any open ``overdue:schedule:<id>``
+    alert resolves — the same bookkeeping ``_finish_cycle`` does for the
+    done routes. Schedules not yet due keep their countdown: feeding early
+    doesn't push a cycle back.
+
+    Stages changes only — the caller's transaction commits or rolls back as
+    a unit. Returns the number of schedules closed.
+    """
+    today = local_today()
+    schedules = db.scalars(
+        select(Schedule).where(
+            Schedule.kind == "feeding",
+            Schedule.target_type == "reptile",
+            Schedule.target_id == reptile_id,
+            Schedule.is_active.is_(True),
+        )
+    ).all()
+    closed = 0
+    for schedule in schedules:
+        due_local = utc_to_local_date(schedule.next_due_at)
+        if not due_local or due_local > today:
+            continue  # not due yet — the countdown stands
+        due_date = schedule.next_due_at[:10]
+        # UNIQUE(schedule_id, due_date): a run for this due date may already
+        # exist (e.g. a re-anchored schedule pointing back at a past date) —
+        # advance the cycle without duplicating the run row.
+        already_run = db.scalar(
+            select(ScheduleRun.id).where(
+                ScheduleRun.schedule_id == schedule.id,
+                ScheduleRun.due_date == due_date,
+            )
+        )
+        if already_run is None:
+            db.add(
+                ScheduleRun(
+                    schedule_id=schedule.id,
+                    due_date=due_date,
+                    feeding_id=feeding_id,
+                    created_at=utcnow(),
+                )
+            )
+        schedule.next_due_at = _advance_due(schedule.next_due_at, schedule.period, schedule.unit)
+        _resolve_overdue_alert(db, schedule)
+        closed += 1
+    return closed
+
+
 def _share_context(db: Session, user: User, schedule: Schedule) -> dict:
     """Context for the share controls on a schedule card.
 
@@ -260,6 +316,13 @@ def schedule_list(
     if visible is not None:
         query = query.where(Schedule.id.in_(visible or [-1]))
     schedules = db.scalars(query.order_by(Schedule.next_due_at.asc(), Schedule.id)).all()
+    # Template-only overdue flag: due today is NOT overdue — it only becomes
+    # overdue once local today is strictly after the due date (same rule and
+    # guarded comparison as the scheduler's alert check).
+    today = local_today()
+    for s in schedules:
+        due_local = utc_to_local_date(s.next_due_at)
+        s.overdue = bool(due_local) and due_local < today
     visible_reptile_ids = {s.target_id for s in schedules if s.target_type == "reptile"}
     visible_enclosure_ids = {s.target_id for s in schedules if s.target_type == "enclosure"}
     reptiles = {
@@ -288,7 +351,6 @@ def schedule_list(
             "quick_log_statuses": QUICK_LOG_STATUSES,
             "size_options": _size_options(db, user, all_keepers),
             "share_contexts": {s.id: _share_context(db, user, s) for s in schedules},
-            "now_ts": utcnow(),
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
         },

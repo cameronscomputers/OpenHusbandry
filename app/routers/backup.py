@@ -22,14 +22,16 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from ..auth import flash_redirect, require_admin
 from ..config import get_settings
-from ..database import engine
+from ..database import engine, get_db
 from ..ha import KEY_FILENAME
-from ..models import User
+from ..models import Reptile, User
 
 router = APIRouter()
 
@@ -171,19 +173,33 @@ def _replace_file(src: Path, dest: Path, mode: int | None = None) -> None:
 
 
 def _replace_photos_dir(src: Path, dest: Path) -> None:
-    """Swap the photos directory in place: rename current out, new in, drop old."""
+    """Swap the photos directory in place, tolerating a cross-filesystem ``src``.
+
+    The staged copy lives in the OS temp dir while ``dest`` is on the data
+    volume, so ``os.replace(src, dest)`` would fail with EXDEV. Copy the
+    staged tree into ``dest``'s parent first, then swap with same-directory
+    renames only — those stay atomic and readers never see a partial tree.
+    """
     src.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        old = dest.with_name(f".photos-old-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}")
-        os.replace(dest, old)
-        try:
-            os.replace(src, dest)
-        except Exception:
-            os.replace(old, dest)  # put the original back
-            raise
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+    staged = dest.with_name(f".photos-new-{stamp}")
+    old = dest.with_name(f".photos-old-{stamp}")
+    try:
+        shutil.copytree(src, staged)
+        if dest.exists():
+            os.replace(dest, old)
+            try:
+                os.replace(staged, dest)
+            except Exception:
+                os.replace(old, dest)  # put the original back
+                raise
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            os.replace(staged, dest)
+    except Exception:
+        shutil.rmtree(staged, ignore_errors=True)
         shutil.rmtree(old, ignore_errors=True)
-    else:
-        os.replace(src, dest)
+        raise
 
 
 def _run_alembic_upgrade() -> None:
@@ -300,6 +316,102 @@ async def restore_backup(
         "Backup restored successfully — the database (and photos/HA key, if the backup included them) "
         "is now the restored copy.",
     )
+
+
+def _compact_database() -> tuple[int, int]:
+    """Rebuild ``keeper.db`` in place (``VACUUM``) and return (before, after) sizes.
+
+    SQLite never returns space freed by DELETEs to the filesystem on its own —
+    deleted rows leave pages on the file's freelist, so the file only grows.
+    VACUUM rewrites the database without them. It runs on its own connection
+    (not the app's pool) with a busy timeout so it waits out — rather than
+    fails on — brief write locks from in-flight requests; WAL readers don't
+    block it, and the whole rebuild takes about a second per 50 MB.
+
+    The database runs in WAL mode, where VACUUM's rebuilt pages land in the
+    ``-wal`` sidecar and the main file keeps its old size until a checkpoint.
+    So after the VACUUM we force ``wal_checkpoint(TRUNCATE)``: that folds the
+    rebuilt pages back into ``keeper.db`` and zeroes the WAL, which is what
+    actually makes the on-disk size drop. (If a long-running reader blocks the
+    checkpoint the rebuild is still committed and will land on the next one —
+    the reported size then simply reflects the pre-checkpoint file.)
+    """
+    settings = get_settings()
+    db_path = _db_path(settings)
+    before = db_path.stat().st_size if db_path.exists() else 0
+    conn = sqlite3.connect(str(db_path), timeout=30)
+    try:
+        conn.isolation_level = None  # autocommit — VACUUM cannot run in a transaction
+        conn.execute("VACUUM")
+        # Fold the rebuilt pages back into the main file and reset the WAL so
+        # the space is genuinely returned to the filesystem.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        conn.close()
+    after = db_path.stat().st_size if db_path.exists() else 0
+    return before, after
+
+
+@router.post("/settings/backup/compact")
+def compact_database(user: User = Depends(require_admin)):
+    """Admin-only: reclaim disk space by rebuilding the database."""
+    try:
+        before, after = _compact_database()
+    except sqlite3.Error as e:
+        return flash_redirect(
+            "/settings#backup", f"Could not compact the database: {e}"
+        )
+    saved = before - after
+    if saved > 0:
+        message = (
+            f"Database compacted: {_human(before)} → {_human(after)} "
+            f"({_human(saved)} reclaimed)."
+        )
+    else:
+        message = f"Database compacted — nothing to reclaim (currently {_human(after)})."
+    return flash_redirect("/settings#backup", message)
+
+
+@router.post("/settings/backup/clean-orphans")
+def clean_orphan_photos(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    """Admin-only: delete photo files no reptile references anymore.
+
+    Deleting a reptile (or its owner) removes the photo file, but rows that
+    predate that cleanup — or were removed by other means — can leave files
+    behind. This reconciles ``photos/`` with the ``reptiles.photo_path``
+    column so the Backups card's photo count reflects real photos.
+    """
+    settings = get_settings()
+    photos_dir = settings.photos_dir
+    if not photos_dir.is_dir():
+        return flash_redirect("/settings#backup", "No photos directory to clean.")
+    referenced = {
+        p
+        for (p,) in db.execute(
+            select(Reptile.photo_path).where(Reptile.photo_path.isnot(None))
+        )
+    }
+    removed = 0
+    freed = 0
+    for path in sorted(photos_dir.rglob("*")):
+        if not path.is_file() or path.name in referenced:
+            continue
+        try:
+            freed += path.stat().st_size
+            path.unlink()
+            removed += 1
+        except OSError:
+            pass
+    if removed:
+        return flash_redirect(
+            "/settings#backup",
+            f"Removed {removed} orphaned photo file"
+            f"{'s' if removed != 1 else ''} ({_human(freed)} reclaimed).",
+        )
+    return flash_redirect("/settings#backup", "No orphaned photos to remove.")
 
 
 def _human(n: float) -> str:

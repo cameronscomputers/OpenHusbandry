@@ -31,10 +31,14 @@ from ..database import get_db
 from ..email import EmailError, send_password_reset_email, smtp_configured
 from ..ha import HAError, decrypt_token, ha_notify_push, ha_notify_services
 from ..models import (
+    Enclosure,
     Event,
+    FeederItem,
     Feeding,
     HASettings,
     PasswordResetOTP,
+    ResourceShare,
+    Reptile,
     StockMovement,
     User,
     Weight,
@@ -42,6 +46,8 @@ from ..models import (
 )
 
 from ..jinja import templates  # shared env — see app/jinja.py
+
+from .reptiles import _remove_photo_file  # photo file cleanup for cascaded deletes
 
 logger = logging.getLogger("keeper.auth")
 
@@ -456,6 +462,7 @@ def admin_users_page(
         select(func.count()).select_from(User).where(User.role == "admin")
     )
     flash = get_flash(request)
+    owned_counts = {u.id: _owned_counts(db, u.id) for u in users}
     response = templates.TemplateResponse(
         request,
         "admin_users.html",
@@ -466,6 +473,7 @@ def admin_users_page(
             "admin_count": admin_count,
             "settings": get_settings(),
             "flash": flash,
+            "owned_counts": owned_counts,
         },
     )
     if request.cookies.get(FLASH_COOKIE):
@@ -569,12 +577,96 @@ def admin_set_email(
     return flash_redirect("/admin/users", f"Email updated for {email}.")
 
 
+def _owned_counts(db: Session, user_id: int) -> dict:
+    """Count the reptiles/enclosures/feeder items a user owns (delete-form UI)."""
+    return {
+        "reptiles": db.query(Reptile).filter(Reptile.owner_id == user_id).count(),
+        "enclosures": db.query(Enclosure).filter(Enclosure.owner_id == user_id).count(),
+        "feeder_items": db.query(FeederItem).filter(FeederItem.owner_id == user_id).count(),
+    }
+
+
+def _transfer_user_owned(db: Session, user: User, target: User):
+    """Move everything ``user`` owns to ``target`` (mirrors reptile_transfer).
+
+    Returns the target's display name for the flash message. Reptiles in an
+    enclosure the target cannot access are unhoused, exactly like the
+    per-reptile transfer flow.
+    """
+    target_name = target.display_name or target.email
+    db.query(Enclosure).filter(Enclosure.owner_id == user.id).update(
+        {Enclosure.owner_id: target.id}, synchronize_session=False
+    )
+    db.query(FeederItem).filter(FeederItem.owner_id == user.id).update(
+        {FeederItem.owner_id: target.id}, synchronize_session=False
+    )
+    for reptile in db.query(Reptile).filter(Reptile.owner_id == user.id).all():
+        enclosure_id = reptile.enclosure_id
+        if enclosure_id is not None and target.role != "admin":
+            enclosure = db.get(Enclosure, enclosure_id)
+            has_access = enclosure is not None and (
+                enclosure.owner_id == target.id
+                or db.scalar(
+                    select(ResourceShare.id).where(
+                        ResourceShare.resource_type == "enclosure",
+                        ResourceShare.resource_id == enclosure.id,
+                        ResourceShare.shared_with_user_id == target.id,
+                    )
+                )
+                is not None
+            )
+            if not has_access:
+                enclosure_id = None
+        reptile.enclosure_id = enclosure_id
+        reptile.owner_id = target.id
+        db.add(
+            Event(
+                reptile_id=reptile.id,
+                event_type="transfer",
+                notes=f"Ownership transferred to {target_name} on account deletion.",
+                user_id=None,
+            )
+        )
+    return target_name
+
+
+def _delete_user_owned(db: Session, user_id: int) -> list[str]:
+    """Delete everything ``user_id`` owns; SQLite cascades the dependents.
+
+    Returns the photo filenames of the owned reptiles so the caller can remove
+    the files after committing — the bulk row deletes below bypass the photo
+    cleanup that the single-reptile delete route performs.
+    """
+    photos = [
+        p
+        for (p,) in db.execute(
+            select(Reptile.photo_path).where(
+                Reptile.owner_id == user_id, Reptile.photo_path.isnot(None)
+            )
+        )
+    ]
+    db.query(Reptile).filter(Reptile.owner_id == user_id).delete(synchronize_session=False)
+    db.query(Enclosure).filter(Enclosure.owner_id == user_id).delete(synchronize_session=False)
+    db.query(FeederItem).filter(FeederItem.owner_id == user_id).delete(synchronize_session=False)
+    return photos
+
+
 @router.post("/admin/users/{user_id}/delete")
 def admin_delete_user(
     user_id: int,
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
+    owned_action: str = Form(""),
+    transfer_to: int | None = Form(None),
 ):
+    """Delete a user account.
+
+    Owned reptiles/enclosures/feeder items must be handled explicitly:
+    ``owned_action=transfer`` (with ``transfer_to``) moves them to another
+    keeper/admin; ``owned_action=delete`` removes them with the account.
+    Activity records (feedings, weights, events, stock movements) keep
+    existing and just lose their user link.
+    """
     user = db.get(User, user_id)
     if user is None:
         return flash_redirect("/admin/users", "User not found.")
@@ -587,14 +679,68 @@ def admin_delete_user(
         return flash_redirect(
             "/admin/users", "You cannot delete the last remaining admin."
         )
+
+    counts = _owned_counts(db, user.id)
+    has_owned = any(counts.values())
+    if has_owned and owned_action not in ("transfer", "delete"):
+        return flash_redirect(
+            "/admin/users",
+            "This user owns reptiles, enclosures and/or feeder items — "
+            "choose whether to transfer them or delete them.",
+        )
+
+    target = None
+    if owned_action == "transfer":
+        target = db.get(User, transfer_to) if transfer_to else None
+        if target is None or target.id == user.id or target.role not in ("keeper", "admin"):
+            return flash_redirect(
+                "/admin/users", "Transfer needs another keeper or admin account."
+            )
+        # Per-owner name uniqueness on reptiles: bail before writing anything
+        # if the target already has a same-named reptile.
+        for reptile in db.query(Reptile).filter(Reptile.owner_id == user.id).all():
+            clash = db.scalar(
+                select(Reptile.id)
+                .where(
+                    Reptile.owner_id == target.id,
+                    Reptile.name == reptile.name,
+                    Reptile.id != reptile.id,
+                )
+                .limit(1)
+            )
+            if clash:
+                return flash_redirect(
+                    "/admin/users",
+                    f"{target.display_name or target.email} already owns a reptile "
+                    f"named {reptile.name} — rename or delete that one first.",
+                )
+
+    orphan_photos: list[str] = []
+    if owned_action == "transfer":
+        target_name = _transfer_user_owned(db, user, target)
+    elif owned_action == "delete":
+        orphan_photos = _delete_user_owned(db, user.id)
+
     # History tables (feedings, weights, events, stock movements) reference
-    # users.id with no ON DELETE action, so keep the rows and drop the link;
-    # everything else is ON DELETE SET NULL / CASCADE and handled by SQLite.
+    # users.id with no ON DELETE action, so keep the rows and drop the link.
     for model in (Feeding, StockMovement, Weight, Event):
         db.execute(model.__table__.update().where(model.user_id == user.id).values(user_id=None))
     email = user.email
     db.delete(user)
     db.commit()
+    # Photo files of the deleted reptiles — best-effort, after the commit so a
+    # failed delete never strands files whose rows still exist.
+    for photo in orphan_photos:
+        _remove_photo_file(photo)
+    if owned_action == "transfer":
+        return flash_redirect(
+            "/admin/users",
+            f"Deleted account {email}; owned items transferred to {target_name}.",
+        )
+    if owned_action == "delete" and has_owned:
+        return flash_redirect(
+            "/admin/users", f"Deleted account {email} and the items it owned."
+        )
     return flash_redirect("/admin/users", f"Deleted account {email}.")
 
 

@@ -19,6 +19,18 @@
   <script src="/static/js/htmx.min.js" defer data-cfasync="false"></script>
   <script src="/static/js/alpine.min.js" defer data-cfasync="false"></script>
   <script>
+    // Delete-user confirmation (admin → Users): tailor the warning to the
+    // owned-items choice made in the delete form.
+    window.confirmDeleteUser = function (email, action) {
+      var msg = 'Delete ' + email + '? This cannot be undone.';
+      if (action === 'transfer') {
+        msg = 'Delete ' + email + ' and transfer their owned reptiles, enclosures and feeder items? This cannot be undone.';
+      } else if (action === 'delete') {
+        msg = 'Delete ' + email + ' AND their owned reptiles, enclosures and feeder items? This cannot be undone.';
+      }
+      return confirm(msg);
+    };
+
     // Service worker (PWA install + Web Push). Only register over a secure
     // context — browsers refuse SWs on plain HTTP except for localhost.
     if ('serviceWorker' in navigator && window.isSecureContext) {

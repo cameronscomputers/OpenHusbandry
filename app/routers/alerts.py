@@ -185,7 +185,6 @@ def alerts_page(
             "resolved_alerts": resolved_alerts,
             "schedules": schedules,
             "can_restock": can_restock,
-            "now_ts": utcnow(),
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
         },

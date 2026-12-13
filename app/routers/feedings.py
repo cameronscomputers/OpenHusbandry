@@ -43,6 +43,7 @@ from ..models import (
 )
 from ..scoping import can_edit, scoped_edit_filter
 from .feeders import _size_label
+from .schedules import close_due_feeding_schedules
 from ..timeutil import (
     is_future_local,
     local_now_input,
@@ -353,6 +354,12 @@ def feeding_create(
         )
         low_stock_alert = _low_stock_alert(db, stock, size)
         _resolve_low_stock_alert(db, stock, size)
+
+    # A logged feeding satisfies this reptile's currently-due feeding
+    # schedules (run history + advance + alert resolution, same bookkeeping
+    # as the done routes) — staged in the same transaction, so everything
+    # above/below commits or rolls back as one unit.
+    close_due_feeding_schedules(db, reptile.id, feeding.id)
 
     try:
         db.commit()

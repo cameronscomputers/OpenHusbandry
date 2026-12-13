@@ -15,14 +15,17 @@ test-email submission fails validation. Import direction stays acyclic:
 """
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import FLASH_COOKIE, get_flash, require_admin
 from ..config import APP_VERSION, get_settings
 from ..database import get_db
 from ..email import resolve_smtp
-from ..models import EmailSettings, User
+from ..models import EmailSettings, Reptile, User
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -32,7 +35,7 @@ from .backup import _human
 router = APIRouter()
 
 
-def backup_state() -> dict:
+def backup_state(db) -> dict:
     """Current database + photo sizes for the Backups card."""
     settings = get_settings()
     db_path = settings.data_dir / "keeper.db"
@@ -42,11 +45,39 @@ def backup_state() -> dict:
     )
     db_bytes = db_path.stat().st_size if db_path.exists() else 0
     photo_bytes = sum(p.stat().st_size for p in photos_files)
+    # Photo files no live reptile references — leftovers whose reptile row (or
+    # photo link) is gone; the Backups card offers to remove them.
+    referenced = {
+        p
+        for (p,) in db.execute(
+            select(Reptile.photo_path).where(Reptile.photo_path.isnot(None))
+        )
+    }
+    orphan_files = [p for p in photos_files if p.name not in referenced]
+    orphan_bytes = sum(p.stat().st_size for p in orphan_files)
+    # Free pages SQLite keeps after DELETEs (the file never shrinks on its
+    # own) — shown as "reclaimable" so admins know when compaction helps.
+    free_bytes = 0
+    if db_path.exists():
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                (freelist,) = conn.execute("PRAGMA freelist_count").fetchone()
+                (page_size,) = conn.execute("PRAGMA page_size").fetchone()
+                free_bytes = freelist * (page_size or 0)
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass
     return {
         "db_bytes": db_bytes,
         "db_human": _human(db_bytes),
+        "free_bytes": free_bytes,
+        "free_human": _human(free_bytes),
         "photo_count": len(photos_files),
         "photo_bytes": _human(photo_bytes),
+        "orphan_count": len(orphan_files),
+        "orphan_bytes": _human(orphan_bytes),
     }
 
 
@@ -122,7 +153,7 @@ def build_system_context(db, user: User, *, email_form: dict | None = None) -> d
         "update_requested": updates_router._update_requested_path(settings).exists(),
         "auto_update": updates_router._read_auto_update(settings),
         # Backups card
-        **backup_state(),
+        **backup_state(db),
         # Email card
         **email_state(db),
         "form": email_form_values(db, user, email_form),

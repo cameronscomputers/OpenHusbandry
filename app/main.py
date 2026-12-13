@@ -41,10 +41,9 @@ from .models import (
     Reptile,
     Schedule,
     User,
-    utcnow,
 )
 from .scoping import can_edit, schedule_visible_ids, visible_ids
-from .timeutil import format_local_date, local_today, local_tz
+from .timeutil import format_local_date, local_today, local_tz, utc_to_local_date
 from . import scheduler
 from .routers import alerts as alerts_router
 from .routers import auth as auth_router
@@ -264,7 +263,6 @@ def home(
     enclosure_ids = visible_ids(db, user, Enclosure, "enclosure", all_keepers)
     feeder_ids = visible_ids(db, user, FeederItem, "feeder", all_keepers)
 
-    now = utcnow()
     today = local_today()
     # End of the viewer's local "today", expressed as a UTC instant.
     end_of_today = (
@@ -319,8 +317,9 @@ def home(
         size = alerts_router._get_size_or_none(db, a.reference_id)
         can_restock[a.id] = size is not None and can_edit(db, user, size.item)
 
-    # Tasks due today or overdue: active schedules due on/before end of local
-    # today (same text-comparison semantics as the scheduler's overdue check).
+    # Tasks due today or overdue: active schedules whose due date falls on or
+    # before the viewer's local today. Overdue means the due date's local
+    # calendar day has fully passed — same rule as the scheduler's alert check.
     due_schedule_query = (
         select(Schedule)
         .where(
@@ -345,7 +344,11 @@ def home(
     )
     enclosure_names = dict(db.execute(select(Enclosure.id, Enclosure.name)).all())
     for s in due_schedules:
-        s.overdue = s.next_due_at <= now  # template-only flag
+        # Template-only flag: due today is NOT overdue — it only becomes
+        # overdue once local today is strictly after the due date (same
+        # guarded comparison as the scheduler's alert check).
+        due_local = utc_to_local_date(s.next_due_at)
+        s.overdue = bool(due_local) and due_local < today
         s.target_label = (
             reptile_names.get(s.target_id)
             if s.target_type == "reptile"
