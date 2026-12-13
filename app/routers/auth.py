@@ -102,6 +102,8 @@ def login(
     email: str = Form(...),
     password: str = Form(...),
 ):
+    # On failure, re-render the form with the submitted email repopulated
+    # (password stays blank by design) so the user doesn't retype everything.
     if _login_throttled(request):
         return templates.TemplateResponse(
             request,
@@ -109,6 +111,7 @@ def login(
             {
                 "settings": get_settings(),
                 "error": "Too many failed login attempts. Please try again in a few minutes.",
+                "email": email,
             },
             status_code=429,
         )
@@ -118,7 +121,11 @@ def login(
         return templates.TemplateResponse(
             request,
             "login.html",
-            {"settings": get_settings(), "error": "Invalid email or password."},
+            {
+                "settings": get_settings(),
+                "error": "Invalid email or password.",
+                "email": email,
+            },
             status_code=401,
         )
     touch_last_login(db, user)
@@ -186,7 +193,13 @@ def register(
         return templates.TemplateResponse(
             request,
             "register.html",
-            {"settings": settings, "error": error},
+            {
+                "settings": settings,
+                "error": error,
+                # Repopulate what the user already typed (passwords stay blank).
+                "email": email,
+                "display_name": display_name,
+            },
             status_code=400,
         )
     user = User(
@@ -203,7 +216,12 @@ def register(
         return templates.TemplateResponse(
             request,
             "register.html",
-            {"settings": settings, "error": "An account with that email already exists."},
+            {
+                "settings": settings,
+                "error": "An account with that email already exists.",
+                "email": email,
+                "display_name": display_name,
+            },
             status_code=400,
         )
     db.refresh(user)
