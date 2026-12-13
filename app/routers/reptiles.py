@@ -196,33 +196,31 @@ def reptile_list(
     reptiles = db.scalars(
         _reptiles_query(q, species, include_inactive, scope, user, ownership)
     ).all()
-    # Filter dropdown: free-text locations set directly on the visible
-    # reptiles, plus the enclosure locations they are housed in.
+    # Effective location: the reptile's own free-text location, falling back
+    # to the location of the enclosure it is housed in — the same rule the
+    # list cards, the detail page, and the bulk page use. Dropdown and filter
+    # share that one rule, so editing a reptile's location moves it fully off
+    # the old one instead of leaving it matchable under both.
     enclosures_by_id = {
         e.id: e
         for e in db.scalars(select(Enclosure).where(Enclosure.id.is_not(None))).all()
     }
+
+    def _effective_location(r):
+        if r.location:
+            return r.location
+        if r.enclosure_id is not None:
+            enc = enclosures_by_id.get(r.enclosure_id)
+            if enc is not None:
+                return enc.location
+        return None
+
     locations = sorted(
-        {r.location for r in reptiles if r.location}
-        | {
-            e.location
-            for e in enclosures_by_id.values()
-            if e.location and any(r.enclosure_id == e.id for r in reptiles)
-        }
+        {loc for loc in (_effective_location(r) for r in reptiles) if loc}
     )
     if location:
-        loc_ids = {
-            e.id
-            for e in db.scalars(
-                select(Enclosure).where(Enclosure.location == location)
-            ).all()
-        }
-        # A reptile matches when its own location or its enclosure's location
-        # equals the filter. Unhoused reptiles only match on their own field.
         reptiles = [
-            r
-            for r in reptiles
-            if r.location == location or (r.enclosure_id in loc_ids and r.enclosure_id is not None)
+            r for r in reptiles if _effective_location(r) == location
         ]
     # Species dropdown is driven strictly by the reptiles this user can see
     # (scope is None only for an admin viewing all keepers).

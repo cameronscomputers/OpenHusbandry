@@ -54,6 +54,7 @@
         <div>
           <label for="location" class="label">Location</label>
           <input type="text" id="location" name="location" class="input" value="{{ reptile.location or '' if reptile else '' }}" placeholder="e.g. Vivarium room" autocomplete="off">
+          <p class="mt-1 text-xs text-stone-500">Leave empty to use the enclosure's location.</p>
         </div>
         <div>
           <label for="status" class="label">Status</label>
