@@ -48,6 +48,7 @@ from ..models import (
 from ..jinja import templates  # shared env — see app/jinja.py
 
 from .reptiles import _remove_photo_file  # photo file cleanup for cascaded deletes
+from .schedules import purge_schedules_for
 
 logger = logging.getLogger("keeper.auth")
 
@@ -645,6 +646,14 @@ def _delete_user_owned(db: Session, user_id: int) -> list[str]:
             )
         )
     ]
+    # Polymorphic schedule targets have no FK: purge schedules for the owned
+    # reptiles/enclosures before the bulk deletes take those rows away.
+    reptile_ids = list(db.scalars(select(Reptile.id).where(Reptile.owner_id == user_id)))
+    enclosure_ids = list(
+        db.scalars(select(Enclosure.id).where(Enclosure.owner_id == user_id))
+    )
+    purge_schedules_for(db, "reptile", reptile_ids)
+    purge_schedules_for(db, "enclosure", enclosure_ids)
     db.query(Reptile).filter(Reptile.owner_id == user_id).delete(synchronize_session=False)
     db.query(Enclosure).filter(Enclosure.owner_id == user_id).delete(synchronize_session=False)
     db.query(FeederItem).filter(FeederItem.owner_id == user_id).delete(synchronize_session=False)

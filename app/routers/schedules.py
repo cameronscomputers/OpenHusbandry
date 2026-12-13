@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
+from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -163,6 +164,48 @@ def _target_label(target_type: str, target_id: int, reptiles: dict, enclosures: 
     if target_type == "reptile":
         return reptiles.get(target_id, "Unknown reptile")
     return enclosures.get(target_id, "Unknown enclosure")
+
+
+def purge_schedules_for(db: Session, target_type: str, target_ids: list[int]) -> int:
+    """Delete schedules whose target (reptile or enclosure) is being deleted.
+
+    Schedule targets are polymorphic ids with no foreign key, so deleting a
+    reptile or enclosure would otherwise leave schedules behind that render
+    as "Unknown reptile/enclosure" and keep alerting. Schedule runs go with
+    the schedules via their FK cascade; share rows are dropped and open
+    alerts are resolved here, mirroring the single-schedule delete route.
+    Returns the number of schedules removed.
+    """
+    ids = list(target_ids)
+    if not ids:
+        return 0
+    schedule_ids = list(
+        db.scalars(
+            select(Schedule.id).where(
+                Schedule.target_type == target_type,
+                Schedule.target_id.in_(ids),
+            )
+        )
+    )
+    if not schedule_ids:
+        return 0
+    db.execute(
+        sa_delete(ResourceShare).where(
+            ResourceShare.resource_type == "schedule",
+            ResourceShare.resource_id.in_(schedule_ids),
+        )
+    )
+    db.execute(
+        sa_update(Alert)
+        .where(
+            Alert.reference_type == "schedule",
+            Alert.reference_id.in_(schedule_ids),
+            Alert.resolved_at.is_(None),
+        )
+        .values(resolved_at=utcnow())
+    )
+    db.execute(sa_delete(Schedule).where(Schedule.id.in_(schedule_ids)))
+    return len(schedule_ids)
 
 
 def _resolve_overdue_alert(db: Session, schedule: Schedule) -> None:

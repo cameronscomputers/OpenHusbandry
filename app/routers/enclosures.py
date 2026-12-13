@@ -32,6 +32,7 @@ from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped
 from ..timeutil import local_today, local_tz
 
 from ..jinja import templates  # shared env — see app/jinja.py
+from .schedules import purge_schedules_for
 
 router = APIRouter()
 
@@ -422,6 +423,8 @@ def enclosure_delete(
         return flash_redirect("/enclosures", "Enclosure not found.")
     name = enclosure.name
     housed = len(enclosure.reptiles)
+    # Polymorphic schedule targets have no FK, so purge them explicitly.
+    purge_schedules_for(db, "enclosure", [enclosure_id])
     db.delete(enclosure)
     db.commit()
     message = f"Deleted enclosure {name}."

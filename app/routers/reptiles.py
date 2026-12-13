@@ -31,6 +31,7 @@ from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped
 from ..timeutil import local_today
 
 from ..jinja import templates  # shared env — see app/jinja.py
+from .schedules import purge_schedules_for
 
 router = APIRouter()
 
@@ -471,6 +472,9 @@ def reptile_update(
         if status in ("sold", "deceased"):
             reptile.enclosure_id = None
             reptile.status_date = reptile.status_date or local_today()
+            # A reptile leaving the collection has no care schedules: purge
+            # them so they don't render "Unknown reptile" or keep alerting.
+            purge_schedules_for(db, "reptile", [reptile_id])
         elif status == "active":
             reptile.status_date = None
             reptile.status_notes = None
@@ -537,6 +541,9 @@ def reptile_archive(
         reptile.status = "deceased"
         reptile.enclosure_id = None
         reptile.status_date = reptile.status_date or local_today()
+        # Purge the deceased reptile's care schedules (they would otherwise
+        # keep firing alerts); history rows (feedings, events) are kept.
+        purge_schedules_for(db, "reptile", [reptile_id])
         message = f"Marked {reptile.name} as deceased."
     else:
         reptile.status = "active"
@@ -557,6 +564,9 @@ def _mark_status(reptile_id: int, db: Session, user: User, status: str, date: st
     reptile.enclosure_id = None
     reptile.status_date = date.strip() or local_today()
     reptile.status_notes = notes.strip() or None
+    # Both statuses mean the reptile left the collection: purge its care
+    # schedules so they don't keep alerting (history rows are kept).
+    purge_schedules_for(db, "reptile", [reptile_id])
     db.commit()
     return flash_redirect(f"/reptiles/{reptile_id}", f"Marked {reptile.name} as {status}.")
 
@@ -740,6 +750,8 @@ def reptile_delete(
         return flash_redirect("/reptiles", "Reptile not found.")
     name = reptile.name
     photo_path = reptile.photo_path
+    # Polymorphic schedule targets have no FK, so purge them explicitly.
+    purge_schedules_for(db, "reptile", [reptile_id])
     db.delete(reptile)
     db.commit()
     _remove_photo_file(photo_path)
