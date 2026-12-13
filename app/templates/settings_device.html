@@ -12,10 +12,14 @@
     window.__ohDeferredPrompt = e;
   });
 </script>
-{# Endpoints for the JS-side subscription management (tojson is safe in a
-   double-quoted attribute: Jinja escapes <, >, &, ' as \uXXXX). #}
+{# Endpoints for the JS-side subscription management. Must live in a
+   SINGLE-quoted attribute: Jinja's tojson escapes <, >, & and ' as \uXXXX,
+   but NOT " — and every push endpoint URL contains " around the JSON string
+   values, which would terminate a double-quoted attribute at the first one
+   (breaking the whole x-data expression and with it all of Alpine on this
+   page). #}
 {% set endpoints_json = subscriptions | map(attribute='endpoint') | list | tojson %}
-<div class="mx-auto max-w-2xl space-y-6" x-data="devicePage({{ endpoints_json }})">
+<div class="mx-auto max-w-2xl space-y-6" x-data='devicePage({{ endpoints_json }})'>
 
   <div>
     <h1 class="text-xl font-semibold text-stone-900">Device &amp; notifications</h1>
@@ -147,11 +151,13 @@
         </button>
       </div>
 
-      {# Feedback message #}
+      {# Feedback message (ok / err / pending) #}
       <div x-show="message" x-cloak
            :class="messageKind === 'ok'
              ? 'bg-green-50 text-green-800 ring-green-200'
-             : 'bg-red-50 text-red-800 ring-red-200'"
+             : messageKind === 'err'
+               ? 'bg-red-50 text-red-800 ring-red-200'
+               : 'bg-stone-50 text-stone-600 ring-stone-200'"
            class="rounded-lg px-4 py-3 text-sm font-medium ring-1"
            x-text="message"></div>
 
@@ -295,15 +301,33 @@
         this.message = '';
         try {
           if (this.subscribed) {
+            this._flash('pending', 'Turning off push notifications…');
             await this.disablePush();
           } else {
+            this._flash('pending', 'Requesting notification permission — if the browser asks, choose “Allow”. This can take up to a minute if the browser’s push service is slow to answer.');
             await this.enablePush();
           }
         } catch (err) {
-          this._flash('err', err && err.message ? err.message : 'Something went wrong.');
+          this._flash('err', this._pushError(err));
         } finally {
           this.busy = false;
         }
+      },
+
+      // Map raw Push API errors to something a non-developer can act on.
+      _pushError(err) {
+        const name = (err && err.name) || '';
+        const text = (err && err.message) || '';
+        if (name === 'NotAllowedError') {
+          return 'Notifications are blocked for this site. Open the site information (the lock or tune icon) in the address bar → Site settings / Permissions → Notifications → Allow, then try again.';
+        }
+        if (name === 'AbortError' || /push service/i.test(text)) {
+          return 'The browser could not reach its push service. Chrome and Edge route web push through Google (fcm.googleapis.com), so this usually means one of: the browser has Google services disabled (in Brave: Shields → “Use Google services for push messaging”), the network blocks Google push, or the browser profile is corrupt. Try Chrome or Edge, or a different network, then retry.';
+        }
+        if (name === 'TypeError' || /applicationServerKey/i.test(text)) {
+          return 'The push subscription request was invalid — the server’s VAPID public key may be malformed. Reload the page and try again; if it persists, check the server logs.';
+        }
+        return text || 'Could not enable push notifications.';
       },
 
       async enablePush() {
@@ -311,6 +335,7 @@
         const resp = await fetch('/push/vapid-public-key');
         if (!resp.ok) throw new Error('Could not fetch the push public key.');
         const { public_key } = await resp.json();
+        this._flash('pending', 'Registering this device with the browser’s push service…');
         const sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: this._urlBase64ToUint8Array(public_key),

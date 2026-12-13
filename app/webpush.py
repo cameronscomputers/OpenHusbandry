@@ -19,6 +19,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -111,11 +112,22 @@ def send_to_subscription(db: Session, sub: PushSubscription, payload: dict) -> b
     """
     try:
         private_pem, _ = ensure_vapid_keys()
+        # Parse the PEM ourselves and hand pywebpush a ready Vapid instance.
+        # Passing the PEM *string* makes pywebpush route it to py_vapid's
+        # Vapid.from_string(), which only understands RAW/DER base64url — a
+        # PEM then fails with an OpenSSL "header too long" deserialization
+        # error. A Vapid instance is used as-is (Vapid subclasses Vapid01,
+        # which is what pywebpush isinstance-checks for).
         webpush(
             subscription_info=_subscription_info(sub),
             data=json.dumps(payload),
-            vapid_private_key=private_pem,
+            vapid_private_key=Vapid.from_pem(private_pem.encode()),
             vapid_claims={"sub": VAPID_SUBJECT},
+            # TTL 0 (pywebpush's default) means "deliver now or drop" — if the
+            # device isn't currently connected to its push service the message
+            # is silently discarded even though the service answers 201. Queue
+            # for a few hours instead so alerts arrive when the device wakes up.
+            ttl=4 * 60 * 60,
             timeout=10,
         )
         return True
