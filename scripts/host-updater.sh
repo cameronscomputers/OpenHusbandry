@@ -158,7 +158,11 @@ run_update() {
     # diverged main can never block an update, and the tree always ends up
     # exactly at origin/main. ./data and docker-compose.override.yml are
     # untracked/ignored, so reset never touches them.
-    fetch_out="$(cd "$REPO_DIR" && git fetch origin main --tags 2>&1 9>&-)"
+    # --force on tags: a stale local tag that differs from its remote
+    # counterpart (re-pointed/re-pushed upstream) would otherwise fail the
+    # fetch with "would clobber existing tag" and abort the update. We reset
+    # to origin/main and never consult local tags, so overwriting them is safe.
+    fetch_out="$(cd "$REPO_DIR" && git fetch --force origin main --tags 2>&1 9>&-)"
     fetch_rc=$?
     if [ "$fetch_rc" -eq 0 ]; then
         fetch_out="$(cd "$REPO_DIR" && git reset --hard origin/main 2>&1 9>&-)"
