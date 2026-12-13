@@ -5,21 +5,25 @@ variables; clearing the host in the form falls back to the env again. The
 password is Fernet-encrypted at rest with the same data-volume key as the HA
 token (app/ha.py). All routes are plain ``def`` endpoints so the blocking
 smtplib calls in "Test send" run in the worker threadpool.
+
+Since v1.2.2 the email card lives on the merged Settings → System page
+(:mod:`app.routers.system`); the GET page here is a legacy redirect and the
+POST endpoints re-render that page (preserving typed SMTP values) on errors.
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
-from ..config import get_settings
+from ..auth import flash_redirect, require_admin
 from ..database import get_db
 from ..email import EmailError, SmtpSettings, encrypt_password, resolve_smtp, send_mail
 from ..ha import decrypt_token
 from ..models import EmailSettings, User, utcnow
 
-from ..jinja import templates  # shared env — see app/jinja.py
+from . import system as system_router
 
 router = APIRouter()
 
@@ -76,7 +80,7 @@ def _render_email_page(
     status_code: int = 200,
     notice: str | None = None,
 ):
-    """Render the email settings page.
+    """Re-render the merged System page (email section) on a test failure.
 
     ``form`` carries the values posted by a test-email submission so nothing
     the admin typed resets to blank; each field falls back to the saved row
@@ -85,61 +89,16 @@ def _render_email_page(
     ``notice`` is an inline message for direct re-renders (a redirect would
     lose the unsaved values).
     """
-    # A direct notice (from this request) wins over any stale flash cookie,
-    # so the message the admin just acted on is what they see.
-    flash = notice or get_flash(request)
-    row = db.get(EmailSettings, 1)
-    settings = get_settings()
-    if row is not None and (row.host or "").strip():
-        source = "database"
-    elif settings.smtp_host.strip():
-        source = "environment"
-    else:
-        source = None
-    if form is None:
-        values = {
-            "host": row.host if row else "",
-            "port": str(row.port if row else (settings.smtp_port or 587)),
-            "smtp_user": row.user if row else "",
-            "from_addr": row.from_addr if row else "",
-            "use_tls": bool(row.use_tls) if row else settings.smtp_use_tls,
-            "to_addr": admin.email,
-        }
-    else:
-        values = {
-            "host": form.get("host", ""),
-            "port": form.get("port", "") or str(settings.smtp_port or 587),
-            "smtp_user": form.get("smtp_user", ""),
-            "from_addr": form.get("from_addr", ""),
-            "use_tls": form.get("use_tls") == "on",
-            "to_addr": form.get("to_addr", "") or admin.email,
-        }
-    context = {
-        "user": admin,
-        "settings": settings,
-        "flash": flash,
-        "row": row,
-        "effective": resolve_smtp(db),
-        "source": source,
-        "env_configured": bool(settings.smtp_host.strip()),
-        "password_saved": bool(row is not None and row.password_ciphertext),
-        "form": values,
-    }
-    response = templates.TemplateResponse(
-        request, "settings_email.html", context, status_code=status_code
+    return system_router.render_system_page(
+        request, db, admin,
+        email_form=form, email_notice=notice, status_code=status_code,
     )
-    if request.cookies.get(FLASH_COOKIE):
-        response.delete_cookie(FLASH_COOKIE)
-    return response
 
 
 @router.get("/settings/email")
-def email_settings_page(
-    request: Request,
-    db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
-):
-    return _render_email_page(request, db, admin)
+def email_settings_page_legacy():
+    """Legacy page link — the email card now lives on the System tab."""
+    return RedirectResponse("/settings#email", status_code=303)
 
 
 @router.post("/settings/email")
@@ -155,7 +114,7 @@ def email_settings_save(
 ):
     smtp, error = _form_to_smtp(db, host, port, smtp_user, from_addr, use_tls == "on", password)
     if error:
-        return flash_redirect("/settings/email", error)
+        return flash_redirect("/settings#email", error)
 
     row = db.get(EmailSettings, 1)
     if row is None:
@@ -169,7 +128,7 @@ def email_settings_save(
     elif row.password_ciphertext is None and smtp.user:
         # _form_to_smtp already rejected this; belt-and-braces.
         db.rollback()
-        return flash_redirect("/settings/email", "An SMTP username is set — enter its password too.")
+        return flash_redirect("/settings#email", "An SMTP username is set — enter its password too.")
     row.from_addr = smtp.from_addr or None
     row.use_tls = smtp.use_tls
     row.updated_at = utcnow()
@@ -177,11 +136,11 @@ def email_settings_save(
         db.commit()
     except IntegrityError:
         db.rollback()
-        return flash_redirect("/settings/email", "Could not save email settings.")
+        return flash_redirect("/settings#email", "Could not save email settings.")
     if smtp.host:
-        return flash_redirect("/settings/email", "Email settings saved.")
+        return flash_redirect("/settings#email", "Email settings saved.")
     return flash_redirect(
-        "/settings/email",
+        "/settings#email",
         "Email settings saved — host is empty, so the SMTP_* environment variables apply.",
     )
 
@@ -202,7 +161,7 @@ def email_settings_clear(
         row.updated_at = utcnow()
         db.commit()
     return flash_redirect(
-        "/settings/email", "Saved SMTP host cleared — the SMTP_* environment variables apply."
+        "/settings#email", "Saved SMTP host cleared — the SMTP_* environment variables apply."
     )
 
 

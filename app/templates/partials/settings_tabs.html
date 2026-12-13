@@ -1,0 +1,26 @@
+{# Tab strip shared by every Settings page. `active` is one of:
+   profile | notifications | users | system | import.
+   Role gating: Profile/Notifications = all users; Users/System = admin;
+   Import/Export = writer+. #}
+{% macro settings_tabs(active) -%}
+<nav class="mb-4 flex flex-wrap gap-1 border-b border-stone-200" aria-label="Settings sections">
+  {% set tabs = [
+    ('profile', 'Profile', '/profile', True),
+    ('notifications', 'Notifications &amp; Integrations', '/settings/notifications', True),
+    ('users', 'Users', '/admin/users', user.role == 'admin'),
+    ('system', 'System', '/settings', user.role == 'admin'),
+    ('import', 'Import / Export', '/settings/import', user.role in ('admin', 'keeper')),
+  ] %}
+  {% for key, label, href, visible in tabs %}
+    {% if visible %}
+      {% if key == active %}
+      <span class="-mb-px border-b-2 border-emerald-600 px-3 py-2 text-sm font-semibold text-emerald-700"
+            aria-current="page">{{ label | safe }}</span>
+      {% else %}
+      <a href="{{ href }}"
+         class="-mb-px border-b-2 border-transparent px-3 py-2 text-sm font-medium text-stone-500 hover:border-stone-300 hover:text-stone-800">{{ label | safe }}</a>
+      {% endif %}
+    {% endif %}
+  {% endfor %}
+</nav>
+{%- endmacro %}

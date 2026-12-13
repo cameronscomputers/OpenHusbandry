@@ -24,7 +24,7 @@ from .auth import (
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .config import get_settings
+from .config import APP_VERSION, get_settings
 from .database import SessionLocal, engine, get_db
 from .models import (
     Alert,
@@ -60,6 +60,7 @@ from .routers import importer as importer_router
 from .routers import push as push_router
 from .routers import reptiles as reptiles_router
 from .routers import schedules as schedules_router
+from .routers import system as system_router
 from .routers import updates as updates_router
 
 settings = get_settings()
@@ -162,6 +163,7 @@ app.include_router(ha_router.router)
 app.include_router(importer_router.router)
 app.include_router(push_router.router)
 app.include_router(schedules_router.router)
+app.include_router(system_router.router)
 app.include_router(updates_router.router)
 app.include_router(alerts_router.router)
 
@@ -173,10 +175,15 @@ def service_worker() -> Response:
     A worker registered from /static/sw.js would be scoped to /static/ only;
     serving it from / (with Service-Worker-Allowed) lets it control the whole
     app. Read from disk on each request so container rebuilds never ship a
-    stale worker.
+    stale worker. The ``__APP_VERSION__`` placeholder in the cache name is
+    substituted here, so each release rotates the cache and the worker's
+    activate handler evicts the old one.
     """
+    body = (Path("app/static") / "sw.js").read_text(encoding="utf-8").replace(
+        "__APP_VERSION__", APP_VERSION
+    )
     return Response(
-        content=(Path("app/static") / "sw.js").read_text(encoding="utf-8"),
+        content=body,
         media_type="application/javascript",
         headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
     )
@@ -377,7 +384,10 @@ def home(
         .join(FeederSize, FeederSize.feeder_item_id == FeederItem.id)
         .join(FeederStock, FeederStock.feeder_size_id == FeederSize.id)
         .where(
-            FeederStock.quantity <= FeederStock.low_stock_at,
+            # Strictly below the threshold, and only when one is set
+            # (low_stock_at = 0 disables alerting for the size).
+            FeederStock.quantity < FeederStock.low_stock_at,
+            FeederStock.low_stock_at > 0,
             FeederItem.is_archived.is_(False),
             FeederItem.track_inventory.is_(True),
             FeederSize.is_archived.is_(False),

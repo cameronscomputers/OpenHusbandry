@@ -3,12 +3,16 @@
 An APScheduler background job (plus a manual "Run check now" endpoint)
 evaluates:
 
-- active schedules whose ``next_due_at`` has passed → one alert per schedule
-  (``missed_feeding`` for feedings, ``missed_task`` otherwise), keyed
-  ``overdue:schedule:<id>``;
-- feeder sizes with stock at or below ``low_stock_at`` → one alert each,
-  keyed ``low_stock:feeder_size:<id>`` — the same key M3's post-feeding
-  alerts use, so both paths share a single row.
+- active schedules whose due date has fully passed in the viewer's local
+  timezone (today is strictly after the due date's local calendar date) →
+  one alert per schedule (``missed_feeding`` for feedings, ``missed_task``
+  otherwise), keyed ``overdue:schedule:<id>``;
+- feeder sizes with stock strictly below ``low_stock_at`` (and a threshold
+  above zero — 0 disables alerting) → one alert each, keyed
+  ``low_stock:feeder_size:<id>`` — the same key M3's post-feeding alerts
+  use, so both paths share a single row. Open alerts whose condition no
+  longer holds (stock recovered, tracking off, item archived) are resolved
+  automatically by the same check.
 
 Upsert semantics mirror ``_low_stock_alert`` in ``feedings.py``: one row per
 dedupe key; an already-open alert is left alone; a resolved alert is
@@ -39,6 +43,7 @@ from sqlalchemy.orm import Session
 
 from .database import SessionLocal
 from .ha import HAError, InvalidToken, decrypt_token, ha_history_period, ha_notify_push, ha_states
+from .timeutil import local_today, utc_to_local_date
 from .models import (
     Alert,
     Enclosure,
@@ -134,26 +139,32 @@ def _upsert_alert(
 
 
 def _overdue_schedules(db: Session) -> list[Schedule]:
-    """Active schedules due on or before now (ISO-8601 text compares correctly)."""
-    return list(
-        db.scalars(
-            select(Schedule).where(
-                Schedule.is_active.is_(True), Schedule.next_due_at <= utcnow()
-            )
-        ).all()
-    )
+    """Active schedules whose due date has fully passed in the viewer's
+    timezone. ``next_due_at`` is a UTC timestamp; its local calendar date is
+    the due date, and an alert fires only once local today is strictly after
+    it — a task due today is not overdue until tomorrow."""
+    today = local_today()
+    overdue: list[Schedule] = []
+    for s in db.scalars(select(Schedule).where(Schedule.is_active.is_(True))):
+        due = utc_to_local_date(s.next_due_at)
+        if due and due < today:
+            overdue.append(s)
+    return overdue
 
 
 def _low_stock(db: Session) -> list[FeederStock]:
     """Low-stock rows for tracked feeders only — archived feeders and sizes
-    are out of rotation, and untracked consumables have no stock to track."""
+    are out of rotation, untracked consumables have no stock to track, and a
+    threshold of 0 disables alerting. The comparison is strict: stock exactly
+    at the threshold is not low."""
     return list(
         db.scalars(
             select(FeederStock)
             .join(FeederSize, FeederStock.feeder_size_id == FeederSize.id)
             .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
             .where(
-                FeederStock.quantity <= FeederStock.low_stock_at,
+                FeederStock.quantity < FeederStock.low_stock_at,
+                FeederStock.low_stock_at > 0,
                 FeederItem.is_archived.is_(False),
                 FeederItem.track_inventory.is_(True),
                 FeederSize.is_archived.is_(False),
@@ -366,7 +377,8 @@ def _push_web(alerts: list[Alert]) -> None:
 
 
 def run_check_now(db: Session) -> dict:
-    """Evaluate due schedules and stock levels, upserting alerts.
+    """Evaluate due schedules and stock levels, upserting alerts; resolve
+    open low-stock alerts whose condition no longer holds.
 
     Commits its own work. Returns a small summary for the UI / job log.
     """
@@ -381,7 +393,10 @@ def run_check_now(db: Session) -> dict:
             kind, label = "missed_feeding", "Feeding"
         else:
             kind, label = "missed_task", "Scheduled task"
-        message = f"{label} overdue: {s.name} for {target} (due {s.next_due_at[:10]})"
+        message = (
+            f"{label} overdue: {s.name} for {target} "
+            f"(due {utc_to_local_date(s.next_due_at)})"
+        )
         created = _upsert_alert(
             db, kind, "schedule", s.id, message, f"overdue:schedule:{s.id}"
         )
@@ -389,7 +404,8 @@ def run_check_now(db: Session) -> dict:
             newly_raised.append(created)
 
     # --- Low feeder stock ---------------------------------------------------
-    for stock in _low_stock(db):
+    low_stock_rows = _low_stock(db)
+    for stock in low_stock_rows:
         size = stock.size
         message = (
             f"{size.item.name} — {size.name}: {stock.quantity} left "
@@ -401,13 +417,27 @@ def run_check_now(db: Session) -> dict:
         if created is not None:
             newly_raised.append(created)
 
+    # --- Stale low-stock alerts ---------------------------------------------
+    # The feeder routers only re-sync alerts on their own writes, so stock
+    # restored through another path — or tracking turned off / an item
+    # archived — would otherwise leave the alert open forever. Resolve any
+    # open low-stock alert whose condition no longer holds.
+    current_keys = {f"low_stock:feeder_size:{s.id}" for s in low_stock_rows}
+    stale_query = select(Alert).where(
+        Alert.kind == "low_stock", Alert.resolved_at.is_(None)
+    )
+    if current_keys:
+        stale_query = stale_query.where(Alert.dedupe_key.notin_(current_keys))
+    for alert in db.scalars(stale_query):
+        alert.resolved_at = utcnow()
+
     db.commit()
 
     _push_ha(db.get(HASettings, 1), newly_raised)
     _push_web(newly_raised)
     return {
         "overdue_schedules": len(schedules),
-        "low_stock_sizes": len(_low_stock(db)),
+        "low_stock_sizes": len(low_stock_rows),
         "new_alerts": len(newly_raised),
     }
 

@@ -1,9 +1,10 @@
 """Web Push notifications (v1.2.0): device page + subscription management.
 
 All routes are scoped to the logged-in user — install/push are per-device,
-per-user actions, so even viewers may manage them. The page (``/settings/device``)
-covers both the PWA install affordances and the push opt-in; the ``/push/*``
-JSON endpoints are what the service worker / browser call:
+per-user actions, so even viewers may manage them. The page
+(``/settings/notifications``, merged with Home Assistant in v1.2.2) covers
+both the PWA install affordances and the push opt-in; the ``/push/*`` JSON
+endpoints are what the service worker / browser call:
 
 - ``GET  /push/vapid-public-key`` — the server's VAPID public key (auto-generated
   on first use, persisted in ``data_dir``; see app/webpush.py).
@@ -23,10 +24,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import FLASH_COOKIE, get_current_user, get_flash
-from ..config import get_settings
 from ..database import get_db
 from ..models import PushSubscription, User
 from ..webpush import send_to_user, vapid_public_key
+
+from .ha import _page_context  # HA section of the merged notifications page
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -58,13 +60,16 @@ def _is_secure(request: Request) -> bool:
     return request.url.scheme == "https" or host in ("localhost", "127.0.0.1", "::1")
 
 
-@router.get("/settings/device")
-def device_page(
+@router.get("/settings/notifications")
+def notifications_page(
     request: Request,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
 ):
-    """Settings → Device: PWA install + push notifications (all roles)."""
+    """Settings → Notifications & Integrations: PWA install, push, Home
+    Assistant (all roles). Merges the old ``/settings/device`` and
+    ``/settings/ha`` pages (v1.2.2) — push context here, HA context via
+    ``ha._page_context`` (which scopes enclosures/mappings per user)."""
     if user is None:
         return RedirectResponse("/login", status_code=303)
     subs = list(
@@ -74,20 +79,27 @@ def device_page(
             .order_by(PushSubscription.created_at)
         )
     )
-    response = templates.TemplateResponse(
-        request,
-        "settings_device.html",
+    context = _page_context(request, db, user, get_flash(request))
+    context.update(
         {
-            "user": user,
-            "settings": get_settings(),
-            "flash": get_flash(request),
             "subscriptions": subs,
             "secure": _is_secure(request),
-        },
+        }
+    )
+    response = templates.TemplateResponse(
+        request,
+        "settings_notifications.html",
+        context,
     )
     if request.cookies.get(FLASH_COOKIE):
         response.delete_cookie(FLASH_COOKIE)
     return response
+
+
+@router.get("/settings/device")
+def device_page_legacy(request: Request):
+    """Old bookmark → merged Notifications & Integrations page."""
+    return RedirectResponse("/settings/notifications", status_code=303)
 
 
 @router.get("/push/vapid-public-key")

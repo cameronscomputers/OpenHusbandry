@@ -29,6 +29,22 @@ def local_today() -> str:
     return datetime.now(timezone.utc).astimezone(local_tz()).strftime("%Y-%m-%d")
 
 
+def utc_to_local_date(utc_text: str | None) -> str:
+    """The local calendar date (``YYYY-MM-DD``) a stored UTC timestamp falls
+    on in the viewer's timezone — e.g. ``2026-12-13T02:00:00Z`` is Dec 12 in
+    ``America/Toronto``. Returns ``""`` when the value is missing or
+    unparseable."""
+    if not utc_text:
+        return ""
+    try:
+        dt = datetime.fromisoformat(utc_text.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(local_tz()).strftime("%Y-%m-%d")
+
+
 def local_now_input() -> str:
     """Now in the viewer's local timezone as a ``datetime-local`` value
     (``YYYY-MM-DDTHH:MM``), truncated to the minute."""

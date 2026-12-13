@@ -63,7 +63,7 @@ Passwords are hashed with argon2id. Sessions are signed cookies (no JWT).
 
 Updates are performed by a small **host-side watcher** (`scripts/host-updater.sh`) that runs *outside* the app container, so an update can restart the container without the watcher killing itself mid-update. It handles two flows:
 
-- **Manual** — Settings → System → **Update now** writes `data/.update-requested`; the watcher picks it up, runs `git pull` + the container runtime's compose `down` + `up -d --build`, and the app comes back on the new version. Progress is tailed live in the Settings page.
+- **Manual** — Settings → System → **Update now** writes `data/.update-requested`; the watcher picks it up, resets the checkout to `origin/main` (`git fetch` + `git reset --hard`, so local drift can never block an update), then runs the container runtime's compose `down` + `up -d --build`, and the app comes back on the new version. Progress is tailed live in the Settings page.
 - **Automatic** — with **Settings → System → Automatic updates** enabled, the watcher also checks GitHub Releases every 6h and installs a newer version on its own. The setting is stored in `data/.update-config`; **if that file is missing, auto-update is off** (fail safe) and only manual "Update now" works.
 
 ### Installing the watcher

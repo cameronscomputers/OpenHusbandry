@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Profile · {{ settings.app_name }}{% endblock %}
 {% block content %}
+{% from "partials/settings_tabs.html" import settings_tabs with context %}
+{{ settings_tabs("profile") }}
 <div class="mx-auto w-full max-w-md space-y-6">
   <h1 class="text-xl font-semibold text-stone-900">Profile</h1>
 

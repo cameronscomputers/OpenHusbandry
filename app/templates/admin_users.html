@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Users · {{ settings.app_name }}{% endblock %}
 {% block content %}
+{% from "partials/settings_tabs.html" import settings_tabs with context %}
+{{ settings_tabs("users") }}
 <div class="space-y-6">
   <h1 class="text-xl font-semibold text-stone-900">Users</h1>
 

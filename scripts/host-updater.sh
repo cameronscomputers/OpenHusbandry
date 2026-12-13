@@ -153,16 +153,24 @@ run_update() {
         return 1
     fi
 
-    write_log "git pull"
-    pull_out="$(cd "$REPO_DIR" && git pull --ff-only 2>&1 9>&-)"
-    pull_rc=$?
-    if [ -n "$pull_out" ]; then
-        printf '%s\n' "$pull_out" | while IFS= read -r ln; do
+    write_log "git fetch + reset to origin/main"
+    # fetch + reset instead of pull --ff-only: local-only commits or a
+    # diverged main can never block an update, and the tree always ends up
+    # exactly at origin/main. ./data and docker-compose.override.yml are
+    # untracked/ignored, so reset never touches them.
+    fetch_out="$(cd "$REPO_DIR" && git fetch origin main --tags 2>&1 9>&-)"
+    fetch_rc=$?
+    if [ "$fetch_rc" -eq 0 ]; then
+        fetch_out="$(cd "$REPO_DIR" && git reset --hard origin/main 2>&1 9>&-)"
+        fetch_rc=$?
+    fi
+    if [ -n "$fetch_out" ]; then
+        printf '%s\n' "$fetch_out" | while IFS= read -r ln; do
             write_log "    $ln"
         done
     fi
-    if [ "$pull_rc" -ne 0 ]; then
-        write_log "ERROR: git pull failed — update aborted (request file kept)"
+    if [ "$fetch_rc" -ne 0 ]; then
+        write_log "ERROR: git fetch/reset failed — update aborted (request file kept)"
         return 1
     fi
 

@@ -37,7 +37,7 @@ from ..models import (
     User,
     utcnow,
 )
-from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
+from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter, share_targets
 from ..timeutil import format_local_dt
 
 from ..jinja import templates  # shared env — see app/jinja.py
@@ -133,14 +133,13 @@ def _share_context(db: Session, user: User, item: FeederItem) -> dict:
         if can_view(db, user, item)
         else []
     )
+    manage = can and can_manage(user)
     return {
         "shares": shares,
         "other_users": (
-            db.scalars(select(User).where(User.id != user.id).order_by(User.display_name)).all()
-            if can and can_manage(user)
-            else []
+            share_targets(db, user, db.get(User, item.owner_id), shares) if manage else []
         ),
-        "can_manage_shares": can and can_manage(user),
+        "can_manage_shares": manage,
         "owner_name": owner_display_name(db, user, item),
     }
 
@@ -149,12 +148,14 @@ def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> Alert
     """Raise (or re-open) the low-stock alert for this size.
 
     Delegates to the scheduler's shared upsert so a stock adjustment that
-    drops the total to/below the threshold produces the same alert row the
-    feeding path and the background check would — and returns it when a row
-    was created or re-opened, so the caller can push the HA notification.
-    Returns None when an identical alert is already open.
+    drops the total strictly below the threshold produces the same alert row
+    the feeding path and the background check would — and returns it when a
+    row was created or re-opened, so the caller can push the HA notification.
+    Returns None when an identical alert is already open, and when the size
+    is not low (stock at or above the threshold, or no threshold set — 0
+    disables alerting).
     """
-    if stock.quantity > stock.low_stock_at:
+    if stock.low_stock_at <= 0 or stock.quantity >= stock.low_stock_at:
         return None
     key = f"low_stock:feeder_size:{size.id}"
     message = f"{size.item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})"
@@ -162,7 +163,7 @@ def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> Alert
 
 
 def _resolve_low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
-    if stock.quantity <= stock.low_stock_at:
+    if stock.low_stock_at > 0 and stock.quantity < stock.low_stock_at:
         return
     key = f"low_stock:feeder_size:{size.id}"
     existing = db.scalar(select(Alert).where(Alert.dedupe_key == key, Alert.resolved_at.is_(None)))
@@ -174,9 +175,10 @@ def _sync_low_stock_alert(db: Session, size: FeederSize) -> Alert | None:
     """Re-sync the low-stock alert after the threshold changed.
 
     The alert message embeds the threshold and whether one is raised depends
-    on it, so after a threshold edit: stock at/below the new threshold →
-    (re-)open the alert with the fresh message, refreshing the text in place
-    when one is already open; stock above it → resolve any open alert.
+    on it, so after a threshold edit: stock strictly below the new threshold
+    (and a threshold above zero) → (re-)open the alert with the fresh
+    message, refreshing the text in place when one is already open; stock at
+    or above it, or no threshold → resolve any open alert.
     Returns the alert when a row was created or re-opened, so the caller can
     push the HA notification.
     """
@@ -184,7 +186,7 @@ def _sync_low_stock_alert(db: Session, size: FeederSize) -> Alert | None:
     if stock is None:
         return None
     key = f"low_stock:feeder_size:{size.id}"
-    if stock.quantity > stock.low_stock_at:
+    if stock.low_stock_at <= 0 or stock.quantity >= stock.low_stock_at:
         _resolve_low_stock_alert(db, stock, size)
         return None
     message = f"{size.item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})"

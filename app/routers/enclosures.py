@@ -28,7 +28,7 @@ from ..models import (
     User,
     UserNotificationPref,
 )
-from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
+from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter, share_targets
 from ..timeutil import local_today, local_tz
 
 from ..jinja import templates  # shared env — see app/jinja.py
@@ -199,14 +199,15 @@ def _share_context(db: Session, user: User, enclosure: Enclosure) -> dict:
         if can_view(db, user, enclosure)
         else []
     )
+    manage = can and can_manage(user)
     return {
         "shares": shares,
         "other_users": (
-            db.scalars(select(User).where(User.id != user.id).order_by(User.display_name)).all()
-            if can and can_manage(user)
+            share_targets(db, user, db.get(User, enclosure.owner_id), shares)
+            if manage
             else []
         ),
-        "can_manage_shares": can and can_manage(user),
+        "can_manage_shares": manage,
         "owner_name": owner_display_name(db, user, enclosure),
     }
 

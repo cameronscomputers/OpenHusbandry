@@ -1,14 +1,19 @@
-/* OpenHusbandry service worker (v1.2.0)
+/* OpenHusbandry service worker
  *
  * Scope: the whole site. Kept deliberately minimal — the app is a
  * server-rendered, session-cookie-driven tool, so we do NOT cache
  * authenticated pages aggressively. We precache the app shell, and at
  * runtime only cache successful same-origin GETs so the app still opens
  * (with stale data) when the network drops.
+ *
+ * The CACHE name below carries a __APP_VERSION__ placeholder that the
+ * /sw.js route substitutes with APP_VERSION at serve time, so every
+ * release ships a fresh cache name and the activate handler evicts the
+ * previous one automatically.
  */
 'use strict';
 
-const CACHE = 'openhusbandry-v1';
+const CACHE = 'openhusbandry-__APP_VERSION__';
 const SHELL = [
   '/',
   '/static/css/app.css',

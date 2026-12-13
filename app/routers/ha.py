@@ -14,12 +14,12 @@ blocking httpx calls can't stall the event loop.
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin, require_writer
+from ..auth import flash_redirect, require_admin, require_writer
 from ..config import get_settings
 from ..database import get_db
 from ..ha import (
@@ -40,9 +40,7 @@ from ..models import (
     User,
     utcnow,
 )
-from ..scoping import can_edit, can_manage, can_view, owner_display_name
-
-from ..jinja import templates  # shared env — see app/jinja.py
+from ..scoping import can_edit, can_manage, can_view, owner_display_name, share_targets
 
 router = APIRouter()
 
@@ -102,14 +100,20 @@ def _mapping_share_context(db: Session, user: User, mapping: HAEntityMapping) ->
         if can
         else []
     )
+    manage = bool(can and can_manage(user))
     return {
         "shares": shares,
         "other_users": (
-            db.scalars(select(User).where(User.id != user.id).order_by(User.display_name)).all()
-            if can and can_manage(user)
+            share_targets(
+                db,
+                user,
+                db.get(User, enclosure.owner_id) if enclosure is not None else None,
+                shares,
+            )
+            if manage
             else []
         ),
-        "can_manage_shares": bool(can and can_manage(user)),
+        "can_manage_shares": manage,
         "owner_name": (
             owner_display_name(db, user, enclosure) if enclosure is not None else None
         ),
@@ -172,18 +176,13 @@ def _page_context(request: Request, db: Session, user: User, flash: str | None) 
 
 
 @router.get("/settings/ha")
-def ha_settings_page(
-    request: Request,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_writer),
-):
-    flash = get_flash(request)
-    response = templates.TemplateResponse(
-        request, "settings_ha.html", _page_context(request, db, user, flash)
-    )
-    if request.cookies.get(FLASH_COOKIE):
-        response.delete_cookie(FLASH_COOKIE)
-    return response
+def ha_settings_page_legacy(request: Request):
+    """Old bookmark → merged Notifications & Integrations page (HA section).
+
+    No auth check here: the merged page redirects unauthenticated visitors to
+    /login itself, and viewers may now see the read-only HA section.
+    """
+    return RedirectResponse("/settings/notifications#home-assistant", status_code=303)
 
 
 @router.post("/settings/ha")
@@ -197,7 +196,7 @@ def ha_settings_save(
 ):
     base_url = base_url.strip()
     if not base_url or not base_url.startswith(("http://", "https://")):
-        return flash_redirect("/settings/ha", "Enter a valid HA base URL (http:// or https://).")
+        return flash_redirect("/settings/notifications#home-assistant", "Enter a valid HA base URL (http:// or https://).")
     try:
         interval = int(poll_interval_seconds)
     except ValueError:
@@ -211,7 +210,7 @@ def ha_settings_save(
     if token.strip():
         existing.token_ciphertext = encrypt_token(token.strip())
     elif existing.token_ciphertext is None or not existing.token_ciphertext:
-        return flash_redirect("/settings/ha", "Enter the long-lived access token.")
+        return flash_redirect("/settings/notifications#home-assistant", "Enter the long-lived access token.")
     existing.base_url = base_url
     existing.notify_service = notify_service.strip() or None
     existing.poll_interval_seconds = interval
@@ -220,8 +219,8 @@ def ha_settings_save(
         db.commit()
     except IntegrityError:
         db.rollback()
-        return flash_redirect("/settings/ha", "Could not save HA settings.")
-    return flash_redirect("/settings/ha", "Home Assistant settings saved.")
+        return flash_redirect("/settings/notifications#home-assistant", "Could not save HA settings.")
+    return flash_redirect("/settings/notifications#home-assistant", "Home Assistant settings saved.")
 
 
 @router.post("/settings/ha/test")
@@ -237,14 +236,14 @@ def ha_settings_test(
         existing = _get_or_none(db)
         if existing is None or not existing.base_url:
             return flash_redirect(
-                "/settings/ha", "Nothing to test yet — enter a base URL and token first."
+                "/settings/notifications#home-assistant", "Nothing to test yet — enter a base URL and token first."
             )
         base_url = existing.base_url.rstrip("/")
         try:
             token = decrypt_token(existing.token_ciphertext)
         except Exception:
             return flash_redirect(
-                "/settings/ha", "The stored token can't be decrypted — enter a new token."
+                "/settings/notifications#home-assistant", "The stored token can't be decrypted — enter a new token."
             )
     try:
         info = ha_info(base_url, token)
@@ -252,14 +251,14 @@ def ha_settings_test(
         sensors = sensor_entities(states)
         version = info.get("version") or "unknown version"
         return flash_redirect(
-            "/settings/ha",
+            "/settings/notifications#home-assistant",
             f"Connected to Home Assistant {version} — {len(sensors)} sensor entities found.",
         )
     except HAError as exc:
-        return flash_redirect("/settings/ha", f"Test failed: {exc}")
+        return flash_redirect("/settings/notifications#home-assistant", f"Test failed: {exc}")
     except Exception as exc:  # connection refused, DNS, timeout
         return flash_redirect(
-            "/settings/ha", f"Test failed: could not reach {base_url} ({type(exc).__name__})"
+            "/settings/notifications#home-assistant", f"Test failed: could not reach {base_url} ({type(exc).__name__})"
         )
 
 
@@ -344,20 +343,20 @@ def ha_mapping_create(
 ):
     entity_id = entity_id.strip().lower()
     if kind not in KINDS:
-        return flash_redirect("/settings/ha", "Choose a valid kind (temp / humidity / thermostat).")
+        return flash_redirect("/settings/notifications#home-assistant", "Choose a valid kind (temp / humidity / thermostat).")
     if not entity_id or "." not in entity_id or " " in entity_id:
-        return flash_redirect("/settings/ha", "Pick an entity from the browser (or type a valid entity_id).")
+        return flash_redirect("/settings/notifications#home-assistant", "Pick an entity from the browser (or type a valid entity_id).")
     if db.get(Enclosure, _to_int(enclosure_id)) is None:
-        return flash_redirect("/settings/ha", "Choose an enclosure.")
+        return flash_redirect("/settings/notifications#home-assistant", "Choose an enclosure.")
     if not _enclosure_owned(db, user, _to_int(enclosure_id)):
-        return flash_redirect("/settings/ha", "Choose an enclosure you manage.")
+        return flash_redirect("/settings/notifications#home-assistant", "Choose an enclosure you manage.")
     try:
         lo = _parse_threshold(min_value, "Minimum")
         hi = _parse_threshold(max_value, "Maximum")
     except ValueError as exc:
-        return flash_redirect("/settings/ha", str(exc))
+        return flash_redirect("/settings/notifications#home-assistant", str(exc))
     if lo is not None and hi is not None and lo >= hi:
-        return flash_redirect("/settings/ha", "Minimum must be below maximum.")
+        return flash_redirect("/settings/notifications#home-assistant", "Minimum must be below maximum.")
     mapping = HAEntityMapping(
         entity_id=entity_id,
         enclosure_id=_to_int(enclosure_id),
@@ -374,8 +373,8 @@ def ha_mapping_create(
         db.commit()
     except IntegrityError:
         db.rollback()
-        return flash_redirect("/settings/ha", f"{entity_id} is already mapped.")
-    return flash_redirect("/settings/ha", f"Mapped {entity_id}.")
+        return flash_redirect("/settings/notifications#home-assistant", f"{entity_id} is already mapped.")
+    return flash_redirect("/settings/notifications#home-assistant", f"Mapped {entity_id}.")
 
 
 @router.post("/settings/ha/mappings/{mapping_id}")
@@ -393,22 +392,22 @@ def ha_mapping_update(
 ):
     mapping = db.get(HAEntityMapping, mapping_id)
     if mapping is None:
-        return flash_redirect("/settings/ha", "Mapping not found.")
+        return flash_redirect("/settings/notifications#home-assistant", "Mapping not found.")
     if not _enclosure_owned(db, user, mapping.enclosure_id):
-        return flash_redirect("/settings/ha", "You don't have permission to edit this mapping.")
+        return flash_redirect("/settings/notifications#home-assistant", "You don't have permission to edit this mapping.")
     if kind not in KINDS:
-        return flash_redirect("/settings/ha", "Choose a valid kind.")
+        return flash_redirect("/settings/notifications#home-assistant", "Choose a valid kind.")
     if db.get(Enclosure, _to_int(enclosure_id)) is None:
-        return flash_redirect("/settings/ha", "Choose an enclosure.")
+        return flash_redirect("/settings/notifications#home-assistant", "Choose an enclosure.")
     if not _enclosure_owned(db, user, _to_int(enclosure_id)):
-        return flash_redirect("/settings/ha", "Choose an enclosure you manage.")
+        return flash_redirect("/settings/notifications#home-assistant", "Choose an enclosure you manage.")
     try:
         lo = _parse_threshold(min_value, "Minimum")
         hi = _parse_threshold(max_value, "Maximum")
     except ValueError as exc:
-        return flash_redirect("/settings/ha", str(exc))
+        return flash_redirect("/settings/notifications#home-assistant", str(exc))
     if lo is not None and hi is not None and lo >= hi:
-        return flash_redirect("/settings/ha", "Minimum must be below maximum.")
+        return flash_redirect("/settings/notifications#home-assistant", "Minimum must be below maximum.")
     mapping.enclosure_id = _to_int(enclosure_id)
     mapping.kind = kind
     mapping.unit = unit.strip() or None
@@ -417,7 +416,7 @@ def ha_mapping_update(
     mapping.max_value = hi
     mapping.is_active = is_active == "on"
     db.commit()
-    return flash_redirect("/settings/ha", f"Updated {mapping.entity_id}.")
+    return flash_redirect("/settings/notifications#home-assistant", f"Updated {mapping.entity_id}.")
 
 
 @router.post("/settings/ha/mappings/{mapping_id}/delete")
@@ -428,12 +427,12 @@ def ha_mapping_delete(
 ):
     mapping = db.get(HAEntityMapping, mapping_id)
     if mapping is None:
-        return flash_redirect("/settings/ha", "Mapping not found.")
+        return flash_redirect("/settings/notifications#home-assistant", "Mapping not found.")
     if not _enclosure_owned(db, user, mapping.enclosure_id):
-        return flash_redirect("/settings/ha", "You don't have permission to remove this mapping.")
+        return flash_redirect("/settings/notifications#home-assistant", "You don't have permission to remove this mapping.")
     db.delete(mapping)
     db.commit()
-    return flash_redirect("/settings/ha", f"Removed {mapping.entity_id}.")
+    return flash_redirect("/settings/notifications#home-assistant", f"Removed {mapping.entity_id}.")
 
 
 # ---------- Sharing ----------
@@ -451,17 +450,17 @@ def ha_mapping_share(
         permission = "view"
     mapping = db.get(HAEntityMapping, mapping_id)
     if mapping is None:
-        return flash_redirect("/settings/ha", "Mapping not found.")
+        return flash_redirect("/settings/notifications#home-assistant", "Mapping not found.")
     enclosure = db.get(Enclosure, mapping.enclosure_id)
     if enclosure is None or not can_view(db, user, enclosure):
-        return flash_redirect("/settings/ha", "Mapping not found.")
+        return flash_redirect("/settings/notifications#home-assistant", "Mapping not found.")
     if not can_edit(db, user, enclosure) or not can_manage(user):
-        return flash_redirect("/settings/ha", "Only the owner or an admin can manage shares.")
+        return flash_redirect("/settings/notifications#home-assistant", "Only the owner or an admin can manage shares.")
     target = db.get(User, user_id)
     if target is None:
-        return flash_redirect("/settings/ha", "Unknown user.")
+        return flash_redirect("/settings/notifications#home-assistant", "Unknown user.")
     if enclosure.owner_id == target.id:
-        return flash_redirect("/settings/ha", "That user already owns this sensor's enclosure.")
+        return flash_redirect("/settings/notifications#home-assistant", "That user already owns this sensor's enclosure.")
     existing = db.scalar(
         select(ResourceShare).where(
             ResourceShare.resource_type == "ha_sensor",
@@ -483,7 +482,7 @@ def ha_mapping_share(
         )
     db.commit()
     return flash_redirect(
-        "/settings/ha",
+        "/settings/notifications#home-assistant",
         f"Shared {mapping.entity_id} with {target.display_name or target.email} ({permission}).",
     )
 
@@ -497,12 +496,12 @@ def ha_mapping_unshare(
 ):
     mapping = db.get(HAEntityMapping, mapping_id)
     if mapping is None:
-        return flash_redirect("/settings/ha", "Mapping not found.")
+        return flash_redirect("/settings/notifications#home-assistant", "Mapping not found.")
     enclosure = db.get(Enclosure, mapping.enclosure_id)
     if enclosure is None or not can_view(db, user, enclosure):
-        return flash_redirect("/settings/ha", "Mapping not found.")
+        return flash_redirect("/settings/notifications#home-assistant", "Mapping not found.")
     if not can_edit(db, user, enclosure) or not can_manage(user):
-        return flash_redirect("/settings/ha", "Only the owner or an admin can manage shares.")
+        return flash_redirect("/settings/notifications#home-assistant", "Only the owner or an admin can manage shares.")
     share = db.scalar(
         select(ResourceShare).where(
             ResourceShare.resource_type == "ha_sensor",
@@ -511,10 +510,10 @@ def ha_mapping_unshare(
         )
     )
     if share is None:
-        return flash_redirect("/settings/ha", "That share no longer exists.")
+        return flash_redirect("/settings/notifications#home-assistant", "That share no longer exists.")
     db.delete(share)
     db.commit()
-    return flash_redirect("/settings/ha", f"Removed the share on {mapping.entity_id}.")
+    return flash_redirect("/settings/notifications#home-assistant", f"Removed the share on {mapping.entity_id}.")
 
 
 def _to_int(value: str) -> int:

@@ -100,7 +100,7 @@ description="OpenHusbandry host update watcher"
 
 command="$WATCHER"
 # Run as the user who owns the repo checkout — they need their git credentials
-# for \`git pull\` and their own (rootless) podman/docker for the rebuild.
+# for \`git fetch\` and their own (rootless) podman/docker for the rebuild.
 command_user="$RUN_USER:$RUN_GROUP"
 # The watcher runs in the foreground; let start-stop-daemon daemonize it and
 # write the pidfile.

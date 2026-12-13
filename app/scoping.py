@@ -19,6 +19,8 @@ everyone else (including shared keepers) may only mark tasks complete.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from sqlalchemy import false, or_, select
 from sqlalchemy.orm import Session
 
@@ -173,6 +175,39 @@ def can_edit(db: Session, user: User, resource) -> bool:
 def can_manage(user: User) -> bool:
     """Share controls are available to admins and keepers (not viewers)."""
     return user.role in ("admin", "keeper")
+
+
+def share_targets(
+    db: Session,
+    user: User,
+    owner: User | None,
+    existing: Iterable[ResourceShare] = (),
+    is_admin: bool | None = None,
+) -> list[User]:
+    """Users a share dialog may still target for this resource.
+
+    Excludes the owner, users already shared with, and the acting user —
+    with one exception: when an admin manages a resource they don't own
+    (someone else's, or unassigned), the admin is a legitimate share target
+    too, so the resource doesn't stay locked to its current audience.
+
+    ``existing`` is the resource's ResourceShare rows (callers that hold
+    them pass them straight through). ``is_admin`` defaults to
+    ``user.role == "admin"``.
+    """
+    if is_admin is None:
+        is_admin = user.role == "admin"
+    exclude = {owner.id} if owner is not None else set()
+    exclude.update(s.shared_with_user_id for s in existing)
+    # The acting user stays excluded unless they're an admin managing a
+    # resource they don't own — then they may share it with themselves.
+    if not (is_admin and (owner is None or owner.id != user.id)):
+        exclude.add(user.id)
+    return [
+        u
+        for u in db.scalars(select(User).order_by(User.display_name)).all()
+        if u.id not in exclude
+    ]
 
 
 def owner_display_name(db: Session, user: User, resource) -> str | None:

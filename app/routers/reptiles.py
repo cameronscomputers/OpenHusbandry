@@ -27,7 +27,7 @@ from ..auth import (
 from ..config import get_settings
 from ..database import get_db
 from ..models import Enclosure, Event, Reptile, ResourceShare, User, UserNotificationPref
-from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter
+from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter, share_targets
 from ..timeutil import local_today
 
 from ..jinja import templates  # shared env — see app/jinja.py
@@ -114,7 +114,7 @@ def _share_context(db: Session, user: User, reptile: Reptile) -> dict:
     return {
         "shares": shares,
         "other_users": (
-            db.scalars(select(User).where(User.id != user.id).order_by(User.display_name)).all()
+            share_targets(db, user, db.get(User, reptile.owner_id), shares)
             if can_manage_shares
             else []
         ),

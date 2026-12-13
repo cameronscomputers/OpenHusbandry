@@ -21,17 +21,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
+from ..auth import flash_redirect, require_admin
 from ..config import get_settings
 from ..database import engine
 from ..ha import KEY_FILENAME
 from ..models import User
-
-from ..jinja import templates  # shared env — see app/jinja.py
 
 router = APIRouter()
 
@@ -82,31 +80,9 @@ def _build_bundle(dest_zip: Path) -> None:
 
 
 @router.get("/settings/backup")
-def backup_page(request: Request, user: User = Depends(require_admin)):
-    """Admin-only backup page: current state sizes + download options."""
-    settings = get_settings()
-    db_path = _db_path(settings)
-    photos = settings.photos_dir
-    photos_files = sorted(p for p in photos.rglob("*") if p.is_file()) if photos.is_dir() else []
-    db_bytes = db_path.stat().st_size if db_path.exists() else 0
-    photo_bytes = sum(p.stat().st_size for p in photos_files)
-    flash = get_flash(request)
-    response = templates.TemplateResponse(
-        request,
-        "settings_backup.html",
-        {
-            "user": user,
-            "settings": settings,
-            "flash": flash,
-            "db_bytes": db_bytes,
-            "db_human": _human(db_bytes),
-            "photo_count": len(photos_files),
-            "photo_bytes": _human(photo_bytes),
-        },
-    )
-    if request.cookies.get(FLASH_COOKIE):
-        response.delete_cookie(FLASH_COOKIE)
-    return response
+def backup_page_legacy():
+    """Legacy page link — the backup card now lives on the System tab."""
+    return RedirectResponse("/settings#backup", status_code=303)
 
 
 @router.get("/settings/backup/download")
@@ -320,7 +296,7 @@ async def restore_backup(
         shutil.rmtree(work, ignore_errors=True)
 
     return flash_redirect(
-        "/settings/backup",
+        "/settings#backup",
         "Backup restored successfully — the database (and photos/HA key, if the backup included them) "
         "is now the restored copy.",
     )

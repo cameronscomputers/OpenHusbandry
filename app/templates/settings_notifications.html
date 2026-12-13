@@ -1,0 +1,796 @@
+{% extends "base.html" %}
+{% from "partials/settings_tabs.html" import settings_tabs with context %}
+{% from "partials/share_controls.html" import share_controls %}
+{% block title %}Notifications &amp; Integrations · {{ settings.app_name }}{% endblock %}
+{% block content %}
+{# Capture the install prompt as early as possible: beforeinstallprompt fires
+   at most once and only while we call preventDefault(), and it can beat
+   Alpine's deferred boot to the punch. The page component below picks the
+   stashed event up in init(). #}
+<script>
+  window.__ohDeferredPrompt = null;
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    window.__ohDeferredPrompt = e;
+  });
+</script>
+{# Endpoints for the JS-side subscription management. Must live in a
+   SINGLE-quoted attribute: Jinja's tojson escapes <, >, & and ' as \uXXXX,
+   but NOT " — and every push endpoint URL contains " around the JSON string
+   values, which would terminate a double-quoted attribute at the first one
+   (breaking the whole x-data expression and with it all of Alpine on this
+   page). #}
+{% set endpoints_json = subscriptions | map(attribute='endpoint') | list | tojson %}
+<div class="mx-auto max-w-4xl space-y-6">
+
+  {{ settings_tabs("notifications") }}
+
+  <div>
+    <h1 class="text-xl font-semibold text-stone-900">Notifications &amp; integrations</h1>
+    <p class="mt-1 text-sm text-stone-500">
+      Install OpenHusbandry as an app and get push notifications for due tasks,
+      low feeder stock, and sensor alerts — on this device only. Connect
+      Home Assistant below for live sensor readings and notifications.
+    </p>
+  </div>
+
+  {# ------------------------------------------------------------------ #}
+  {# Push / PWA (scoped to the devicePage Alpine component)            #}
+  {# ------------------------------------------------------------------ #}
+  <div class="space-y-6" x-data='devicePage({{ endpoints_json }})'>
+
+    {# Install app #}
+    <div class="card p-4">
+      <h2 class="text-sm font-semibold text-stone-700">Install app</h2>
+
+      {# Already running as an installed PWA #}
+      <div x-show="installed" x-cloak class="mt-3">
+        <span class="badge bg-scale-100 text-scale-800 ring-1 ring-scale-200">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="mr-1 h-3.5 w-3.5" aria-hidden="true">
+            <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clip-rule="evenodd"/>
+          </svg>
+          Installed as app
+        </span>
+        <p class="mt-2 text-sm text-stone-500">OpenHusbandry is running from your home screen.</p>
+      </div>
+
+      {# Native install available (Chrome/Edge/etc.) — not yet installed #}
+      <div x-show="!installed && canInstall" x-cloak class="mt-3">
+        <button type="button" class="btn-primary" @click="install()">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
+            <path d="M10.75 2.75a.75.75 0 00-1.5 0v8.614L6.295 8.235a.75.75 0 10-1.09 1.03l4.25 4.5a.75.75 0 001.09 0l4.25-4.5a.75.75 0 00-1.09-1.03l-2.955 3.129V2.75z"/>
+            <path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z"/>
+          </svg>
+          Install app
+        </button>
+        <p class="mt-2 text-xs text-stone-400">
+          Adds OpenHusbandry to your home screen / desktop and enables push notifications.
+        </p>
+      </div>
+
+      {# iOS Safari: no beforeinstallprompt — manual Add to Home Screen #}
+      <div x-show="!installed && isIOS" x-cloak class="mt-3">
+        <button type="button" class="btn-secondary" @click="iosHelp = !iosHelp" :aria-expanded="iosHelp">
+          How to install on iPhone / iPad
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" :class="iosHelp && 'rotate-180'" aria-hidden="true">
+            <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
+          </svg>
+        </button>
+        <div x-show="iosHelp" x-transition x-cloak class="mt-3 rounded-lg bg-stone-50 p-3 text-sm text-stone-600 ring-1 ring-stone-200">
+          <ol class="list-decimal space-y-1 pl-5">
+            <li>Tap the <strong>Share</strong> button <span aria-hidden="true">—</span> the square with an arrow pointing up.</li>
+            <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+            <li>Tap <strong>Add</strong> — OpenHusbandry appears on your home screen.</li>
+          </ol>
+        </div>
+      </div>
+
+      {# No install affordances: either the browser hasn't offered one yet, or
+         the page isn't a secure context (installs need HTTPS or localhost). #}
+      <div x-show="!installed && !canInstall && !isIOS" x-cloak class="mt-3 text-sm text-stone-500">
+        <template x-if="secure">
+          <p>
+            Your browser hasn't offered an install prompt yet. Installability is
+            earned — visit the site a few times and let it sit open for a bit,
+            then look for &ldquo;Install app&rdquo; / &ldquo;Add to Home
+            screen&rdquo; in your browser's menu.
+          </p>
+        </template>
+        <template x-if="!secure">
+          <p>
+            This page isn't a secure context, so browsers block both installing
+            and push notifications. Chrome and other browsers only allow PWA
+            installs over <strong>HTTPS</strong> or <strong>localhost</strong>.
+            Put OpenHusbandry behind TLS (Caddy, nginx + Let's Encrypt), a
+            Cloudflare Tunnel, or Tailscale, then revisit this page.
+          </p>
+        </template>
+      </div>
+    </div>
+
+    {# Push notifications #}
+    <div class="card p-4">
+      <h2 class="text-sm font-semibold text-stone-700">Push notifications</h2>
+      <p class="mt-1 text-sm text-stone-500">
+        Get notified on this device when a task is due, feeder stock runs low, or
+        a sensor leaves its safe range.
+      </p>
+
+      {# Gating is CLIENT-driven: window.isSecureContext (Alpine's `secure`) is
+         the authoritative answer to "will this browser allow service workers
+         and push here". The server-side guess in push.py can be wrong — e.g.
+         behind a reverse proxy that doesn't set X-Forwarded-Proto — and when it
+         was, this section hid the toggle on perfectly capable HTTPS sites.
+         So: always render both branches, let Alpine pick. #}
+      <div x-show="!secure" x-cloak class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+        <p class="font-medium">Push notifications need HTTPS.</p>
+        <p class="mt-1">
+          You're reaching OpenHusbandry over plain HTTP on a non-localhost
+          address, which browsers block service workers on — and without a
+          service worker, browsers also refuse to install the app. Put it behind
+          a reverse proxy with TLS (Caddy, nginx + Let's Encrypt), a Cloudflare
+          Tunnel, or Tailscale, then revisit this page. (On
+          <code>localhost</code> itself, installs and push work over HTTP.)
+        </p>
+      </div>
+      <div x-show="secure" x-cloak class="mt-3 space-y-4">
+
+        {# Status line + toggle #}
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <p class="text-sm font-medium text-stone-700">Enable push notifications</p>
+            <p class="text-xs text-stone-400" x-show="!supported">
+              This browser doesn't support the Push API.
+            </p>
+            <p class="text-xs text-stone-400" x-show="supported && subscribed">
+              On — alerts raised in the app will appear on this device.
+            </p>
+            <p class="text-xs text-stone-400" x-show="supported && !subscribed && !busy">
+              Off — tap to allow notifications for this browser.
+            </p>
+          </div>
+          <button type="button" role="switch" :aria-checked="subscribed" x-cloak
+                  x-show="supported"
+                  :disabled="busy"
+                  :class="subscribed ? 'bg-scale-600' : 'bg-stone-300'"
+                  class="relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition disabled:opacity-50"
+                  @click="togglePush()">
+            <span class="inline-block h-4 w-4 transform rounded-full bg-white transition"
+                  :class="subscribed ? 'translate-x-6' : 'translate-x-1'"></span>
+          </button>
+        </div>
+
+        {# Feedback message (ok / err / pending) #}
+        <div x-show="message" x-cloak
+             :class="messageKind === 'ok'
+               ? 'bg-green-50 text-green-800 ring-green-200'
+               : messageKind === 'err'
+                 ? 'bg-red-50 text-red-800 ring-red-200'
+                 : 'bg-stone-50 text-stone-600 ring-stone-200'"
+             class="rounded-lg px-4 py-3 text-sm font-medium ring-1"
+             x-text="message"></div>
+
+        {# Test button #}
+        <div x-show="supported && subscribed" x-cloak>
+          <button type="button" class="btn-secondary" :disabled="busy" @click="sendTest()">
+            Send test push
+          </button>
+          <p class="mt-1 text-xs text-stone-400">
+            Sends a notification to every device subscribed below.
+          </p>
+        </div>
+
+        {# Subscribed devices #}
+        <div>
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-stone-400">
+            Subscribed devices
+          </h3>
+          {% if subscriptions %}
+          <ul class="mt-2 divide-y divide-stone-100 rounded-lg ring-1 ring-stone-200">
+            {% for sub in subscriptions %}
+            <li class="flex items-center justify-between gap-3 px-3 py-2"
+                data-endpoint="{{ sub.endpoint }}">
+              <div class="min-w-0">
+                <p class="truncate text-sm font-medium text-stone-700">
+                  {{ sub.device_label or 'This device' }}
+                </p>
+                <p class="text-xs text-stone-400">
+                  Added {{ sub.created_at | fmt_datetime }}
+                </p>
+              </div>
+              <button type="button"
+                      class="text-sm font-medium text-red-600 hover:text-red-700"
+                      @click="removeDevice($el.closest('li').dataset.endpoint)">
+                Remove
+              </button>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="mt-2 text-sm text-stone-400">No devices subscribed yet.</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {# ------------------------------------------------------------------ #}
+  {# Home Assistant (anchor target for /settings/ha#home-assistant)    #}
+  {# ------------------------------------------------------------------ #}
+  <section id="home-assistant" class="scroll-mt-24 space-y-6">
+    <div>
+      <h2 class="text-xl font-semibold text-stone-900">Home Assistant</h2>
+      <p class="mt-1 text-sm text-stone-500">
+        Live sensor readings from Home Assistant, with alerts routed through
+        your HA notify services.
+      </p>
+    </div>
+
+    {% if ha and ha.last_error %}
+    <div class="rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-800 ring-1 ring-red-200">
+      HA offline: {{ ha.last_error }}
+    </div>
+    {% endif %}
+
+    {% if user.role == 'admin' %}
+    <div class="card p-4">
+      <h3 class="text-sm font-semibold text-stone-700">Connection</h3>
+      <form method="post" action="/settings/ha" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div class="sm:col-span-2">
+          <label for="ha-base-url" class="label">HA base URL</label>
+          <input type="url" id="ha-base-url" name="base_url" class="input" required
+                 placeholder="http://192.168.1.50:8123" value="{{ ha.base_url if ha else '' }}">
+        </div>
+        <div>
+          <label for="ha-token" class="label">Long-lived access token</label>
+          <input type="password" id="ha-token" name="token" class="input" autocomplete="off"
+                 placeholder="{{ token_masked or 'Paste your HA token' }}">
+          {% if token_masked %}
+          <p class="mt-1 text-xs text-stone-400">Leave blank to keep the saved token.</p>
+          {% endif %}
+        </div>
+        <div>
+          <label for="ha-notify-search" class="label">Notify target (optional)</label>
+          <input type="text" id="ha-notify-search" class="input"
+                 placeholder="Search notification devices…" autocomplete="off">
+          <select id="ha-notify" name="notify_service" class="input mt-2">
+            <option value="">Choose…</option>
+            {% if ha and ha.notify_service %}
+            <option value="{{ ha.notify_service }}" selected>{{ ha.notify_service }}</option>
+            {% endif %}
+          </select>
+          <p class="mt-1 text-xs text-stone-400">Leave blank to disable global notifications.</p>
+        </div>
+        <div>
+          <label for="ha-interval" class="label">Poll interval (seconds)</label>
+          <input type="number" id="ha-interval" name="poll_interval_seconds" class="input" min="30"
+                 value="{{ ha.poll_interval_seconds if ha else 120 }}">
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:col-span-2">
+          <button type="submit" class="btn-primary">Save settings</button>
+          <button type="submit" formaction="/settings/ha/test" class="btn-secondary">Test connection</button>
+        </div>
+      </form>
+      {% if ha %}
+      <p class="mt-3 text-xs text-stone-500">
+        Last sync: {% if ha.last_sync_at %}{{ ha.last_sync_at | fmt_datetime }}{% else %}never{% endif %}
+        · polls every {{ ha.poll_interval_seconds }}s
+      </p>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="card p-4">
+      <p class="text-sm text-stone-500">
+        Connection settings are managed by an admin.{% if user.role != 'viewer' %} You can map and edit sensors
+        for the enclosures you own below.{% else %} Ask an admin or keeper to map the sensors you need.{% endif %}
+      </p>
+    </div>
+    {% endif %}
+
+    {% if user.role != 'viewer' %}
+    <div class="card p-4">
+      <h3 class="text-sm font-semibold text-stone-700">Map a sensor</h3>
+      <form method="post" action="/settings/ha/mappings" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div>
+          <label for="ha-search" class="label">Search HA sensors</label>
+          <input type="text" id="ha-search" class="input" placeholder="e.g. temp, humidity, thermostat" autocomplete="off">
+        </div>
+        <div class="sm:col-span-2">
+          <label for="entity-select" class="label">Entity</label>
+          <select id="entity-select" name="entity_id" class="input">
+            <option value="">Type or search above…</option>
+          </select>
+        </div>
+        <div>
+          <label for="mapping-enclosure" class="label">Enclosure</label>
+          <select id="mapping-enclosure" name="enclosure_id" class="input" required>
+            {% for e in enclosures %}
+            <option value="{{ e.id }}">{{ e.name }}</option>
+            {% else %}
+            <option value="">— no enclosures —</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="mapping-kind" class="label">Kind</label>
+          <select id="mapping-kind" name="kind" class="input">
+            <option value="temperature">Temperature</option>
+            <option value="humidity">Humidity</option>
+            <option value="thermostat">Thermostat</option>
+          </select>
+        </div>
+        <div>
+          <label for="mapping-unit" class="label">Unit (optional)</label>
+          <input type="text" id="mapping-unit" name="unit" class="input" placeholder="°C, %RH" autocomplete="off">
+        </div>
+        <div>
+          <label for="mapping-display-name" class="label">Display name (optional)</label>
+          <input type="text" id="mapping-display-name" name="display_name" class="input"
+                 placeholder="e.g. Basking spot" autocomplete="off">
+        </div>
+        <div>
+          <label for="mapping-min" class="label">Safe min (optional)</label>
+          <input type="number" step="any" id="mapping-min" name="min_value" class="input" placeholder="e.g. 24.0">
+        </div>
+        <div>
+          <label for="mapping-max" class="label">Safe max (optional)</label>
+          <input type="number" step="any" id="mapping-max" name="max_value" class="input" placeholder="e.g. 32.0">
+        </div>
+        <div class="flex items-center sm:col-span-3">
+          <button type="submit" class="btn-primary">Add mapping</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card p-4">
+      <h3 class="text-sm font-semibold text-stone-700">Mapped sensors</h3>
+      {% if mapping_rows %}
+      <div class="mt-3 overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="border-b border-stone-200 text-left text-xs uppercase tracking-wide text-stone-400">
+              <th class="py-2 pr-3">Entity</th>
+              <th class="py-2 pr-3">Display name</th>
+              <th class="py-2 pr-3">Latest</th>
+              <th class="py-2 pr-3">Safe range</th>
+              <th class="py-2 pr-3">Status</th>
+              <th class="py-2"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in mapping_rows %}
+            <tr class="border-b border-stone-100 align-top" x-data="{ editing: false, sharing: false }">
+              <td class="py-3 pr-3" x-show="!editing">
+                <div class="font-medium text-stone-800">{{ row.mapping.entity_id }}</div>
+                <div class="text-xs text-stone-400">{{ row.enclosure_name }}</div>
+              </td>
+              <td class="py-3 pr-3 text-stone-700" x-show="!editing">
+                {{ row.mapping.display_name or '—' }}
+              </td>
+              <td class="py-3 pr-3 text-stone-700" x-show="!editing">
+                {% if row.cached %}
+                <div>{{ row.cached.value if row.cached.value is not none else row.cached.state }}</div>
+                <div class="text-xs text-stone-400">{{ row.cached.updated_at | fmt_datetime }}</div>
+                {% else %}
+                <span class="text-stone-400">—</span>
+                {% endif %}
+              </td>
+              <td class="py-3 pr-3 text-stone-700" x-show="!editing">
+                {% if row.mapping.min_value is not none or row.mapping.max_value is not none %}
+                {{ row.mapping.min_value if row.mapping.min_value is not none else '—' }}
+                –
+                {{ row.mapping.max_value if row.mapping.max_value is not none else '—' }}{% if row.mapping.unit %} {{ row.mapping.unit }}{% endif %}
+                {% else %}
+                <span class="text-stone-400">—</span>
+                {% endif %}
+              </td>
+              <td class="py-3 pr-3" x-show="!editing">
+                <span class="badge {% if row.mapping.is_active %}bg-green-100 text-green-800{% else %}bg-stone-100 text-stone-500{% endif %}">
+                  {% if row.mapping.is_active %}Active{% else %}Inactive{% endif %}
+                </span>
+              </td>
+              <td class="py-3 text-right" x-show="!editing">
+                <div class="flex items-center justify-end gap-3">
+                  <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="editing = true">Edit</button>
+                  {% if row.can_manage_shares %}
+                  <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="sharing = !sharing">
+                    <span x-text="sharing ? 'Hide sharing' : 'Share'"></span>
+                  </button>
+                  {% endif %}
+                  <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}/delete"
+                        onsubmit="return confirm('Remove this mapping?')">
+                    <button type="submit" class="text-xs text-red-600 underline">Remove</button>
+                  </form>
+                </div>
+              </td>
+              <td class="py-3" colspan="6" x-show="editing">
+                <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}"
+                      class="grid grid-cols-2 items-end gap-2 sm:grid-cols-4">
+                  <div>
+                    <label class="label" for="row-name-{{ row.mapping.id }}">Display name</label>
+                    <input type="text" id="row-name-{{ row.mapping.id }}" name="display_name" class="input"
+                           placeholder="e.g. Basking spot" value="{{ row.mapping.display_name or '' }}" autocomplete="off">
+                  </div>
+                  <div>
+                    <label class="label" for="row-enc-{{ row.mapping.id }}">Enclosure</label>
+                    <select id="row-enc-{{ row.mapping.id }}" name="enclosure_id" class="input" required>
+                      {% for e in enclosures %}
+                      <option value="{{ e.id }}" {% if e.id == row.mapping.enclosure_id %}selected{% endif %}>{{ e.name }}</option>
+                      {% else %}
+                      <option value="">— none —</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="label" for="row-kind-{{ row.mapping.id }}">Kind</label>
+                    <select id="row-kind-{{ row.mapping.id }}" name="kind" class="input">
+                      <option value="temperature" {% if row.mapping.kind == 'temperature' %}selected{% endif %}>Temperature</option>
+                      <option value="humidity" {% if row.mapping.kind == 'humidity' %}selected{% endif %}>Humidity</option>
+                      <option value="thermostat" {% if row.mapping.kind == 'thermostat' %}selected{% endif %}>Thermostat</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="label" for="row-unit-{{ row.mapping.id }}">Unit</label>
+                    <input type="text" id="row-unit-{{ row.mapping.id }}" name="unit" class="input"
+                           placeholder="°C, %RH" value="{{ row.mapping.unit or '' }}" autocomplete="off">
+                  </div>
+                  <div>
+                    <label class="label" for="row-min-{{ row.mapping.id }}">Safe min</label>
+                    <input type="number" step="any" id="row-min-{{ row.mapping.id }}" name="min_value" class="input"
+                           placeholder="e.g. 24.0" value="{{ row.mapping.min_value if row.mapping.min_value is not none else '' }}">
+                  </div>
+                  <div>
+                    <label class="label" for="row-max-{{ row.mapping.id }}">Safe max</label>
+                    <input type="number" step="any" id="row-max-{{ row.mapping.id }}" name="max_value" class="input"
+                           placeholder="e.g. 32.0" value="{{ row.mapping.max_value if row.mapping.max_value is not none else '' }}">
+                  </div>
+                  <div class="flex items-center justify-between gap-2 sm:col-span-4">
+                    <label class="inline-flex items-center gap-2 text-stone-600">
+                      <input type="checkbox" name="is_active" value="on" class="h-4 w-4 accent-scale-600"
+                             {% if row.mapping.is_active %}checked{% endif %}>
+                      active
+                    </label>
+                    <div class="flex gap-2">
+                      <button type="button" class="btn-secondary px-3 py-1.5 text-xs" @click="editing = false">Cancel</button>
+                      <button type="submit" class="btn-primary px-3 py-1.5 text-xs">Save</button>
+                    </div>
+                  </div>
+                </form>
+              </td>
+              <td class="py-3" colspan="6" x-show="sharing">
+                {{ share_controls(row.shares, row.other_users, row.can_manage_shares, row.owner_name, row.share_action, row.unshare_action) }}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="mt-3 text-sm text-stone-500">No sensors mapped yet — search and add one above.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+<script>
+  // PWA install + Web Push page logic (v1.2.0). Plain JS in a global factory
+  // function so the Alpine x-data above can call it; runs after Alpine's
+  // deferred init, so navigator/DOM are ready.
+  window.devicePage = function (endpoints) {
+    return {
+      endpoints: Array.isArray(endpoints) ? endpoints.slice() : [],
+      installed: window.matchMedia('(display-mode: standalone)').matches
+        || window.navigator.standalone === true,
+      isIOS: /iphone|ipad|ipod/i.test(navigator.userAgent)
+        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1),
+      canInstall: false,
+      iosHelp: false,
+      _deferredPrompt: null,
+
+      // Push state
+      secure: window.isSecureContext === true,
+      supported: 'serviceWorker' in navigator && 'PushManager' in window,
+      subscribed: false,
+      busy: false,
+      message: '',
+      messageKind: 'ok',
+
+      init() {
+        // Capture the install prompt if the browser already fired it before
+        // Alpine booted; otherwise wait for it.
+        if (window.__ohDeferredPrompt) {
+          this._deferredPrompt = window.__ohDeferredPrompt;
+          this.canInstall = true;
+        }
+        window.addEventListener('beforeinstallprompt', (e) => {
+          e.preventDefault();
+          this._deferredPrompt = e;
+          this.canInstall = true;
+        });
+        window.addEventListener('appinstalled', () => {
+          this.installed = true;
+          this.canInstall = false;
+        });
+        this.refreshSubscribed();
+      },
+
+      async install() {
+        if (!this._deferredPrompt) return;
+        this._deferredPrompt.prompt();
+        try { await this._deferredPrompt.userChoice; } catch (_) { /* dismissed */ }
+        this._deferredPrompt = null;
+        this.canInstall = false;
+      },
+
+      async _registration() {
+        return navigator.serviceWorker.ready;
+      },
+
+      async refreshSubscribed() {
+        if (!this.supported) return;
+        try {
+          const reg = await this._registration();
+          const sub = await reg.pushManager.getSubscription();
+          this.subscribed = !!sub;
+        } catch (_) {
+          this.subscribed = false;
+        }
+      },
+
+      _urlBase64ToUint8Array(base64String) {
+        const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+        const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const raw = window.atob(base64);
+        return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+      },
+
+      _guessLabel() {
+        const ua = navigator.userAgent;
+        let browser = 'Browser';
+        if (/Edg\//.test(ua)) browser = 'Edge';
+        else if (/Firefox\//.test(ua)) browser = 'Firefox';
+        else if (/Chrome\//.test(ua)) browser = 'Chrome';
+        else if (/Safari\//.test(ua)) browser = 'Safari';
+        const mobile = /Android|iPhone|iPad|iPod/i.test(ua)
+          || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        return (mobile ? 'Mobile · ' : 'Desktop · ') + browser;
+      },
+
+      _flash(kind, text) {
+        this.messageKind = kind;
+        this.message = text;
+      },
+
+      async togglePush() {
+        if (this.busy) return;
+        this.busy = true;
+        this.message = '';
+        try {
+          if (this.subscribed) {
+            this._flash('pending', 'Turning off push notifications…');
+            await this.disablePush();
+          } else {
+            this._flash('pending', 'Requesting notification permission — if the browser asks, choose “Allow”. This can take up to a minute if the browser’s push service is slow to answer.');
+            await this.enablePush();
+          }
+        } catch (err) {
+          this._flash('err', this._pushError(err));
+        } finally {
+          this.busy = false;
+        }
+      },
+
+      // Map raw Push API errors to something a non-developer can act on.
+      _pushError(err) {
+        const name = (err && err.name) || '';
+        const text = (err && err.message) || '';
+        if (name === 'NotAllowedError') {
+          return 'Notifications are blocked for this site. Open the site information (the lock or tune icon) in the address bar → Site settings / Permissions → Notifications → Allow, then try again.';
+        }
+        if (name === 'AbortError' || /push service/i.test(text)) {
+          return 'The browser could not reach its push service. Chrome and Edge route web push through Google (fcm.googleapis.com), so this usually means one of: the browser has Google services disabled (in Brave: Shields → “Use Google services for push messaging”), the network blocks Google push, or the browser profile is corrupt. Try Chrome or Edge, or a different network, then retry.';
+        }
+        if (name === 'TypeError' || /applicationServerKey/i.test(text)) {
+          return 'The push subscription request was invalid — the server’s VAPID public key may be malformed. Reload the page and try again; if it persists, check the server logs.';
+        }
+        return text || 'Could not enable push notifications.';
+      },
+
+      async enablePush() {
+        const reg = await this._registration();
+        const resp = await fetch('/push/vapid-public-key');
+        if (!resp.ok) throw new Error('Could not fetch the push public key.');
+        const { public_key } = await resp.json();
+        this._flash('pending', 'Registering this device with the browser’s push service…');
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: this._urlBase64ToUint8Array(public_key),
+        });
+        const json = sub.toJSON();
+        const r = await fetch('/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: json.endpoint,
+            keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+            device_label: this._guessLabel(),
+          }),
+        });
+        if (!r.ok) {
+          // Server rejected it — undo the browser-side subscription.
+          try { await sub.unsubscribe(); } catch (_) { /* ignore */ }
+          throw new Error('The server rejected the subscription.');
+        }
+        if (!this.endpoints.includes(json.endpoint)) this.endpoints.push(json.endpoint);
+        this.subscribed = true;
+        this._flash('ok', 'Push notifications enabled on this device.');
+      },
+
+      async disablePush() {
+        const reg = await this._registration();
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          const endpoint = sub.endpoint;
+          await fetch('/push/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint }),
+          });
+          await sub.unsubscribe();
+          this.endpoints = this.endpoints.filter((e) => e !== endpoint);
+        }
+        this.subscribed = false;
+        this._flash('ok', 'Push notifications turned off for this browser.');
+      },
+
+      async sendTest() {
+        if (this.busy) return;
+        this.busy = true;
+        this.message = '';
+        try {
+          const r = await fetch('/push/test', { method: 'POST' });
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(data.error || 'Test push failed.');
+          this._flash('ok', `Test notification sent to ${data.sent} device(s).`);
+        } catch (err) {
+          this._flash('err', err && err.message ? err.message : 'Test push failed.');
+        } finally {
+          this.busy = false;
+        }
+      },
+
+      async removeDevice(endpoint) {
+        if (!endpoint || this.busy) return;
+        this.busy = true;
+        try {
+          const r = await fetch('/push/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint }),
+          });
+          if (!r.ok) throw new Error('Could not remove that device.');
+          this.endpoints = this.endpoints.filter((e) => e !== endpoint);
+          // Refresh the row from the server list: simplest is a reload, but
+          // keep it gentle — remove the <li> if it's still on the page.
+          const li = document.querySelector(`li[data-endpoint="${CSS.escape(endpoint)}"]`);
+          if (li) li.remove();
+          await this.refreshSubscribed();
+          this._flash('ok', 'Device removed.');
+        } catch (err) {
+          this._flash('err', err && err.message ? err.message : 'Could not remove that device.');
+        } finally {
+          this.busy = false;
+        }
+      },
+    };
+  };
+</script>
+
+<script>
+  (function () {
+    var search = document.getElementById('ha-search');
+    var select = document.getElementById('entity-select');
+    if (!search || !select) return;
+    var timer = null;
+    var lastQ = null;
+
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    }
+
+    function load(q) {
+      fetch('/api/settings/ha/entities?q=' + encodeURIComponent(q))
+        .then(function (r) {
+          return r.json().then(function (data) {
+            if (!r.ok && !data.error) data.error = 'Request failed';
+            return data;
+          });
+        })
+        .then(function (data) {
+          if (lastQ !== q) return;
+          if (data.error) {
+            select.innerHTML = '<option value="">' + esc(data.error) + '</option>';
+            return;
+          }
+          var opts = data.entities.map(function (e) {
+            var label = e.entity_id;
+            if (e.friendly_name) label += ' — ' + e.friendly_name;
+            if (e.state && e.state !== 'unknown' && e.state !== 'unavailable') {
+              label += ' (' + e.state + (e.unit_of_measurement ? ' ' + e.unit_of_measurement : '') + ')';
+            }
+            return '<option value="' + esc(e.entity_id) + '">' + esc(label) + '</option>';
+          });
+          select.innerHTML =
+            '<option value="">Choose an entity (' + data.entities.length + ')…</option>' + opts.join('');
+        })
+        .catch(function () {
+          if (lastQ !== q) return;
+          select.innerHTML = '<option value="">Search unavailable — check your connection.</option>';
+        });
+    }
+
+    search.addEventListener('input', function () {
+      var q = search.value;
+      lastQ = q;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () { load(q); }, 300);
+    });
+  })();
+
+  (function () {
+    var search = document.getElementById('ha-notify-search');
+    var select = document.getElementById('ha-notify');
+    if (!search || !select) return;
+    var current = '{{ ha.notify_service if ha else "" }}';
+    var timer = null;
+    var lastQ = null;
+
+    function esc(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    }
+
+    function load(q) {
+      fetch('/api/settings/ha/notify-services?q=' + encodeURIComponent(q))
+        .then(function (r) {
+          return r.json().then(function (data) {
+            if (!r.ok && !data.error) data.error = 'Request failed';
+            return data;
+          });
+        })
+        .then(function (data) {
+          if (lastQ !== q) return;
+          var prev = select.value;
+          if (data.error) {
+            var opts = '<option value="">' + esc(data.error) + '</option>';
+            if (current) {
+              opts += '<option value="' + esc(current) + '"' + (prev === current ? ' selected' : '') + '>' + esc(current) + '</option>';
+            }
+            select.innerHTML = opts;
+            return;
+          }
+          var list = data.services || [];
+          if (current && list.indexOf(current) === -1) list = [current].concat(list);
+          var opts = '<option value="">None</option>';
+          for (var i = 0; i < list.length; i++) {
+            opts += '<option value="' + esc(list[i]) + '"' + (list[i] === prev ? ' selected' : '') + '>' + esc(list[i]) + '</option>';
+          }
+          select.innerHTML = opts;
+          if (prev && list.indexOf(prev) === -1) select.value = '';
+        })
+        .catch(function () {
+          if (lastQ !== q) return;
+          select.innerHTML = '<option value="">Search unavailable — check your connection.</option>';
+          if (current) select.innerHTML += '<option value="' + esc(current) + '">' + esc(current) + '</option>';
+        });
+    }
+
+    search.addEventListener('input', function () {
+      var q = search.value;
+      lastQ = q;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(function () { load(q); }, 300);
+    });
+  })();
+</script>
+{% endblock %}

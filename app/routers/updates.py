@@ -1,17 +1,21 @@
-"""Admin settings + Git update checker.
+"""Admin update checker (Git-based deployment).
 
 The deployment is a git checkout rebuilt with ``docker compose up -d --build``
 (see AGENTS.md), so there is no in-app package manager. Instead this router:
 
-* serves the admin Settings → System page (version + update card),
 * checks GitHub for the latest release (5s timeout, graceful offline
   handling, result cached in memory for the session),
 * writes a request file (``<data_dir>/.update-requested``) that a host-side
-  watcher picks up to run the actual ``git pull && rebuild``,
+  watcher picks up to run the actual ``git fetch + reset && rebuild``,
 * toggles automatic updates via ``<data_dir>/.update-config`` — the watcher
   reads it and installs new releases on its own periodic GitHub checks,
 * exposes a small JSON status endpoint that polls ``<data_dir>/update.log``
   (written by that watcher) so the page can follow progress.
+
+The System page that renders these results lives in :mod:`app.routers.system`
+(merged with the Backups and Email pages in v1.2.2); this module stays
+page-free so the email router can reuse the check helpers without an import
+cycle.
 
 Nothing here runs git or docker directly — the app container has neither, and
 ``./data`` is the only writable bridge between app and host.
@@ -26,11 +30,9 @@ import httpx
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse
 
-from ..auth import FLASH_COOKIE, flash_redirect, get_flash, require_admin
+from ..auth import flash_redirect, require_admin
 from ..config import APP_VERSION, get_settings
 from ..models import User
-
-from ..jinja import templates  # shared env — see app/jinja.py
 
 router = APIRouter()
 
@@ -122,42 +124,6 @@ def _read_auto_update(settings) -> bool:
         return False
 
 
-@router.get("/settings")
-def settings_page(request: Request, user: User = Depends(require_admin)):
-    """Admin Settings → System page: version info + the update card."""
-    settings = get_settings()
-    check = _cached_check()
-    latest = check["result"]
-    update_available = False
-    if latest and latest.get("tag"):
-        latest_ver = _parse_version(latest["tag"])
-        current_ver = _parse_version(APP_VERSION)
-        update_available = bool(
-            latest_ver and current_ver and latest_ver > current_ver
-        )
-    response = templates.TemplateResponse(
-        request,
-        "settings_system.html",
-        {
-            "user": user,
-            "settings": settings,
-            "flash": get_flash(request),
-            "app_version": APP_VERSION,
-            "latest": latest,
-            "check_error": check["error"],
-            "checked_at": (
-                check["checked_at"].isoformat() if check["checked_at"] else None
-            ),
-            "update_available": update_available,
-            "update_requested": _update_requested_path(settings).exists(),
-            "auto_update": _read_auto_update(settings),
-        },
-    )
-    if request.cookies.get(FLASH_COOKIE):
-        response.delete_cookie(FLASH_COOKIE)
-    return response
-
-
 @router.post("/settings/update/check")
 def update_check(user: User = Depends(require_admin)):
     """Force a fresh GitHub release check, then back to the settings page."""
@@ -176,8 +142,9 @@ def update_trigger(request: Request, user: User = Depends(require_admin)):
     """Ask the host-side updater to pull and rebuild.
 
     Writes ``<data_dir>/.update-requested`` (timestamp + target tag + who
-    asked). The watcher on the host reads it, runs the git pull / rebuild,
-    and logs progress to ``update.log``. The file is removed once handled.
+    asked). The watcher on the host reads it, runs the git fetch/reset +
+    rebuild, and logs progress to ``update.log``. The file is removed once
+    handled.
     """
     settings = get_settings()
     check = _cached_check()

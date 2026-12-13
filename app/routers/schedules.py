@@ -63,6 +63,7 @@ from ..scoping import (
     schedule_visible_ids,
     scoped_edit_filter,
     scoped_filter,
+    share_targets,
 )
 from .feeders import _size_label
 
@@ -229,17 +230,13 @@ def _share_context(db: Session, user: User, schedule: Schedule) -> dict:
         if schedule_can_view(db, user, schedule)
         else []
     )
-    conds = [User.id != user.id]
-    if owner is not None:
-        conds.append(User.id != owner.id)
+    manage = can and can_manage(user)
     return {
         "shares": shares,
         "other_users": (
-            db.scalars(select(User).where(*conds).order_by(User.display_name)).all()
-            if can and can_manage(user)
-            else []
+            share_targets(db, user, owner, shares) if manage else []
         ),
-        "can_manage_shares": can and can_manage(user),
+        "can_manage_shares": manage,
         "owner_name": (owner.display_name or owner.email) if owner is not None else None,
     }
 

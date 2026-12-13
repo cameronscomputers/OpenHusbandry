@@ -84,12 +84,13 @@ def _low_stock_alert(
     """Raise (or re-open) the low-stock alert for this size.
 
     Delegates to the scheduler's shared upsert so a feeding that drops stock
-    to/below the threshold produces the same alert row the background check
-    would — and returns it when a row was created or re-opened, so the
+    strictly below the threshold produces the same alert row the background
+    check would — and returns it when a row was created or re-opened, so the
     caller can push the HA notification. Returns None when an identical
-    alert is already open.
+    alert is already open, and when the size is not low (stock at or above
+    the threshold, or no threshold set — 0 disables alerting).
     """
-    if stock.quantity > stock.low_stock_at:
+    if stock.low_stock_at <= 0 or stock.quantity >= stock.low_stock_at:
         return None
     key = f"low_stock:feeder_size:{size.id}"
     message = f"{size.item.name} — {size.name}: {stock.quantity} left (threshold {stock.low_stock_at})"
@@ -97,7 +98,7 @@ def _low_stock_alert(
 
 
 def _resolve_low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> None:
-    if stock.quantity <= stock.low_stock_at:
+    if stock.low_stock_at > 0 and stock.quantity < stock.low_stock_at:
         return
     key = f"low_stock:feeder_size:{size.id}"
     existing = db.scalar(
