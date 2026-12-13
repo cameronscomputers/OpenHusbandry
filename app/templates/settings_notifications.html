@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "partials/settings_tabs.html" import settings_tabs with context %}
 {% from "partials/share_controls.html" import share_controls %}
 {% block title %}Notifications &amp; Integrations · {{ settings.app_name }}{% endblock %}
 {% block content %}
@@ -22,8 +21,6 @@
    page). #}
 {% set endpoints_json = subscriptions | map(attribute='endpoint') | list | tojson %}
 <div class="mx-auto max-w-4xl space-y-6">
-
-  {{ settings_tabs("notifications") }}
 
   <div>
     <h1 class="text-xl font-semibold text-stone-900">Notifications &amp; integrations</h1>
