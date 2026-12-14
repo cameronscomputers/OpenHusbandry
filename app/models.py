@@ -52,6 +52,12 @@ class User(Base):
     # "notify.mobile_app_..."). NULL = fall back to the global
     # HASettings.notify_service for scheduler alert fan-out.
     ha_notify_service: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # UI theme preference: 'light', 'dark', or 'system' (follow the OS
+    # prefers-color-scheme). Validated app-side; no DB CHECK constraint
+    # because SQLite can't add one without a table rebuild.
+    theme: Mapped[str] = mapped_column(
+        Text, default="system", server_default=text("'system'")
+    )
 
     __table_args__ = (
         CheckConstraint("role IN ('admin','keeper','viewer')"),

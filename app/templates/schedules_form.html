@@ -3,11 +3,11 @@
 {% block content %}
 {% set sel_days = schedule.days_of_week.split(',') | map('int') | list if schedule and schedule.days_of_week else [] %}
 <div class="mx-auto w-full max-w-md space-y-6">
-  <h1 class="text-xl font-semibold text-stone-900">{{ form_title }}</h1>
+  <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">{{ form_title }}</h1>
 
   <div class="card p-5">
     {% if error %}
-    <div class="rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-200">
+    <div class="rounded-lg bg-red-50 dark:bg-red-950 px-4 py-3 text-sm font-medium text-red-700 dark:text-red-300 ring-1 ring-red-200 dark:ring-red-900">
       {{ error }}
     </div>
     {% endif %}
@@ -208,7 +208,7 @@
 
       {# Weekday selector — only meaningful for weekly schedules #}
       <div x-show="unit === 'week'" x-cloak>
-        <span class="label">Days of week <span class="font-normal text-stone-400">(optional)</span></span>
+        <span class="label">Days of week <span class="font-normal text-stone-400 dark:text-stone-500">(optional)</span></span>
         <div class="grid grid-cols-7 gap-1.5" role="group" aria-label="Days of week">
           {% for value, abbr in [(0, 'Mon'), (1, 'Tue'), (2, 'Wed'), (3, 'Thu'), (4, 'Fri'), (5, 'Sat'), (6, 'Sun')] %}
           {# The checkbox is visually hidden with inline styles so the pills
@@ -218,7 +218,7 @@
           <label class="flex cursor-pointer items-center justify-center rounded-lg border px-1 py-1.5 text-sm font-medium transition"
                  :class="days.includes({{ value }})
                    ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
-                   : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'">
+                   : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800'">
             <input type="checkbox" name="days_of_week" value="{{ value }}"
                    :checked="days.includes({{ value }})" @change="toggleDay({{ value }})"
                    aria-label="{{ abbr }}"
@@ -227,39 +227,39 @@
           </label>
           {% endfor %}
         </div>
-        <p class="mt-1 text-xs text-stone-400">Due dates roll forward to the next selected day, so a task never lands on an unselected weekday. With several days selected, each one is an occurrence — completing one advances to the next selected day (the interval above is ignored). With no days selected, the due date stays on the same weekday every cycle.</p>
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Due dates roll forward to the next selected day, so a task never lands on an unselected weekday. With several days selected, each one is an occurrence — completing one advances to the next selected day (the interval above is ignored). With no days selected, the due date stays on the same weekday every cycle.</p>
       </div>
 
       {# First-due / last-done choice + date #}
       <div>
         <span class="label">Date</span>
-        <div class="mb-2 inline-flex rounded-lg bg-stone-100 p-0.5 text-sm" role="group" aria-label="Date meaning">
+        <div class="mb-2 inline-flex rounded-lg bg-stone-100 dark:bg-stone-800 p-0.5 text-sm" role="group" aria-label="Date meaning">
           <button type="button" @click="dateMode = 'first_due'"
-                  :class="dateMode === 'first_due' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'"
+                  :class="dateMode === 'first_due' ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-sm' : 'text-stone-500 dark:text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'"
                   class="rounded-md px-3 py-1 font-medium transition">First due on</button>
           <button type="button" @click="dateMode = 'last_done'"
-                  :class="dateMode === 'last_done' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'"
+                  :class="dateMode === 'last_done' ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 shadow-sm' : 'text-stone-500 dark:text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'"
                   class="rounded-md px-3 py-1 font-medium transition">Last completed on</button>
         </div>
         <label for="schedule-date" class="sr-only">Date</label>
         <input type="date" id="schedule-date" x-model="date" class="input" required>
-        <p class="mt-1 text-xs text-stone-400" x-show="dateMode === 'first_due'">The first due date lands on this date — or rolls forward to the next selected weekday above when weekly days are chosen.</p>
-        <p class="mt-1 text-xs text-stone-400" x-show="dateMode === 'last_done'" x-cloak>The first due date lands one period after this — e.g. pick the day the task was last done. If that's in the past, the schedule starts as overdue.</p>
-        <p class="mt-2 inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-600 ring-1 ring-inset ring-stone-200">
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500" x-show="dateMode === 'first_due'">The first due date lands on this date — or rolls forward to the next selected weekday above when weekly days are chosen.</p>
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500" x-show="dateMode === 'last_done'" x-cloak>The first due date lands one period after this — e.g. pick the day the task was last done. If that's in the past, the schedule starts as overdue.</p>
+        <p class="mt-2 inline-flex items-center gap-1.5 rounded-full bg-stone-100 dark:bg-stone-800 px-3 py-1 text-xs font-medium text-stone-600 dark:text-stone-300 ring-1 ring-inset ring-stone-200 dark:ring-stone-800">
           <span x-text="summary"></span>
-          <span x-show="overdue" x-cloak class="text-amber-600">· overdue</span>
+          <span x-show="overdue" x-cloak class="text-amber-600 dark:text-amber-400">· overdue</span>
         </p>
       </div>
 
       <div>
-        <label for="name" class="label">Name <span class="font-normal text-stone-400">(optional)</span></label>
+        <label for="name" class="label">Name <span class="font-normal text-stone-400 dark:text-stone-500">(optional)</span></label>
         <input type="text" id="name" name="name" class="input"
                value="{{ schedule.name if schedule else '' }}"
                :placeholder="summary" autocomplete="off">
       </div>
 
       <div>
-        <label for="feeder-size" class="label">Feeder size <span class="font-normal text-stone-400">(optional, used for feeding schedules)</span></label>
+        <label for="feeder-size" class="label">Feeder size <span class="font-normal text-stone-400 dark:text-stone-500">(optional, used for feeding schedules)</span></label>
         <select id="feeder-size" name="feeder_size_id" class="input">
           <option value="" {% if not schedule or not schedule.feeder_size_id %}selected{% endif %}>— none —</option>
           {% for id, label in sizes %}
@@ -268,7 +268,7 @@
         </select>
       </div>
 
-      <label class="flex items-center gap-2 text-sm text-stone-700">
+      <label class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
         <input type="hidden" name="is_active" value="off">
         <input type="checkbox" name="is_active" value="on" {% if schedule %}{% if schedule.is_active %}checked{% endif %}{% else %}checked{% endif %}>
         Active

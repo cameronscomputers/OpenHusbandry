@@ -1,5 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" class="h-full">
+{# Resolved UI theme: the signed-in user's saved preference, or 'system'
+   (follow the OS) for anonymous visitors and fresh accounts. Explicit
+   'dark' is applied server-side below so there is no flash; 'system' is
+   resolved by the inline script in <head> before first paint. #}
+{% set theme = user.theme if user and user.theme in ('light', 'dark', 'system') else 'system' %}
+<html lang="en" class="h-full{% if theme == 'dark' %} dark{% endif %}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,6 +19,37 @@
   <meta name="theme-color" content="#059669">
   <link rel="stylesheet" href="/static/css/app.css?v={{ asset_v() }}">
   <style>[x-cloak] { display: none !important; }</style>
+  <script>
+    // Resolve the 'system' theme before first paint and keep the page in
+    // sync if the OS preference changes while it's open. Explicit light/
+    // dark came from the server (see the class on <html>); this only adds
+    // or removes the dark class for the system preference, and matches the
+    // browser chrome (theme-color meta) to the active theme.
+    (function () {
+      var pref = {{ theme | tojson }};
+      if (pref !== 'system') {
+        var meta0 = document.querySelector('meta[name="theme-color"]');
+        if (meta0 && pref === 'dark') meta0.setAttribute('content', '#1c1917');
+        return;
+      }
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var last = null;
+      function apply() {
+        document.documentElement.classList.toggle('dark', mq.matches);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', mq.matches ? '#1c1917' : '#059669');
+        // Let charts (Chart.js canvases don't restyle via CSS) repaint their
+        // axis colors. Only fires when the resolved theme actually flips.
+        if (last !== null && last !== mq.matches) {
+          window.dispatchEvent(new CustomEvent('themechange', { detail: { dark: mq.matches } }));
+        }
+        last = mq.matches;
+      }
+      apply();
+      if (mq.addEventListener) mq.addEventListener('change', apply);
+      else if (mq.addListener) mq.addListener(apply); // older Safari
+    })();
+  </script>
   {# data-cfasync="false": keep Cloudflare Rocket Loader from rewriting these —
      it breaks Alpine.js initialization, which kills all interactive elements. #}
   <script src="/static/js/htmx.min.js" defer data-cfasync="false"></script>
@@ -110,12 +146,12 @@
   <div class="mx-auto flex min-h-full max-w-5xl flex-col px-4 py-4 sm:px-6">
     <header class="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
       <div class="flex items-center gap-3">
-        <a href="/" class="flex items-center gap-2 text-lg font-bold text-scale-800">
+        <a href="/" class="flex items-center gap-2 text-lg font-bold text-scale-800 dark:text-scale-200">
           <img src="/static/img/logo.svg" alt="" class="h-7 w-7">
           {{ settings.app_name }}
         </a>
         {% if user %}
-        <span class="badge bg-stone-200 capitalize text-stone-700">{{ user.role }}</span>
+        <span class="badge bg-stone-200 capitalize text-stone-700 dark:bg-stone-800 dark:text-stone-300">{{ user.role }}</span>
         {% endif %}
         {% if user and can_all_keepers %}
         {# Admin "All Keepers" toggle: flips the server-side all_keepers cookie
@@ -124,7 +160,7 @@
            role, so the cookie is inert on any other account. #}
         {% set back = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
         <a href="/toggle-all-keepers?next={{ back | urlencode }}"
-           class="badge cursor-pointer capitalize {{ 'bg-scale-600 text-white' if all_keepers else 'bg-stone-200 text-stone-600 hover:bg-stone-300' }}">
+           class="badge cursor-pointer capitalize {{ 'bg-scale-600 text-white' if all_keepers else 'bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700' }}">
           All keepers: {{ 'on' if all_keepers else 'off' }}
         </a>
         {% endif %}
@@ -134,6 +170,28 @@
       {% set care_active = p.startswith('/feeders') or p.startswith('/schedules') or (p == '/bulk' and user.role != 'viewer') %}
       {% set settings_active = p.startswith('/settings') or p.startswith('/admin/users') or p == '/profile' %}
       <div class="relative flex w-full items-center justify-between md:w-auto md:justify-end" x-data="{ mobile: false, care: false, settings: false }">
+        {# Quick theme cycle (light → dark → system): a server-rendered link
+           like the All-keepers toggle, so the new preference applies with no
+           flash and follows the account. ml-auto keeps it beside the
+           hamburger on mobile and after the nav links on desktop. #}
+        <a href="/theme?next={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}"
+           class="ml-auto rounded-lg p-2 text-stone-500 transition hover:bg-stone-200 hover:text-stone-700 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-200 md:ml-1"
+           title="Theme: {{ theme }} — click to switch"
+           aria-label="Switch theme (currently {{ theme }})">
+          {% if theme == 'light' %}
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" aria-hidden="true">
+            <path d="M10 2a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 2zM10 15a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 15zM10 7a3 3 0 100 6 3 3 0 000-6zM15.657 5.404a.75.75 0 10-1.06-1.06l-1.061 1.06a.75.75 0 001.06 1.06l1.06-1.06zM6.464 14.596a.75.75 0 10-1.06-1.06l-1.06 1.06a.75.75 0 001.06 1.06l1.06-1.06zM18 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 0118 10zM5 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 015 10zM14.596 15.657a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.061 1.06l1.06 1.06zM5.404 6.464a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.061 1.061l1.06 1.06z"/>
+          </svg>
+          {% elif theme == 'dark' %}
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" aria-hidden="true">
+            <path fill-rule="evenodd" d="M7.455 2.004a.75.75 0 01.26.77 7 7 0 009.958 7.967.75.75 0 011.067.853A8.5 8.5 0 116.647 1.921a.75.75 0 01.808.083z" clip-rule="evenodd"/>
+          </svg>
+          {% else %}
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" aria-hidden="true">
+            <path d="M13 8a2 2 0 11-4 0 2 2 0 014 0zM4.75 4.5a.75.75 0 00-.75.75v6.5a.75.75 0 00.75.75h10.5a.75.75 0 00.75-.75v-6.5a.75.75 0 00-.75-.75H4.75zM2.5 5.25A2.25 2.25 0 014.75 3h10.5A2.25 2.25 0 0117.5 5.25v6.5A2.25 2.25 0 0115.25 14H4.75A2.25 2.25 0 012.5 11.75v-6.5zM7 17.25a.75.75 0 01.75-.75h4.5a.75.75 0 010 1.5h-4.5a.75.75 0 01-.75-.75z"/>
+          </svg>
+          {% endif %}
+        </a>
         <nav class="hidden items-center gap-1 md:flex" aria-label="Main">
           <a href="/" class="{{ 'nav-link-active' if p == '/' else 'nav-link' }}">Dashboard</a>
           <a href="/enclosures" class="{{ 'nav-link-active' if p.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
@@ -146,12 +204,12 @@
                 <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
               </svg>
             </button>
-            <div x-show="care" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200">
-              <a href="/feeders" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Feeders</a>
-              <a href="/schedules" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Schedules</a>
-              <a href="/feeders/shopping-list" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Shopping list</a>
+            <div x-show="care" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-800">
+              <a href="/feeders" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">Feeders</a>
+              <a href="/schedules" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">Schedules</a>
+              <a href="/feeders/shopping-list" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">Shopping list</a>
               {% if user.role != 'viewer' %}
-              <a href="/bulk" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Quick actions</a>
+              <a href="/bulk" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">Quick actions</a>
               {% endif %}
             </div>
           </div>
@@ -162,15 +220,15 @@
                 <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
               </svg>
             </button>
-            <div x-show="settings" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200">
-              <a href="/profile" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Profile</a>
-              <a href="/settings/notifications" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Notifications &amp; Integrations</a>
+            <div x-show="settings" x-transition class="absolute right-0 z-20 mt-2 w-44 rounded-lg bg-white py-1 shadow-lg ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-800">
+              <a href="/profile" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">Profile</a>
+              <a href="/settings/notifications" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">Notifications &amp; Integrations</a>
               {% if user.role != 'viewer' %}
-              <a href="/settings/import" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Import / Export</a>
+              <a href="/settings/import" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">Import / Export</a>
               {% endif %}
               {% if user.role == 'admin' %}
-              <a href="/settings" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">System</a>
-              <a href="/admin/users" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900">Users</a>
+              <a href="/settings" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">System</a>
+              <a href="/admin/users" class="block px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100">Users</a>
               {% endif %}
             </div>
           </div>
@@ -186,20 +244,20 @@
             <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z"/>
           </svg>
         </button>
-        <div x-show="mobile" x-transition @click.outside="mobile = false" class="absolute inset-x-0 top-full z-20 mt-2 rounded-lg bg-white p-2 shadow-lg ring-1 ring-stone-200 md:hidden">
+        <div x-show="mobile" x-transition @click.outside="mobile = false" class="absolute inset-x-0 top-full z-20 mt-2 rounded-lg bg-white p-2 shadow-lg ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-800 md:hidden">
           <div class="flex flex-col gap-1">
             <a href="/" @click="mobile = false" class="{{ 'nav-link-active' if p == '/' else 'nav-link' }}">Dashboard</a>
             <a href="/enclosures" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
             <a href="/reptiles" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/reptiles') else 'nav-link' }}">Reptiles</a>
             <a href="/alerts" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/alerts') else 'nav-link' }}">Alerts</a>
-            <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Care</p>
+            <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400 dark:text-stone-500">Care</p>
             <a href="/feeders" @click="mobile = false" class="{{ 'nav-link-active' if p == '/feeders' or (p.startswith('/feeders') and not p.startswith('/feeders/shopping-list')) else 'nav-link' }}">Feeders</a>
             <a href="/schedules" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/schedules') else 'nav-link' }}">Schedules</a>
             <a href="/feeders/shopping-list" @click="mobile = false" class="{{ 'nav-link-active' if p == '/feeders/shopping-list' else 'nav-link' }}">Shopping list</a>
             {% if user.role != 'viewer' %}
             <a href="/bulk" @click="mobile = false" class="{{ 'nav-link-active' if p == '/bulk' else 'nav-link' }}">Quick actions</a>
             {% endif %}
-            <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400">Settings</p>
+            <p class="px-3 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-stone-400 dark:text-stone-500">Settings</p>
             <a href="/profile" @click="mobile = false" class="{{ 'nav-link-active' if p == '/profile' else 'nav-link' }}">Profile</a>
             <a href="/settings/notifications" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings/notifications' else 'nav-link' }}">Notifications &amp; Integrations</a>
             {% if user.role != 'viewer' %}
@@ -219,15 +277,15 @@
     </header>
 
     {% if flash %}
-    <div class="mb-4 rounded-lg bg-scale-50 px-4 py-3 text-sm font-medium text-scale-800 ring-1 ring-scale-200">
+    <div class="mb-4 rounded-lg bg-scale-50 px-4 py-3 text-sm font-medium text-scale-800 ring-1 ring-scale-200 dark:bg-scale-950 dark:text-scale-200 dark:ring-scale-800">
       {{ flash }}
     </div>
     {% endif %}
 
     {% if request and request.state.ha and request.state.ha.last_error %}
-    <div class="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-800 ring-1 ring-red-200">
+    <div class="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-800 ring-1 ring-red-200 dark:bg-red-950 dark:text-red-200 dark:ring-red-900">
       HA offline: {{ request.state.ha.last_error }}
-      <span class="block text-xs font-normal text-red-600">
+      <span class="block text-xs font-normal text-red-600 dark:text-red-400">
         Showing cached values — last sync
         {% if request.state.ha.last_sync_at %}{{ request.state.ha.last_sync_at | fmt_datetime }}{% else %}never{% endif %}.
       </span>
@@ -238,7 +296,7 @@
       {% block content %}{% endblock %}
     </main>
 
-    <footer class="mt-8 border-t border-stone-200 pt-4 text-center text-xs text-stone-400">
+    <footer class="mt-8 border-t border-stone-200 pt-4 text-center text-xs text-stone-400 dark:border-stone-800 dark:text-stone-500">
       OpenHusbandry v{{ app_version }} — self-hosted husbandry tracker
     </footer>
   </div>

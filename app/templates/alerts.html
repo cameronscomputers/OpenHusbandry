@@ -3,7 +3,7 @@
 {% block content %}
 <div class="space-y-6">
   <div>
-    <a href="/" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 hover:text-scale-900">
+    <a href="/" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
         <path fill-rule="evenodd" d="M17 10a.75.75 0 0 1-.75.75H4.28l4.72 4.72a.75.75 0 1 1-1.06 1.06l-6-6a.75.75 0 0 1 0-1.06l6-6a.75.75 0 1 1 1.06 1.06L4.28 9.25h11.97A.75.75 0 0 1 17 10Z" clip-rule="evenodd" />
       </svg>
@@ -11,7 +11,7 @@
     </a>
   </div>
   <div class="flex items-baseline justify-between">
-    <h1 class="text-xl font-semibold text-stone-900">Alerts</h1>
+    <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Alerts</h1>
     {% if user.role != 'viewer' %}
     <form method="post" action="/alerts/run-check">
       <button type="submit" class="btn-primary">Run check now</button>
@@ -20,7 +20,7 @@
   </div>
 
   <div>
-    <h2 class="mb-2 text-sm font-medium text-stone-500">Open ({{ open_alerts | length }})</h2>
+    <h2 class="mb-2 text-sm font-medium text-stone-500 dark:text-stone-400">Open ({{ open_alerts | length }})</h2>
     {% if open_alerts %}
     <div class="space-y-3">
       {% for a in open_alerts %}
@@ -29,22 +29,22 @@
           <div class="min-w-0 space-y-1">
             <div class="flex flex-wrap items-center gap-2">
               {% if a.kind == 'missed_feeding' %}
-              <span class="badge bg-red-100 text-red-800">{{ a.kind | replace('_', ' ') }}</span>
+              <span class="badge bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200">{{ a.kind | replace('_', ' ') }}</span>
               {% elif a.kind == 'missed_task' %}
-              <span class="badge bg-amber-100 text-amber-800">{{ a.kind | replace('_', ' ') }}</span>
+              <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">{{ a.kind | replace('_', ' ') }}</span>
               {% elif a.kind == 'low_stock' %}
-              <span class="badge bg-purple-100 text-purple-800">{{ a.kind | replace('_', ' ') }}</span>
+              <span class="badge bg-purple-100 dark:bg-purple-900 text-purple-800 dark:text-purple-200">{{ a.kind | replace('_', ' ') }}</span>
               {% else %}
-              <span class="badge bg-stone-200 text-stone-600">{{ a.kind | replace('_', ' ') }}</span>
+              <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">{{ a.kind | replace('_', ' ') }}</span>
               {% endif %}
               {% if a.silenced %}
-              <span class="badge bg-stone-200 text-stone-600">silenced</span>
+              <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">silenced</span>
               {% endif %}
-              <span class="text-xs text-stone-400">since {{ a.created_at | fmt_datetime }}</span>
+              <span class="text-xs text-stone-400 dark:text-stone-500">since {{ a.created_at | fmt_datetime }}</span>
             </div>
-            <p class="text-sm text-stone-700">{{ a.message }}</p>
+            <p class="text-sm text-stone-700 dark:text-stone-300">{{ a.message }}</p>
             {% if schedules.get(a.reference_id) %}
-            <p class="text-xs text-stone-400">
+            <p class="text-xs text-stone-400 dark:text-stone-500">
               Schedule: {{ schedules[a.reference_id].name }} —
               next due {{ schedules[a.reference_id].next_due_at | fmt_date }}
             </p>
@@ -78,7 +78,7 @@
     </div>
     {% else %}
     <div class="card p-4">
-      <p class="text-sm text-stone-600">
+      <p class="text-sm text-stone-600 dark:text-stone-300">
         All clear — nothing overdue and no low stock. The background check runs every few minutes.
       </p>
     </div>
@@ -87,15 +87,15 @@
 
   {% if resolved_alerts %}
   <div>
-    <h2 class="mb-2 text-sm font-medium text-stone-500">Recently resolved</h2>
+    <h2 class="mb-2 text-sm font-medium text-stone-500 dark:text-stone-400">Recently resolved</h2>
     <div class="space-y-2">
       {% for a in resolved_alerts %}
-      <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-stone-50 px-4 py-3 ring-1 ring-stone-200">
-        <div class="min-w-0 text-sm text-stone-500">
-          <span class="badge bg-stone-100 text-stone-600">{{ a.kind | replace('_', ' ') }}</span>
+      <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 px-4 py-3 ring-1 ring-stone-200 dark:ring-stone-800">
+        <div class="min-w-0 text-sm text-stone-500 dark:text-stone-400">
+          <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ a.kind | replace('_', ' ') }}</span>
           {{ a.message }}
         </div>
-        <span class="shrink-0 text-xs text-stone-400">resolved {{ a.resolved_at | fmt_datetime }}</span>
+        <span class="shrink-0 text-xs text-stone-400 dark:text-stone-500">resolved {{ a.resolved_at | fmt_datetime }}</span>
       </div>
       {% endfor %}
     </div>

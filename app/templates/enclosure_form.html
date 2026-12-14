@@ -3,11 +3,11 @@
 {% block title %}{{ 'Edit enclosure' if enclosure else 'New enclosure' }} · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="mx-auto w-full max-w-md space-y-6">
-  <h1 class="text-xl font-semibold text-stone-900">{{ 'Edit enclosure' if enclosure else 'New enclosure' }}</h1>
+  <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">{{ 'Edit enclosure' if enclosure else 'New enclosure' }}</h1>
 
   <div class="card p-5">
     {% if error %}
-    <div class="rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-200">
+    <div class="rounded-lg bg-red-50 dark:bg-red-950 px-4 py-3 text-sm font-medium text-red-700 dark:text-red-300 ring-1 ring-red-200 dark:ring-red-900">
       {{ error }}
     </div>
     {% endif %}

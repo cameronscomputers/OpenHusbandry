@@ -3,7 +3,7 @@
 {% block content %}
 <div class="space-y-6" x-data="{ showAdd: false }">
   <div>
-    <a href="/feeders" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 hover:text-scale-900">
+    <a href="/feeders" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
         <path fill-rule="evenodd" d="M17 10a.75.75 0 0 1-.75.75H4.28l4.72 4.72a.75.75 0 1 1-1.06 1.06l-6-6a.75.75 0 0 1 0-1.06l6-6a.75.75 0 1 1 1.06 1.06L4.28 9.25h11.97A.75.75 0 0 1 17 10Z" clip-rule="evenodd" />
       </svg>
@@ -12,9 +12,9 @@
   </div>
   <div class="flex flex-wrap items-baseline justify-between gap-2">
     <div class="flex flex-wrap items-baseline gap-3">
-      <h1 class="text-xl font-semibold text-stone-900">Shopping list</h1>
+      <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Shopping list</h1>
       {% if unpurchased_count > 0 %}
-      <span class="text-sm text-stone-500">{{ unpurchased_count }} manual item{{ 's' if unpurchased_count != 1 }} to buy</span>
+      <span class="text-sm text-stone-500 dark:text-stone-400">{{ unpurchased_count }} manual item{{ 's' if unpurchased_count != 1 }} to buy</span>
       {% endif %}
     </div>
     {% if user.role != 'viewer' %}
@@ -23,7 +23,7 @@
     {% endif %}
   </div>
 
-  <p class="px-1 text-sm text-stone-500">
+  <p class="px-1 text-sm text-stone-500 dark:text-stone-400">
     Feeders at or below their low-stock threshold appear here automatically. Mark Restocked adds each
     entry's order quantity — by default the top-up to the size's "restock up to" target, or the
     low-stock threshold if no target is set — and you can override the order quantity on any entry.
@@ -89,7 +89,7 @@
       </div>
       <button type="submit" class="btn-secondary">Filter</button>
       {% if supplier or location %}
-      <a href="/feeders/shopping-list" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
+      <a href="/feeders/shopping-list" class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Clear</a>
       {% endif %}
     </form>
   </div>
@@ -98,27 +98,27 @@
   <div class="space-y-5">
     {% for group in groups %}
     <section>
-      <h2 class="flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wide text-stone-500">
-        <span class="badge {{ 'bg-scale-100 text-scale-700' if group.is_supplier else 'bg-stone-100 text-stone-500' }}">{{ 'Supplier' if group.is_supplier else 'Storage location' }}</span>
+      <h2 class="flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">
+        <span class="badge {{ 'bg-scale-100 dark:bg-scale-900 text-scale-700 dark:text-scale-300' if group.is_supplier else 'bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400' }}">{{ 'Supplier' if group.is_supplier else 'Storage location' }}</span>
         {{ group.label }}
       </h2>
-      <div class="card mt-2 divide-y divide-stone-100">
+      <div class="card mt-2 divide-y divide-stone-100 dark:divide-stone-800">
         {% for entry in group.entries %}
         <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 p-3 {{ 'opacity-60' if entry.kind == 'manual' and entry.purchased }}">
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-sm font-medium {{ 'text-stone-400 line-through' if entry.kind == 'manual' and entry.purchased else 'text-stone-900' }}">{{ entry.name }}</span>
+              <span class="text-sm font-medium {{ 'text-stone-400 dark:text-stone-500 line-through' if entry.kind == 'manual' and entry.purchased else 'text-stone-900 dark:text-stone-100' }}">{{ entry.name }}</span>
               {% if entry.kind == 'auto' %}
-              <span class="badge bg-amber-100 text-amber-800">low stock</span>
-              <span class="text-xs text-stone-500">{{ entry.qty }} left (low at {{ entry.threshold }})</span>
+              <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">low stock</span>
+              <span class="text-xs text-stone-500 dark:text-stone-400">{{ entry.qty }} left (low at {{ entry.threshold }})</span>
               {% else %}
               {% if entry.purchased %}
-              <span class="badge bg-scale-100 text-scale-700">purchased</span>
+              <span class="badge bg-scale-100 dark:bg-scale-900 text-scale-700 dark:text-scale-300">purchased</span>
               {% endif %}
-              <span class="text-xs text-stone-500">order {{ entry.qty }}</span>
+              <span class="text-xs text-stone-500 dark:text-stone-400">order {{ entry.qty }}</span>
               {% endif %}
             </div>
-            <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-stone-400">
+            <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-stone-400 dark:text-stone-500">
               {% if entry.supplier %}<span>{{ entry.supplier }}</span>{% endif %}
               {% if entry.location %}<span>{{ entry.location }}</span>{% endif %}
               {% if entry.kind == 'auto' and entry.last_restocked %}<span>Last restocked {{ entry.last_restocked }}</span>{% endif %}
@@ -132,19 +132,19 @@
               <button type="submit" class="btn-primary">Mark Restocked</button>
             </form>
             <form method="post" action="/feeders/sizes/{{ entry.id }}/order-qty"
-                  class="flex items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
+                  class="flex items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
               <label for="order-qty-{{ entry.id }}" class="label mb-0">Order</label>
               <input type="number" id="order-qty-{{ entry.id }}" name="qty" class="input w-16"
                      value="{{ entry.order_qty }}" min="1" step="1">
               <button type="submit" class="btn-secondary">Set</button>
               {% if entry.qty_pinned %}
               <button type="submit" formaction="/feeders/sizes/{{ entry.id }}/order-qty/reset"
-                      class="text-xs font-medium text-stone-400 hover:text-stone-600"
+                      class="text-xs font-medium text-stone-400 dark:text-stone-500 hover:text-stone-600 dark:hover:text-stone-300"
                       title="Back to the automatic order quantity">Reset</button>
               {% endif %}
             </form>
             {% else %}
-            <span class="text-xs text-stone-400">no edit access</span>
+            <span class="text-xs text-stone-400 dark:text-stone-500">no edit access</span>
             {% endif %}
             {% else %}
             {% if entry.has_size and entry.can_edit and user.role != 'viewer' %}
@@ -154,20 +154,20 @@
             {% endif %}
             {% if user.role != 'viewer' %}
             <form method="post" action="/feeders/shopping-list/items/{{ entry.id }}"
-                  class="flex items-center gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200">
+                  class="flex items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
               <label for="manual-qty-{{ entry.id }}" class="label mb-0">Order</label>
               <input type="number" id="manual-qty-{{ entry.id }}" name="desired_qty" class="input w-16"
                      value="{{ entry.qty }}" min="1" step="1">
               <button type="submit" class="btn-secondary">Update</button>
             </form>
             <form method="post" action="/feeders/shopping-list/items/{{ entry.id }}/toggle">
-              <button type="submit" class="text-xs font-medium text-scale-700 hover:text-scale-900">
+              <button type="submit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">
                 {{ 'Mark as not purchased' if entry.purchased else 'Mark as purchased' }}
               </button>
             </form>
             <form method="post" action="/feeders/shopping-list/items/{{ entry.id }}/delete"
                   onsubmit="return confirm('Remove {{ entry.name }} from your shopping list?');">
-              <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Remove</button>
+              <button type="submit" class="text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">Remove</button>
             </form>
             {% endif %}
             {% endif %}
@@ -180,7 +180,7 @@
   </div>
   {% else %}
   <div class="card p-8 text-center">
-    <p class="text-sm text-stone-500">Nothing to buy right now — no low-stock feeders or manual items.</p>
+    <p class="text-sm text-stone-500 dark:text-stone-400">Nothing to buy right now — no low-stock feeders or manual items.</p>
     {% if user.role != 'viewer' %}
     <button type="button" @click="showAdd = !showAdd" class="btn-primary mt-4 inline-flex"
             x-text="showAdd ? 'Cancel' : 'Add a manual item'">Add a manual item</button>

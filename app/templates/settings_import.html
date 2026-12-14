@@ -2,11 +2,11 @@
 {% block title %}Import / Export · {{ settings.app_name }}{% endblock %}
 {% block content %}
 <div class="space-y-6" x-data="{ service: 'husbandry_pro', dataType: 'reptile' }">
-  <h1 class="text-xl font-semibold text-stone-900">Import / Export</h1>
+  <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Import / Export</h1>
 
   <div class="card p-4">
-    <h2 class="text-sm font-semibold text-stone-700">Import from CSV</h2>
-    <p class="mt-1 text-sm text-stone-500">
+    <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Import from CSV</h2>
+    <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">
       Upload one CSV at a time — feeders, animals, or activity (feedings,
       weigh-ins, sheds, water changes, cleaning). Choose the service the file
       came from, and pick its column names to match. Every upload is a dry-run
@@ -18,7 +18,7 @@
           class="mt-4 space-y-4">
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <label class="block">
-          <span class="text-xs font-medium text-stone-400">Service</span>
+          <span class="text-xs font-medium text-stone-400 dark:text-stone-500">Service</span>
           <select x-model="service"
                   class="input">
             <option value="husbandry_pro">Husbandry.Pro</option>
@@ -26,7 +26,7 @@
           </select>
         </label>
         <label class="block">
-          <span class="text-xs font-medium text-stone-400">Data type</span>
+          <span class="text-xs font-medium text-stone-400 dark:text-stone-500">Data type</span>
           <select x-model="dataType"
                   class="input">
             <option value="reptile">Animals (reptiles)</option>
@@ -38,12 +38,12 @@
       <a href="/settings/import/template?service=husbandry_pro&data_type=reptile"
          :href="`/settings/import/template?service=${service}&data_type=${dataType}`"
          class="btn-secondary">Download template</a>
-      <p class="text-xs text-stone-500">
+      <p class="text-xs text-stone-500 dark:text-stone-400">
         Starts from the right headers plus one sample row — edit or delete the
         sample, then upload your file.
       </p>
       <label class="block">
-        <span class="text-xs font-medium text-stone-400">
+        <span class="text-xs font-medium text-stone-400 dark:text-stone-500">
           CSV file
           <span class="font-normal"
                 :title="{ reptile: '(animals)', feeder: '(feeders)', activity: '(activity)' }[dataType]">
@@ -52,7 +52,7 @@
         </span>
         <input type="file"
                :name="{ reptile: 'animals', feeder: 'feeders', activity: 'activity' }[dataType]"
-               class="mt-1 block w-full text-sm text-stone-600 file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 file:px-3 file:py-2 file:text-sm file:font-medium file:text-stone-700 hover:file:bg-stone-200">
+               class="mt-1 block w-full text-sm text-stone-600 dark:text-stone-300 file:mr-3 file:rounded-md file:border-0 file:bg-stone-100 dark:file:bg-stone-800 file:px-3 file:py-2 file:text-sm file:font-medium file:text-stone-700 dark:file:text-stone-300 hover:file:bg-stone-200 dark:hover:file:bg-stone-700">
       </label>
       <button type="submit" class="btn-primary">Preview import</button>
     </form>
@@ -60,29 +60,29 @@
 
   {% if preview %}
   <div class="card p-4">
-    <h2 class="text-sm font-semibold text-stone-700">Preview</h2>
-    <p class="mt-1 text-sm text-stone-500">
+    <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Preview</h2>
+    <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">
       Dry-run results — nothing has been written yet.
     </p>
     <dl class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <div class="rounded-lg bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
-        <dt class="text-xs font-medium text-stone-400">Feeder items</dt>
-        <dd class="mt-0.5 text-sm text-stone-800">
+      <div class="rounded-lg bg-stone-50 dark:bg-stone-800/50 px-3 py-2.5 ring-1 ring-stone-200 dark:ring-stone-800">
+        <dt class="text-xs font-medium text-stone-400 dark:text-stone-500">Feeder items</dt>
+        <dd class="mt-0.5 text-sm text-stone-800 dark:text-stone-200">
           {{ preview.new_items }} new, {{ preview.skipped_items }} already present
-          <span class="text-stone-500">({{ preview.items_total }} sizes)</span>
+          <span class="text-stone-500 dark:text-stone-400">({{ preview.items_total }} sizes)</span>
         </dd>
       </div>
-      <div class="rounded-lg bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
-        <dt class="text-xs font-medium text-stone-400">Animals</dt>
-        <dd class="mt-0.5 text-sm text-stone-800">
+      <div class="rounded-lg bg-stone-50 dark:bg-stone-800/50 px-3 py-2.5 ring-1 ring-stone-200 dark:ring-stone-800">
+        <dt class="text-xs font-medium text-stone-400 dark:text-stone-500">Animals</dt>
+        <dd class="mt-0.5 text-sm text-stone-800 dark:text-stone-200">
           {{ preview.new_animals }} new, {{ preview.skipped_animals }} already present
         </dd>
       </div>
-      <div class="rounded-lg bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
-        <dt class="text-xs font-medium text-stone-400">Activity rows</dt>
-        <dd class="mt-0.5 text-sm text-stone-800">{{ preview.activity_total }}</dd>
+      <div class="rounded-lg bg-stone-50 dark:bg-stone-800/50 px-3 py-2.5 ring-1 ring-stone-200 dark:ring-stone-800">
+        <dt class="text-xs font-medium text-stone-400 dark:text-stone-500">Activity rows</dt>
+        <dd class="mt-0.5 text-sm text-stone-800 dark:text-stone-200">{{ preview.activity_total }}</dd>
         {% if preview.by_kind %}
-        <dd class="mt-0.5 text-xs text-stone-500">
+        <dd class="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
           {% for kind, count in preview.by_kind.items() %}
             {{ kind }}: {{ count }}{% if not loop.last %}, {% endif %}
           {% endfor %}
@@ -101,7 +101,7 @@
       {% set _ = problems.append("feeder references with no matching item + size: " ~ preview.unresolvable_feeders | join(", ")) %}
     {% endif %}
     {% if problems %}
-    <div class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800 ring-1 ring-amber-200">
+    <div class="mt-3 rounded-lg bg-amber-50 dark:bg-amber-950 px-4 py-3 text-sm font-medium text-amber-800 dark:text-amber-200 ring-1 ring-amber-200 dark:ring-amber-900">
       <span class="font-semibold">Heads up —</span>
       <ul class="mt-1 list-disc pl-4 font-normal">
         {% for p in problems %}<li>{{ p }}</li>{% endfor %}
@@ -115,7 +115,7 @@
       <input type="hidden" name="token" value="{{ preview.token }}">
       <button type="submit" class="btn-primary">Confirm import</button>
     </form>
-    <p class="mt-3 text-xs text-stone-500">
+    <p class="mt-3 text-xs text-stone-500 dark:text-stone-400">
       Confirming writes feeders, animals, and activity in a single transaction.
       Imported feedings are historical — they're logged without deducting from
       your current feeder stock or raising low-stock alerts, and they're never
@@ -126,8 +126,8 @@
   {% endif %}
 
   <div class="card p-4">
-    <h2 class="text-sm font-semibold text-stone-700">Export data</h2>
-    <p class="mt-1 text-sm text-stone-500">
+    <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Export data</h2>
+    <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">
       Download a copy of what you can see in the app — your own animals, feeders
       and activity, plus anything shared with you
       {% if user.role == 'admin' %}(everything, with All Keepers on){% endif %}.

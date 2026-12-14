@@ -5,8 +5,8 @@
 <div class="space-y-6">
   <div class="flex items-baseline justify-between gap-2">
     <div>
-      <p class="text-xs uppercase tracking-wide text-stone-400">Enclosure</p>
-      <h1 class="text-xl font-semibold text-stone-900">{{ enclosure.name }}</h1>
+      <p class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Enclosure</p>
+      <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">{{ enclosure.name }}</h1>
     </div>
     <div class="flex items-center gap-2">
       <form method="post" action="/enclosures/{{ enclosure.id }}/notify">
@@ -24,14 +24,14 @@
     <dl class="space-y-2 text-sm">
       {% if enclosure.location %}
       <div class="flex justify-between">
-        <dt class="text-stone-500">Location</dt>
-        <dd class="font-medium text-stone-900">{{ enclosure.location }}</dd>
+        <dt class="text-stone-500 dark:text-stone-400">Location</dt>
+        <dd class="font-medium text-stone-900 dark:text-stone-100">{{ enclosure.location }}</dd>
       </div>
       {% endif %}
       {% if enclosure.notes %}
       <div>
-        <dt class="text-stone-500">Notes</dt>
-        <dd class="mt-1 whitespace-pre-line text-stone-700">{{ enclosure.notes }}</dd>
+        <dt class="text-stone-500 dark:text-stone-400">Notes</dt>
+        <dd class="mt-1 whitespace-pre-line text-stone-700 dark:text-stone-300">{{ enclosure.notes }}</dd>
       </div>
       {% endif %}
     </dl>
@@ -47,33 +47,33 @@
   {% endif %}
   {% endfor %}
   <div class="card p-5">
-    <h2 class="text-sm font-semibold text-stone-700">Live readings</h2>
+    <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Live readings</h2>
     <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
       {% for t in enc_tiles %}
-      <div class="rounded-lg p-4 ring-1 {% if t.status == 'ok' %}bg-scale-50 ring-scale-200{% elif t.status == 'warning' %}bg-amber-50 ring-amber-300{% else %}bg-stone-100 ring-stone-200{% endif %}">
+      <div class="rounded-lg p-4 ring-1 {% if t.status == 'ok' %}bg-scale-50 dark:bg-scale-950 ring-scale-200 dark:ring-scale-800{% elif t.status == 'warning' %}bg-amber-50 dark:bg-amber-950 ring-amber-300 dark:ring-amber-800{% else %}bg-stone-100 dark:bg-stone-800 ring-stone-200 dark:ring-stone-800{% endif %}">
         <div class="flex items-baseline justify-between gap-2">
-          <span class="text-xs font-medium uppercase tracking-wide text-stone-500">{{ t.label }}</span>
+          <span class="text-xs font-medium uppercase tracking-wide text-stone-500 dark:text-stone-400">{{ t.label }}</span>
           {% if t.status == 'warning' %}
-          <span class="badge bg-amber-100 text-amber-800">out of range</span>
+          <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">out of range</span>
           {% endif %}
         </div>
-        <div class="mt-1 text-2xl font-semibold {% if t.status == 'ok' %}text-scale-900{% elif t.status == 'warning' %}text-amber-900{% else %}text-stone-500{% endif %}">{{ t.value if t.value is not none else '—' }}</div>
-        <p class="mt-1 text-xs text-stone-500">{% if t.updated_at %}updated {{ t.updated_at }}{% else %}no data yet{% endif %}</p>
+        <div class="mt-1 text-2xl font-semibold {% if t.status == 'ok' %}text-scale-900 dark:text-scale-200{% elif t.status == 'warning' %}text-amber-900 dark:text-amber-100{% else %}text-stone-500 dark:text-stone-400{% endif %}">{{ t.value if t.value is not none else '—' }}</div>
+        <p class="mt-1 text-xs text-stone-500 dark:text-stone-400">{% if t.updated_at %}updated {{ t.updated_at }}{% else %}no data yet{% endif %}</p>
       </div>
       {% endfor %}
     </div>
 
     {% if ns.has_chart %}
     <div class="mt-5 flex flex-wrap items-center gap-2 text-xs">
-      <span class="text-stone-500">Chart range</span>
-      <div class="flex rounded-lg bg-stone-100 p-0.5" role="group" aria-label="Chart timeframe">
-        <button type="button" data-tf="24h" class="rounded-md px-2.5 py-1 font-medium text-stone-600 hover:bg-stone-200">24h</button>
+      <span class="text-stone-500 dark:text-stone-400">Chart range</span>
+      <div class="flex rounded-lg bg-stone-100 dark:bg-stone-800 p-0.5" role="group" aria-label="Chart timeframe">
+        <button type="button" data-tf="24h" class="rounded-md px-2.5 py-1 font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700">24h</button>
         <button type="button" data-tf="3d" class="rounded-md bg-scale-600 px-2.5 py-1 font-medium text-white">3d</button>
-        <button type="button" data-tf="7d" class="rounded-md px-2.5 py-1 font-medium text-stone-600 hover:bg-stone-200">7d</button>
-        <button type="button" data-tf="all" class="rounded-md px-2.5 py-1 font-medium text-stone-600 hover:bg-stone-200">All</button>
+        <button type="button" data-tf="7d" class="rounded-md px-2.5 py-1 font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700">7d</button>
+        <button type="button" data-tf="all" class="rounded-md px-2.5 py-1 font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700">All</button>
       </div>
-      <button type="button" id="reset-zoom" class="rounded-md px-2.5 py-1 font-medium text-scale-700 hover:bg-scale-50" title="Clear zoom">Reset Zoom</button>
-      <span class="text-stone-400">Swipe to pan, pinch to zoom · drag or scroll to zoom in/out</span>
+      <button type="button" id="reset-zoom" class="rounded-md px-2.5 py-1 font-medium text-scale-700 dark:text-scale-300 hover:bg-scale-50 dark:hover:bg-scale-900" title="Clear zoom">Reset Zoom</button>
+      <span class="text-stone-400 dark:text-stone-500">Swipe to pan, pinch to zoom · drag or scroll to zoom in/out</span>
     </div>
     {% endif %}
 
@@ -81,7 +81,7 @@
     {% set pts = sparklines.get(t.entity_id) %}
     {% if pts and pts | length >= 2 %}
     <div class="mt-4">
-      <p class="text-xs font-medium text-stone-500"><span id="cap-{{ t.entity_id | replace('.', '_') }}">{{ t.label }}</span></p>
+      <p class="text-xs font-medium text-stone-500 dark:text-stone-400"><span id="cap-{{ t.entity_id | replace('.', '_') }}">{{ t.label }}</span></p>
       <div class="mt-2 h-32">
         <canvas id="sparkline-{{ t.entity_id | replace('.', '_') }}" style="touch-action: pan-y" data-label={{ t.label | tojson | safe }}></canvas>
       </div>
@@ -99,6 +99,22 @@
       var charts = {};
       var tf = '3d';
       var H = 36e5, D = 864e5;
+
+      // Chart.js paints to canvas, so CSS dark: variants don't reach it —
+      // axis text and grid colors must be set explicitly. Light values match
+      // Chart.js defaults so light mode is unchanged.
+      function axisColors() {
+        return document.documentElement.classList.contains('dark')
+          ? { tick: '#a8a29e', grid: 'rgba(255, 255, 255, 0.08)' }
+          : { tick: '#666', grid: 'rgba(0, 0, 0, 0.1)' };
+      }
+      function applyAxisColors(chart) {
+        var c = axisColors();
+        for (var axis in chart.options.scales) {
+          if (chart.options.scales[axis].ticks) chart.options.scales[axis].ticks.color = c.tick;
+          if (chart.options.scales[axis].grid) chart.options.scales[axis].grid.color = c.grid;
+        }
+      }
 
       function parseTs(s) {
         if (/\s$/.test(s)) s = s + 'Z';
@@ -200,7 +216,7 @@
         for (var i = 0; i < btns.length; i++) {
           var active = btns[i].getAttribute('data-tf') === tf;
           btns[i].className = 'rounded-md px-2.5 py-1 font-medium ' +
-            (active ? 'bg-scale-600 text-white' : 'text-stone-600 hover:bg-stone-200');
+            (active ? 'bg-scale-600 text-white' : 'text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700');
         }
         for (var id in charts) { charts[id].$zoom = null; render(id); }
       }
@@ -242,8 +258,8 @@
               // Linear time axis (epoch ms). min/max are pinned to the window
               // on every render, so the axis always spans the full range even
               // when no points exist in part of it (sensor unavailable).
-              x: { type: 'linear', ticks: { maxTicksLimit: 7, maxRotation: 0 } },
-              y: { ticks: { callback: function (v) { return v + unit; } } }
+              x: { type: 'linear', ticks: { maxTicksLimit: 7, maxRotation: 0, color: axisColors().tick }, grid: { color: axisColors().grid } },
+              y: { ticks: { callback: function (v) { return v + unit; }, color: axisColors().tick }, grid: { color: axisColors().grid } }
             }
           }
         });
@@ -409,6 +425,13 @@
           for (var id in charts) { charts[id].$zoom = null; render(id); }
         });
       }
+      // OS theme flipped while the page was open (theme=system): recolor axes.
+      window.addEventListener('themechange', function () {
+        for (var id in charts) {
+          applyAxisColors(charts[id]);
+          charts[id].update('none');
+        }
+      });
       var observer = new MutationObserver(function (mutations) {
         for (var i = 0; i < mutations.length; i++) {
           var node = mutations[i].addedNodes;
@@ -426,7 +449,7 @@
   {% endif %}
 
   <div class="card p-5">
-    <h2 class="text-sm font-semibold text-stone-700">Housed reptiles</h2>
+    <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Housed reptiles</h2>
     {% if reptiles %}
     <ul class="mt-3 space-y-3">
       {% for reptile in reptiles %}
@@ -434,20 +457,20 @@
         {% if reptile.photo_path %}
         <img src="/photos/{{ reptile.photo_path }}" alt="{{ reptile.name }}" class="h-12 w-12 rounded-lg object-cover">
         {% else %}
-        <div class="flex h-12 w-12 items-center justify-center rounded-lg bg-stone-100 text-stone-400">🦎</div>
+        <div class="flex h-12 w-12 items-center justify-center rounded-lg bg-stone-100 dark:bg-stone-800 text-stone-400 dark:text-stone-500">🦎</div>
         {% endif %}
         <div class="min-w-0 flex-1">
-          <a href="/reptiles/{{ reptile.id }}" class="text-sm font-medium text-stone-900 hover:text-scale-700">{{ reptile.name }}</a>
-          <p class="truncate text-xs text-stone-500">{{ reptile.species }}</p>
+          <a href="/reptiles/{{ reptile.id }}" class="text-sm font-medium text-stone-900 dark:text-stone-100 hover:text-scale-700 dark:hover:text-scale-300">{{ reptile.name }}</a>
+          <p class="truncate text-xs text-stone-500 dark:text-stone-400">{{ reptile.species }}</p>
         </div>
         {% if reptile.status != 'active' %}
-        <span class="badge bg-stone-200 text-stone-600">{{ reptile.status }}</span>
+        <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">{{ reptile.status }}</span>
         {% endif %}
       </li>
       {% endfor %}
     </ul>
     {% else %}
-    <p class="mt-3 text-sm text-stone-500">Nothing housed here yet.</p>
+    <p class="mt-3 text-sm text-stone-500 dark:text-stone-400">Nothing housed here yet.</p>
     {% if user.role != 'viewer' %}
     <a href="/reptiles/new" class="btn-primary mt-4 inline-flex">Add a reptile</a>
     {% endif %}
@@ -461,13 +484,13 @@
   {% if can_transfer_enclosure %}
   <div x-data="{ open: false }" class="card overflow-hidden p-0">
     <button type="button" @click="open = !open" class="flex w-full items-center justify-between px-5 py-4 text-left" aria-expanded="false">
-      <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Transfer ownership</span>
-      <svg class="h-4 w-4 text-stone-400 transition-transform" :class="open &amp;&amp; 'rotate-180'" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+      <span class="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Transfer ownership</span>
+      <svg class="h-4 w-4 text-stone-400 dark:text-stone-500 transition-transform" :class="open &amp;&amp; 'rotate-180'" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
         <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06z" clip-rule="evenodd" />
       </svg>
     </button>
-    <div x-show="open" x-cloak class="space-y-3 border-t border-stone-100 p-5">
-      <p class="text-sm text-stone-500">
+    <div x-show="open" x-cloak class="space-y-3 border-t border-stone-100 dark:border-stone-800 p-5">
+      <p class="text-sm text-stone-500 dark:text-stone-400">
         Transfers ownership to another keeper or admin.
         {% if mapped_sensor_count %}
           Its {{ mapped_sensor_count }} mapped sensor{{ 's' if mapped_sensor_count != 1 }} will transfer with it.
@@ -485,7 +508,7 @@
         <button type="submit" class="btn-primary">Transfer</button>
       </form>
       {% else %}
-      <p class="text-sm text-stone-400">No other keepers or admins available to transfer to.</p>
+      <p class="text-sm text-stone-400 dark:text-stone-500">No other keepers or admins available to transfer to.</p>
       {% endif %}
     </div>
   </div>

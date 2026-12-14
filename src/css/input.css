@@ -6,8 +6,15 @@
   html {
     @apply antialiased;
   }
+  .dark {
+    /* Native controls (selects, scrollbars, date pickers) render dark. */
+    color-scheme: dark;
+    /* Tailwind's focus rings offset against white by default; offset
+       against the dark page background instead. */
+    --tw-ring-offset-color: #0c0a09; /* stone-950 */
+  }
   body {
-    @apply bg-stone-100 font-sans text-stone-900;
+    @apply bg-stone-100 font-sans text-stone-900 dark:bg-stone-950 dark:text-stone-100;
   }
   [x-cloak] {
     display: none !important;
@@ -16,7 +23,7 @@
 
 @layer components {
   .card {
-    @apply rounded-xl bg-white shadow-sm ring-1 ring-stone-200;
+    @apply rounded-xl bg-white shadow-sm ring-1 ring-stone-200 dark:bg-stone-900 dark:ring-stone-800;
   }
   .btn {
     @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50;
@@ -25,22 +32,22 @@
     @apply inline-flex items-center justify-center gap-2 rounded-lg bg-scale-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-scale-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50;
   }
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm ring-1 ring-inset ring-stone-300 transition hover:bg-stone-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm ring-1 ring-inset ring-stone-300 transition hover:bg-stone-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50 dark:bg-stone-800 dark:text-stone-200 dark:ring-stone-700 dark:hover:bg-stone-700;
   }
   .btn-danger {
     @apply inline-flex items-center justify-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-50;
   }
   .label {
-    @apply mb-1 block text-sm font-medium text-stone-700;
+    @apply mb-1 block text-sm font-medium text-stone-700 dark:text-stone-300;
   }
   .input {
-    @apply block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-stone-900 shadow-sm ring-1 ring-inset ring-stone-300 placeholder:text-stone-400 focus:ring-2 focus:ring-inset focus:ring-scale-500 sm:text-sm;
+    @apply block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm text-stone-900 shadow-sm ring-1 ring-inset ring-stone-300 placeholder:text-stone-400 focus:ring-2 focus:ring-inset focus:ring-scale-500 sm:text-sm dark:bg-stone-800 dark:text-stone-100 dark:ring-stone-700 dark:placeholder:text-stone-500;
   }
   .badge {
     @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
   }
   .nav-link {
-    @apply rounded-lg px-3 py-2 text-sm font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900;
+    @apply rounded-lg px-3 py-2 text-sm font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100;
   }
   .nav-link-active {
     @apply rounded-lg bg-scale-600 px-3 py-2 text-sm font-medium text-white;

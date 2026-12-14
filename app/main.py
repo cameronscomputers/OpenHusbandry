@@ -495,6 +495,34 @@ def toggle_all_keepers(
     return response
 
 
+THEME_CYCLE = {"light": "dark", "dark": "system", "system": "light"}
+
+
+@app.get("/theme", include_in_schema=False)
+def cycle_theme(
+    request: Request,
+    next_url: str = Query("/", alias="next"),
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    """Cycle the signed-in user's theme: light → dark → system → light.
+
+    The preference lives on the user row so it follows the account across
+    devices; the header button links here and bounces back to the page the
+    user was on. Anonymous visitors always get the OS-driven default and
+    are sent to the login page.
+    """
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    user.theme = THEME_CYCLE.get(user.theme or "system", "dark")
+    db.commit()
+    # Only redirect within the app — never to an absolute or
+    # protocol-relative URL (open-redirect guard, same as toggle-all-keepers).
+    if not next_url.startswith("/") or next_url.startswith("//"):
+        next_url = "/"
+    return RedirectResponse(next_url, status_code=303)
+
+
 @app.get("/healthz")
 def healthz():
     return JSONResponse({"status": "ok", "app": settings.app_name})

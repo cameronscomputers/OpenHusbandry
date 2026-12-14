@@ -3,7 +3,7 @@
 {% block content %}
 <div x-data="{ lightbox: null }" class="space-y-6">
   <div class="flex items-baseline justify-between">
-    <h1 class="text-xl font-semibold text-stone-900">Reptiles</h1>
+    <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Reptiles</h1>
     {% if user.role != 'viewer' %}
     <a href="/reptiles/new" class="btn-primary">New reptile</a>
     {% endif %}
@@ -45,16 +45,16 @@
           <option value="shared" {% if ownership == "shared" %}selected{% endif %}>Shared with me</option>
         </select>
       </div>
-      <label class="flex items-center gap-2 text-sm text-stone-600">
+      <label class="flex items-center gap-2 text-sm text-stone-600 dark:text-stone-300">
         <input type="checkbox" name="include_inactive" value="true"
                {% if include_inactive %}checked{% endif %}
-               class="h-4 w-4 rounded border-stone-300 text-scale-600"
+               class="h-4 w-4 rounded border-stone-300 dark:border-stone-600 text-scale-600"
                onchange="this.form.requestSubmit()">
         Include sold / deceased
       </label>
       <button type="submit" class="btn-secondary">Filter</button>
       {% if q or species or location or include_inactive or ownership != "all" %}
-      <a href="/reptiles" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
+      <a href="/reptiles" class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Clear</a>
       {% endif %}
     </form>
   </div>
@@ -75,22 +75,22 @@
       </button>
       {% else %}
       <a href="/reptiles/{{ reptile.id }}" class="block">
-        <div class="flex h-44 w-full items-center justify-center bg-stone-100 text-4xl text-stone-400">🦎</div>
+        <div class="flex h-44 w-full items-center justify-center bg-stone-100 dark:bg-stone-800 text-4xl text-stone-400 dark:text-stone-500">🦎</div>
       </a>
       {% endif %}
       <div class="p-4">
         <div class="flex items-center justify-between gap-2">
-          <a href="/reptiles/{{ reptile.id }}" class="text-base font-semibold text-stone-900 hover:text-scale-700">{{ reptile.name }}</a>
+          <a href="/reptiles/{{ reptile.id }}" class="text-base font-semibold text-stone-900 dark:text-stone-100 hover:text-scale-700 dark:hover:text-scale-300">{{ reptile.name }}</a>
           {% if reptile.status == 'sold' %}
-          <span class="badge bg-amber-100 text-amber-800">sold</span>
+          <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">sold</span>
           {% elif reptile.status == 'deceased' %}
-          <span class="badge bg-stone-200 text-stone-600">deceased</span>
+          <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">deceased</span>
           {% endif %}
         </div>
-        <p class="mt-0.5 truncate text-sm text-stone-500">{{ reptile.species }}{% if reptile.morph %} — {{ reptile.morph }}{% endif %}</p>
+        <p class="mt-0.5 truncate text-sm text-stone-500 dark:text-stone-400">{{ reptile.species }}{% if reptile.morph %} — {{ reptile.morph }}{% endif %}</p>
         {% set card_location = reptile.location or (reptile.enclosure.location if reptile.enclosure else none) %}
         {% if card_location %}
-        <p class="mt-0.5 truncate text-sm text-stone-500">📍 {{ card_location }}</p>
+        <p class="mt-0.5 truncate text-sm text-stone-500 dark:text-stone-400">📍 {{ card_location }}</p>
         {% endif %}
       </div>
     </div>
@@ -98,7 +98,7 @@
   </div>
   {% else %}
   <div class="card p-8 text-center">
-    <p class="text-sm text-stone-500">No reptiles found.</p>
+    <p class="text-sm text-stone-500 dark:text-stone-400">No reptiles found.</p>
     {% if not q and not species and not location and not include_inactive and ownership == "all" %}
     {% if user.role != 'viewer' %}
     <a href="/reptiles/new" class="btn-primary mt-4 inline-flex">Add your first reptile</a>

@@ -5,11 +5,11 @@
   <div class="card p-6">
     <div class="mb-4 flex items-center justify-center gap-2">
       <img src="/static/img/logo.svg" alt="" class="h-8 w-8">
-      <span class="text-lg font-bold text-scale-800">{{ settings.app_name }}</span>
+      <span class="text-lg font-bold text-scale-800 dark:text-scale-200">{{ settings.app_name }}</span>
     </div>
-    <h1 class="mb-4 text-lg font-semibold text-stone-900">Log in</h1>
+    <h1 class="mb-4 text-lg font-semibold text-stone-900 dark:text-stone-100">Log in</h1>
     {% if error %}
-    <div class="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-200">
+    <div class="mb-4 rounded-lg bg-red-50 dark:bg-red-950 px-4 py-3 text-sm font-medium text-red-700 dark:text-red-300 ring-1 ring-red-200 dark:ring-red-900">
       {{ error }}
     </div>
     {% endif %}
@@ -25,14 +25,14 @@
       <button type="submit" class="btn-primary w-full">Log in</button>
     </form>
     <p class="mt-3 text-center text-sm">
-      <a href="/forgot-password" class="text-stone-500 hover:text-stone-700">Forgot password?</a>
+      <a href="/forgot-password" class="text-stone-500 dark:text-stone-400 hover:text-stone-700 dark:hover:text-stone-200">Forgot password?</a>
     </p>
     {% if settings.allow_registration %}
-    <p class="mt-4 text-center text-sm text-stone-500">
-      No account? <a href="/register" class="font-medium text-scale-700 hover:text-scale-900">Register</a>
+    <p class="mt-4 text-center text-sm text-stone-500 dark:text-stone-400">
+      No account? <a href="/register" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Register</a>
     </p>
     {% else %}
-    <p class="mt-4 text-center text-sm text-stone-400">
+    <p class="mt-4 text-center text-sm text-stone-400 dark:text-stone-500">
       Registration is disabled — ask an admin to create your account.
     </p>
     {% endif %}

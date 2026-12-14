@@ -4,7 +4,7 @@
 {% block content %}
 <div x-data="{ tab: 'feedings', lightbox: null }" class="space-y-6">
   <div>
-    <a href="/reptiles" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 hover:text-scale-900">
+    <a href="/reptiles" class="mb-3 inline-flex items-center gap-1 text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4" aria-hidden="true">
         <path fill-rule="evenodd" d="M17 10a.75.75 0 0 1-.75.75H4.28l4.72 4.72a.75.75 0 1 1-1.06 1.06l-6-6a.75.75 0 0 1 0-1.06l6-6a.75.75 0 1 1 1.06 1.06L4.28 9.25h11.97A.75.75 0 0 1 17 10Z" clip-rule="evenodd" />
       </svg>
@@ -22,18 +22,18 @@
         <img src="/photos/{{ reptile.photo_path }}" alt="{{ reptile.name }}" class="h-16 w-16 rounded-xl object-cover transition group-hover:opacity-90">
       </button>
       {% else %}
-      <div class="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-stone-100 text-2xl text-stone-400">🦎</div>
+      <div class="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-stone-100 dark:bg-stone-800 text-2xl text-stone-400 dark:text-stone-500">🦎</div>
       {% endif %}
       <div>
         <div class="flex items-center gap-2">
-          <h1 class="text-xl font-semibold text-stone-900">{{ reptile.name }}</h1>
+          <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">{{ reptile.name }}</h1>
           {% if reptile.status == 'sold' %}
-          <span class="badge bg-amber-100 text-amber-800">sold</span>
+          <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">sold</span>
           {% elif reptile.status == 'deceased' %}
-          <span class="badge bg-stone-200 text-stone-600">deceased</span>
+          <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">deceased</span>
           {% endif %}
         </div>
-        <p class="text-sm text-stone-500">{{ reptile.species }}{% if reptile.morph %} — {{ reptile.morph }}{% endif %}</p>
+        <p class="text-sm text-stone-500 dark:text-stone-400">{{ reptile.species }}{% if reptile.morph %} — {{ reptile.morph }}{% endif %}</p>
       </div>
     </div>
     <div class="flex shrink-0 items-center gap-2">
@@ -50,45 +50,45 @@
   <div class="card p-5">
     <dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
       <div class="flex justify-between sm:block">
-        <dt class="text-stone-500">Sex</dt>
-        <dd class="font-medium capitalize text-stone-900">{{ reptile.sex }}</dd>
+        <dt class="text-stone-500 dark:text-stone-400">Sex</dt>
+        <dd class="font-medium capitalize text-stone-900 dark:text-stone-100">{{ reptile.sex }}</dd>
       </div>
       <div class="flex justify-between sm:block">
-        <dt class="text-stone-500">Hatch date</dt>
-        <dd class="font-medium text-stone-900">{{ reptile.hatch_date | fmt_date or '—' }}</dd>
+        <dt class="text-stone-500 dark:text-stone-400">Hatch date</dt>
+        <dd class="font-medium text-stone-900 dark:text-stone-100">{{ reptile.hatch_date | fmt_date or '—' }}</dd>
       </div>
       <div class="flex justify-between sm:block">
-        <dt class="text-stone-500">Acquired</dt>
-        <dd class="font-medium text-stone-900">{{ reptile.acquired_date | fmt_date or '—' }}</dd>
+        <dt class="text-stone-500 dark:text-stone-400">Acquired</dt>
+        <dd class="font-medium text-stone-900 dark:text-stone-100">{{ reptile.acquired_date | fmt_date or '—' }}</dd>
       </div>
       <div class="flex justify-between sm:col-span-2 sm:block">
-        <dt class="text-stone-500">Enclosure</dt>
-        <dd class="font-medium text-stone-900">
-          {% if reptile.enclosure %}<a href="/enclosures/{{ reptile.enclosure.id }}" class="text-scale-700 hover:text-scale-900">{{ reptile.enclosure.name }}</a>{% if reptile.enclosure.location %} — {{ reptile.enclosure.location }}{% endif %}{% else %}Unhoused{% endif %}
+        <dt class="text-stone-500 dark:text-stone-400">Enclosure</dt>
+        <dd class="font-medium text-stone-900 dark:text-stone-100">
+          {% if reptile.enclosure %}<a href="/enclosures/{{ reptile.enclosure.id }}" class="text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ reptile.enclosure.name }}</a>{% if reptile.enclosure.location %} — {{ reptile.enclosure.location }}{% endif %}{% else %}Unhoused{% endif %}
         </dd>
       </div>
       {% if reptile.location %}
       <div class="flex justify-between sm:block">
-        <dt class="text-stone-500">Location</dt>
-        <dd class="font-medium text-stone-900">{{ reptile.location }}</dd>
+        <dt class="text-stone-500 dark:text-stone-400">Location</dt>
+        <dd class="font-medium text-stone-900 dark:text-stone-100">{{ reptile.location }}</dd>
       </div>
       {% endif %}
       {% if reptile.notes %}
       <div class="col-span-2 sm:col-span-3">
-        <dt class="text-stone-500">Notes</dt>
-        <dd class="mt-1 whitespace-pre-line text-stone-700">{{ reptile.notes }}</dd>
+        <dt class="text-stone-500 dark:text-stone-400">Notes</dt>
+        <dd class="mt-1 whitespace-pre-line text-stone-700 dark:text-stone-300">{{ reptile.notes }}</dd>
       </div>
       {% endif %}
     </dl>
   </div>
 
   <div class="card">
-    <nav class="flex gap-1 overflow-x-auto border-b border-stone-200 px-2 pt-2" aria-label="Profile sections">
+    <nav class="flex gap-1 overflow-x-auto border-b border-stone-200 dark:border-stone-700 px-2 pt-2" aria-label="Profile sections">
       {% for key, label in [('feedings', 'Feedings'), ('weights', 'Weights'), ('sheds', 'Sheds'), ('health', 'Health')] %}
       <button type="button" @click="tab = '{{ key }}'"
               :class="tab === '{{ key }}'
-                ? 'rounded-t-lg border-b-2 border-scale-600 px-3 py-2 text-sm font-medium text-scale-700'
-                : 'rounded-t-lg border-b-2 border-transparent px-3 py-2 text-sm font-medium text-stone-500 hover:text-stone-900'">
+                ? 'rounded-t-lg border-b-2 border-scale-600 px-3 py-2 text-sm font-medium text-scale-700 dark:text-scale-300'
+                : 'rounded-t-lg border-b-2 border-transparent px-3 py-2 text-sm font-medium text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'">
         {{ label }}
       </button>
       {% endfor %}
@@ -98,9 +98,9 @@
         <div class="space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 class="text-sm font-semibold text-stone-900">Feeding history</h2>
+              <h2 class="text-sm font-semibold text-stone-900 dark:text-stone-100">Feeding history</h2>
               {% if reptile.default_feeder_size %}
-              <p class="mt-0.5 text-xs text-stone-500">
+              <p class="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
                 Default feeder: {{ reptile.default_feeder_qty if reptile.default_feeder_qty else 1 }}× {{ reptile.default_feeder_size.item.name }} — {{ reptile.default_feeder_size.name }}
               </p>
               {% endif %}
@@ -112,57 +112,57 @@
             </div>
             {% endif %}
           </div>
-          <div class="divide-y divide-stone-100">
+          <div class="divide-y divide-stone-100 dark:divide-stone-800">
             {% set feedings = reptile.feedings | sort(attribute='fed_at', reverse=True) %}
             {% for f in feedings %}
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
                 {% if f.feeder_size %}
-                <span class="text-sm font-medium text-stone-900">{{ f.count }}× {{ f.feeder_size.item.name }} — {{ f.feeder_size.name }}</span>
+                <span class="text-sm font-medium text-stone-900 dark:text-stone-100">{{ f.count }}× {{ f.feeder_size.item.name }} — {{ f.feeder_size.name }}</span>
                 {% else %}
-                <span class="text-sm font-medium text-stone-900">{{ f.count }}× (feeder deleted)</span>
+                <span class="text-sm font-medium text-stone-900 dark:text-stone-100">{{ f.count }}× (feeder deleted)</span>
                 {% endif %}
                 {% if f.accepted == 'accepted' %}
-                <span class="badge bg-scale-100 text-scale-800">accepted</span>
+                <span class="badge bg-scale-100 dark:bg-scale-900 text-scale-800 dark:text-scale-200">accepted</span>
                 {% elif f.accepted == 'refused' %}
-                <span class="badge bg-amber-100 text-amber-800">refused</span>
+                <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">refused</span>
                 {% elif f.accepted == 'regurgitated' %}
-                <span class="badge bg-red-100 text-red-800">regurgitated</span>
+                <span class="badge bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200">regurgitated</span>
                 {% else %}
-                <span class="badge bg-stone-200 text-stone-600">{{ f.accepted }}</span>
+                <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">{{ f.accepted }}</span>
                 {% endif %}
                 {% if f.feed_type %}
-                <span class="badge bg-stone-100 text-stone-600">{{ f.feed_type | replace('_', ' ') }}</span>
+                <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ f.feed_type | replace('_', ' ') }}</span>
                 {% endif %}
                 {% if f.assisted %}
-                <span class="badge bg-stone-200 text-stone-600">assisted</span>
+                <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">assisted</span>
                 {% endif %}
                 {% if f.notes %}
-                <span class="w-full text-xs text-stone-500">{{ f.notes }}</span>
+                <span class="w-full text-xs text-stone-500 dark:text-stone-400">{{ f.notes }}</span>
                 {% endif %}
               </div>
               <div class="flex items-center gap-3 leading-none">
-                <span class="text-xs text-stone-400">
+                <span class="text-xs text-stone-400 dark:text-stone-500">
                   {{ f.fed_at | fmt_datetime }}{% if f.user %} · {{ f.user.display_name }}{% endif %}
                 </span>
                 {% if can_edit_reptile %}
-                <a href="/feedings/{{ f.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
+                <a href="/feedings/{{ f.id }}/edit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Edit</a>
                 <form method="post" action="/feedings/{{ f.id }}/delete" class="contents"
                       onsubmit="return confirm('Delete this feeding? Current stock is not affected.');">
-                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                  <button type="submit" class="text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">Delete</button>
                 </form>
                 {% endif %}
               </div>
             </div>
             {% else %}
-            <p class="py-4 text-center text-sm text-stone-500">No feedings logged yet.</p>
+            <p class="py-4 text-center text-sm text-stone-500 dark:text-stone-400">No feedings logged yet.</p>
             {% endfor %}
           </div>
         </div>
       </template>
       <template x-if="tab === 'weights'">
         <div class="space-y-4">
-          <h2 class="text-sm font-semibold text-stone-900">Weight history</h2>
+          <h2 class="text-sm font-semibold text-stone-900 dark:text-stone-100">Weight history</h2>
 
           {% if user.role != 'viewer' %}
           <form method="post" action="/reptiles/{{ reptile.id }}/weights" class="card flex flex-wrap items-end gap-3 p-4">
@@ -187,16 +187,16 @@
           <div class="card p-4">
             <div class="grid grid-cols-3 gap-3 text-center">
               <div>
-                <div class="text-xs uppercase tracking-wide text-stone-500">Latest</div>
-                <div id="weight-stat-latest" class="mt-1 text-lg font-semibold text-stone-900">—</div>
+                <div class="text-xs uppercase tracking-wide text-stone-500 dark:text-stone-400">Latest</div>
+                <div id="weight-stat-latest" class="mt-1 text-lg font-semibold text-stone-900 dark:text-stone-100">—</div>
               </div>
               <div>
-                <div class="text-xs uppercase tracking-wide text-stone-500">Since first</div>
-                <div id="weight-stat-delta" class="mt-1 text-lg font-semibold text-scale-700">—</div>
+                <div class="text-xs uppercase tracking-wide text-stone-500 dark:text-stone-400">Since first</div>
+                <div id="weight-stat-delta" class="mt-1 text-lg font-semibold text-scale-700 dark:text-scale-300">—</div>
               </div>
               <div>
-                <div class="text-xs uppercase tracking-wide text-stone-500">Growth</div>
-                <div id="weight-stat-rate" class="mt-1 text-lg font-semibold text-stone-900">—</div>
+                <div class="text-xs uppercase tracking-wide text-stone-500 dark:text-stone-400">Growth</div>
+                <div id="weight-stat-rate" class="mt-1 text-lg font-semibold text-stone-900 dark:text-stone-100">—</div>
               </div>
             </div>
             <div class="mt-4 h-72">
@@ -205,42 +205,42 @@
           </div>
           {% endif %}
 
-          <div class="card divide-y divide-stone-100 px-4">
+          <div class="card divide-y divide-stone-100 dark:divide-stone-800 px-4">
             {% for w in weights | reverse %}
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <span class="text-sm font-medium text-stone-900">{{ w.grams }} g</span>
+                <span class="text-sm font-medium text-stone-900 dark:text-stone-100">{{ w.grams }} g</span>
                 {% set delta = weight_deltas.get(w.id) %}
                 {% if delta is not none %}
                 {% if delta[0] >= 0 %}
-                <span class="badge bg-scale-100 text-scale-800">+{{ delta[0] }} g ({{ delta[1] }}%)</span>
+                <span class="badge bg-scale-100 dark:bg-scale-900 text-scale-800 dark:text-scale-200">+{{ delta[0] }} g ({{ delta[1] }}%)</span>
                 {% else %}
-                <span class="badge bg-red-100 text-red-800">{{ delta[0] }} g ({{ delta[1] }}%)</span>
+                <span class="badge bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200">{{ delta[0] }} g ({{ delta[1] }}%)</span>
                 {% endif %}
                 {% endif %}
                 {% if w.notes %}
-                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ w.notes }}</span>
+                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500 dark:text-stone-400">{{ w.notes }}</span>
                 {% endif %}
               </div>
               <div class="flex items-center gap-3 leading-none">
-                <span class="text-xs text-stone-400">{{ w.weighed_at | fmt_date }}{% if w.user %} · {{ w.user.display_name }}{% endif %}</span>
+                <span class="text-xs text-stone-400 dark:text-stone-500">{{ w.weighed_at | fmt_date }}{% if w.user %} · {{ w.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
-                <a href="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
+                <a href="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/edit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Edit</a>
                 <form method="post" action="/reptiles/{{ reptile.id }}/weights/{{ w.id }}/delete" class="contents" onsubmit="return confirm('Delete this weight entry?');">
-                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                  <button type="submit" class="text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">Delete</button>
                 </form>
                 {% endif %}
               </div>
             </div>
             {% else %}
-            <p class="py-4 text-center text-sm text-stone-500">No weights logged yet.</p>
+            <p class="py-4 text-center text-sm text-stone-500 dark:text-stone-400">No weights logged yet.</p>
             {% endfor %}
           </div>
         </div>
       </template>
       <template x-if="tab === 'sheds'">
         <div class="space-y-4">
-          <h2 class="text-sm font-semibold text-stone-900">Shed history</h2>
+          <h2 class="text-sm font-semibold text-stone-900 dark:text-stone-100">Shed history</h2>
 
           {% if user.role != 'viewer' %}
           <form method="post" action="/reptiles/{{ reptile.id }}/sheds" class="card space-y-4 p-4">
@@ -270,7 +270,7 @@
                 </select>
               </div>
             </div>
-            <label class="flex items-center gap-2 text-sm text-stone-700">
+            <label class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
               <input type="hidden" name="assisted" value="off">
               <input type="checkbox" name="assisted" value="on">
               Assisted (helped along)
@@ -285,48 +285,48 @@
           </form>
           {% endif %}
 
-          <div class="card divide-y divide-stone-100 px-4">
+          <div class="card divide-y divide-stone-100 dark:divide-stone-800 px-4">
             {% set sheds = reptile.events | selectattr('shed') | sort(attribute='occurred_at', reverse=True) | list %}
             {% for e in sheds %}
             {% set s = e.shed %}
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <span class="text-sm font-medium text-stone-900">Shed — {{ s.quality }}</span>
+                <span class="text-sm font-medium text-stone-900 dark:text-stone-100">Shed — {{ s.quality }}</span>
                 {% if s.quality == 'incomplete' %}
-                <span class="badge bg-amber-100 text-amber-800">incomplete</span>
+                <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">incomplete</span>
                 {% endif %}
                 {% if s.difficulty %}
-                <span class="badge bg-stone-100 text-stone-600">{{ s.difficulty }}</span>
+                <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ s.difficulty }}</span>
                 {% endif %}
                 {% if s.assisted %}
-                <span class="badge bg-stone-200 text-stone-600">assisted</span>
+                <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">assisted</span>
                 {% endif %}
                 {% if s.duration_days is not none %}
-                <span class="badge bg-stone-100 text-stone-600">{{ s.duration_days }} days</span>
+                <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ s.duration_days }} days</span>
                 {% endif %}
                 {% if e.notes %}
-                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ e.notes }}</span>
+                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500 dark:text-stone-400">{{ e.notes }}</span>
                 {% endif %}
               </div>
               <div class="flex items-center gap-3 leading-none">
-                <span class="text-xs text-stone-400">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
+                <span class="text-xs text-stone-400 dark:text-stone-500">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
-                <a href="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
+                <a href="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/edit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Edit</a>
                 <form method="post" action="/reptiles/{{ reptile.id }}/sheds/{{ s.id }}/delete" class="contents" onsubmit="return confirm('Delete this shed record?');">
-                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                  <button type="submit" class="text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">Delete</button>
                 </form>
                 {% endif %}
               </div>
             </div>
             {% else %}
-            <p class="py-4 text-center text-sm text-stone-500">No sheds logged yet.</p>
+            <p class="py-4 text-center text-sm text-stone-500 dark:text-stone-400">No sheds logged yet.</p>
             {% endfor %}
           </div>
         </div>
       </template>
       <template x-if="tab === 'health'">
         <div class="space-y-4">
-          <h2 class="text-sm font-semibold text-stone-900">Health &amp; care timeline</h2>
+          <h2 class="text-sm font-semibold text-stone-900 dark:text-stone-100">Health &amp; care timeline</h2>
 
           {% if user.role != 'viewer' %}
           <form method="post" action="/reptiles/{{ reptile.id }}/events" class="card flex flex-wrap items-end gap-3 p-4">
@@ -354,53 +354,53 @@
           </form>
           {% endif %}
 
-          <div class="card divide-y divide-stone-100 px-4">
+          <div class="card divide-y divide-stone-100 dark:divide-stone-800 px-4">
             {% set events = reptile.events | sort(attribute='occurred_at', reverse=True) %}
             {% for e in events %}
             {% set e_type = e.event_type %}
             <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
                 {% if e_type == 'shed_complete' %}
-                <span class="badge bg-scale-100 text-scale-800">shed complete</span>
+                <span class="badge bg-scale-100 dark:bg-scale-900 text-scale-800 dark:text-scale-200">shed complete</span>
                 {% elif e_type == 'shed_incomplete' %}
-                <span class="badge bg-amber-100 text-amber-800">shed incomplete</span>
+                <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">shed incomplete</span>
                 {% elif e_type == 'shed_pre' %}
-                <span class="badge bg-stone-100 text-stone-600">pre-shed</span>
+                <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">pre-shed</span>
                 {% elif e_type == 'vet' %}
-                <span class="badge bg-red-100 text-red-800">vet visit</span>
+                <span class="badge bg-red-100 dark:bg-red-900 text-red-800 dark:text-red-200">vet visit</span>
                 {% elif e_type == 'medication' %}
-                <span class="badge bg-purple-100 text-purple-800">medication</span>
+                <span class="badge bg-purple-100 dark:bg-purple-900 text-purple-800 dark:text-purple-200">medication</span>
                 {% elif e_type == 'fecal' %}
-                <span class="badge bg-stone-100 text-stone-600">fecal exam</span>
+                <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">fecal exam</span>
                 {% elif e_type == 'substrate_change' %}
-                <span class="badge bg-clay-50 text-clay-800">substrate change</span>
+                <span class="badge bg-clay-50 dark:bg-clay-800/40 text-clay-800 dark:text-clay-400">substrate change</span>
                 {% elif e_type == 'cleaning' %}
-                <span class="badge bg-stone-100 text-stone-600">cleaning</span>
+                <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">cleaning</span>
                 {% elif e_type == 'water_change' %}
-                <span class="badge bg-sky-100 text-sky-800">water change</span>
+                <span class="badge bg-sky-100 dark:bg-sky-900 text-sky-800 dark:text-sky-200">water change</span>
                 {% elif e_type == 'handling' %}
-                <span class="badge bg-stone-100 text-stone-600">handling</span>
+                <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">handling</span>
                 {% else %}
-                <span class="badge bg-stone-100 text-stone-600">note</span>
+                <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">note</span>
                 {% endif %}
                 {% if e.notes %}
-                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500">{{ e.notes }}</span>
+                <span class="min-w-0 flex-1 basis-full text-xs text-stone-500 dark:text-stone-400">{{ e.notes }}</span>
                 {% endif %}
               </div>
               <div class="flex items-center gap-3 leading-none">
-                <span class="text-xs text-stone-400">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
+                <span class="text-xs text-stone-400 dark:text-stone-500">{{ e.occurred_at | fmt_date }}{% if e.user %} · {{ e.user.display_name }}{% endif %}</span>
                 {% if user.role != 'viewer' %}
                 {% if not e.shed %}
-                <a href="/reptiles/{{ reptile.id }}/events/{{ e.id }}/edit" class="text-xs font-medium text-scale-700 hover:text-scale-900">Edit</a>
+                <a href="/reptiles/{{ reptile.id }}/events/{{ e.id }}/edit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Edit</a>
                 {% endif %}
                 <form method="post" action="/reptiles/{{ reptile.id }}/events/{{ e.id }}/delete" class="contents" onsubmit="return confirm('Delete this event?');">
-                  <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                  <button type="submit" class="text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">Delete</button>
                 </form>
                 {% endif %}
               </div>
             </div>
             {% else %}
-            <p class="py-4 text-center text-sm text-stone-500">No events logged yet.</p>
+            <p class="py-4 text-center text-sm text-stone-500 dark:text-stone-400">No events logged yet.</p>
             {% endfor %}
           </div>
         </div>
@@ -431,6 +431,15 @@
           var weeks = (dLast - dFirst) / 604800000;
           var ageWks = hatchDate ? Math.round((dLast - parseDate(hatchDate)) / 604800000) : null;
           var rate = weeks > 0 && first.grams > 0 ? fmt((last.grams / first.grams - 1) * 100) + '%/wk' : '—';
+          // Chart.js paints to canvas, so CSS dark: variants don't reach it —
+          // axis text and grid colors must be set explicitly. Light values
+          // match Chart.js defaults so light mode is unchanged.
+          var weightChart = null;
+          function axisColors() {
+            return document.documentElement.classList.contains('dark')
+              ? { tick: '#a8a29e', grid: 'rgba(255, 255, 255, 0.08)' }
+              : { tick: '#666', grid: 'rgba(0, 0, 0, 0.1)' };
+          }
           // The weights tab renders lazily via Alpine x-if: its canvas and stat
           // elements only exist in the DOM while the tab is active, and are
           // re-created each time the tab is opened. Watch for them and (re)draw.
@@ -444,7 +453,7 @@
             var canvas = root.querySelector('#weight-chart');
             if (canvas && !canvas.dataset.charted) {
               canvas.dataset.charted = '1';
-              new Chart(canvas, {
+              weightChart = new Chart(canvas, {
             type: 'line',
             data: {
               labels: weights.map(function (w) { return w.weighed_at.slice(0, 10); }),
@@ -471,9 +480,11 @@
                 }
               },
               scales: {
+                x: { ticks: { color: axisColors().tick }, grid: { color: axisColors().grid } },
                 y: {
-                  title: { display: true, text: 'grams' },
-                  ticks: { callback: function (v) { return v + ' g'; } }
+                  title: { display: true, text: 'grams', color: axisColors().tick },
+                  ticks: { callback: function (v) { return v + ' g'; }, color: axisColors().tick },
+                  grid: { color: axisColors().grid }
                 }
               }
             }
@@ -496,6 +507,18 @@
             }
           });
           observer.observe(document.body, { childList: true, subtree: true });
+          // OS theme flipped while the page was open (theme=system): recolor axes.
+          window.addEventListener('themechange', function () {
+            if (!weightChart || !weightChart.canvas.isConnected) return;
+            var c = axisColors();
+            var s = weightChart.options.scales;
+            for (var axis in s) {
+              if (s[axis].ticks) s[axis].ticks.color = c.tick;
+              if (s[axis].grid) s[axis].grid.color = c.grid;
+              if (s[axis].title) s[axis].title.color = c.tick;
+            }
+            weightChart.update('none');
+          });
         });
       </script>
     </div>
@@ -503,14 +526,14 @@
 
   {% if can_lifecycle %}
   <div class="card p-5">
-    <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500">Status</h2>
+    <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Status</h2>
     {% if reptile.status != 'active' %}
-    <p class="mt-2 text-sm text-stone-600">
-      <span class="font-medium text-stone-900">{{ reptile.status | capitalize }}</span>
+    <p class="mt-2 text-sm text-stone-600 dark:text-stone-300">
+      <span class="font-medium text-stone-900 dark:text-stone-100">{{ reptile.status | capitalize }}</span>
       {% if reptile.status_date %} on {{ reptile.status_date | fmt_date }}{% endif %}
     </p>
     {% if reptile.status_notes %}
-    <p class="mt-1 text-sm text-stone-500">{{ reptile.status_notes }}</p>
+    <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">{{ reptile.status_notes }}</p>
     {% endif %}
     <form method="post" action="/reptiles/{{ reptile.id }}/archive" class="mt-4">
       <button type="submit" class="btn-secondary">Mark active</button>
@@ -526,21 +549,21 @@
   {% if can_lifecycle %}
   <div x-data="{ open: false }" class="card overflow-hidden p-0">
     <button type="button" @click="open = !open" class="flex w-full items-center justify-between px-5 py-4 text-left" aria-expanded="false">
-      <span class="text-xs font-semibold uppercase tracking-wide text-stone-500">Lifecycle actions</span>
-      <svg class="h-4 w-4 text-stone-400 transition-transform" :class="open &amp;&amp; 'rotate-180'" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+      <span class="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Lifecycle actions</span>
+      <svg class="h-4 w-4 text-stone-400 dark:text-stone-500 transition-transform" :class="open &amp;&amp; 'rotate-180'" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
         <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06z" clip-rule="evenodd" />
       </svg>
     </button>
-    <div x-show="open" x-cloak class="space-y-5 border-t border-stone-100 p-5">
+    <div x-show="open" x-cloak class="space-y-5 border-t border-stone-100 dark:border-stone-800 p-5">
       <div class="grid gap-4 sm:grid-cols-2">
         <form method="post" action="/reptiles/{{ reptile.id }}/mark-sold" class="space-y-2">
-          <p class="text-sm font-medium text-stone-700">Mark sold</p>
+          <p class="text-sm font-medium text-stone-700 dark:text-stone-300">Mark sold</p>
           <input type="date" name="date" class="input" max="{{ today }}">
           <input type="text" name="notes" class="input" placeholder="Buyer / notes (optional)">
           <button type="submit" class="btn-secondary">Mark sold</button>
         </form>
         <form method="post" action="/reptiles/{{ reptile.id }}/mark-deceased" class="space-y-2">
-          <p class="text-sm font-medium text-stone-700">Mark deceased</p>
+          <p class="text-sm font-medium text-stone-700 dark:text-stone-300">Mark deceased</p>
           <input type="date" name="date" class="input" max="{{ today }}">
           <input type="text" name="notes" class="input" placeholder="Notes (optional)">
           <button type="submit" class="btn-secondary">Mark deceased</button>
@@ -549,7 +572,7 @@
 
       {% if can_transfer %}
       <div>
-        <h3 class="text-sm font-medium text-stone-700">Transfer ownership</h3>
+        <h3 class="text-sm font-medium text-stone-700 dark:text-stone-300">Transfer ownership</h3>
         <form method="post" action="/reptiles/{{ reptile.id }}/transfer" class="mt-3 flex flex-wrap items-end gap-3">
           <select name="target_user_id" class="input">
             {% for u in transfer_users %}

@@ -3,13 +3,13 @@
 {% block content %}
 {% set sel_size = feeding.feeder_size.id if feeding.feeder_size else None %}
 <div class="mx-auto max-w-xl space-y-6">
-  <h1 class="text-xl font-semibold text-stone-900">Edit feeding — {{ reptile.name }}</h1>
+  <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Edit feeding — {{ reptile.name }}</h1>
 
   {% if error %}
-  <div class="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 ring-1 ring-red-200">{{ error }}</div>
+  <div class="rounded-lg bg-red-50 dark:bg-red-950 px-4 py-3 text-sm text-red-800 dark:text-red-200 ring-1 ring-red-200 dark:ring-red-900">{{ error }}</div>
   {% endif %}
 
-  <div class="rounded-lg bg-amber-50 px-4 py-3 text-xs text-amber-800 ring-1 ring-amber-200">
+  <div class="rounded-lg bg-amber-50 dark:bg-amber-950 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 ring-1 ring-amber-200 dark:ring-amber-900">
     Historical correction only — saving or deleting this feeding does <strong>not</strong> change current
     feeder stock or the stock ledger.
   </div>

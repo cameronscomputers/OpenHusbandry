@@ -23,8 +23,8 @@
 <div class="mx-auto max-w-4xl space-y-6">
 
   <div>
-    <h1 class="text-xl font-semibold text-stone-900">Notifications &amp; integrations</h1>
-    <p class="mt-1 text-sm text-stone-500">
+    <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Notifications &amp; integrations</h1>
+    <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">
       Install OpenHusbandry as an app and get push notifications for due tasks,
       low feeder stock, and sensor alerts — on this device only. Connect
       Home Assistant below for live sensor readings and notifications.
@@ -38,17 +38,17 @@
 
     {# Install app #}
     <div class="card p-4">
-      <h2 class="text-sm font-semibold text-stone-700">Install app</h2>
+      <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Install app</h2>
 
       {# Already running as an installed PWA #}
       <div x-show="installed" x-cloak class="mt-3">
-        <span class="badge bg-scale-100 text-scale-800 ring-1 ring-scale-200">
+        <span class="badge bg-scale-100 dark:bg-scale-900 text-scale-800 dark:text-scale-200 ring-1 ring-scale-200 dark:ring-scale-800">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="mr-1 h-3.5 w-3.5" aria-hidden="true">
             <path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clip-rule="evenodd"/>
           </svg>
           Installed as app
         </span>
-        <p class="mt-2 text-sm text-stone-500">OpenHusbandry is running from your home screen.</p>
+        <p class="mt-2 text-sm text-stone-500 dark:text-stone-400">OpenHusbandry is running from your home screen.</p>
       </div>
 
       {# Native install available (Chrome/Edge/etc.) — not yet installed #}
@@ -60,7 +60,7 @@
           </svg>
           Install app
         </button>
-        <p class="mt-2 text-xs text-stone-400">
+        <p class="mt-2 text-xs text-stone-400 dark:text-stone-500">
           Adds OpenHusbandry to your home screen / desktop and enables push notifications.
         </p>
       </div>
@@ -73,7 +73,7 @@
             <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
           </svg>
         </button>
-        <div x-show="iosHelp" x-transition x-cloak class="mt-3 rounded-lg bg-stone-50 p-3 text-sm text-stone-600 ring-1 ring-stone-200">
+        <div x-show="iosHelp" x-transition x-cloak class="mt-3 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-3 text-sm text-stone-600 dark:text-stone-300 ring-1 ring-stone-200 dark:ring-stone-800">
           <ol class="list-decimal space-y-1 pl-5">
             <li>Tap the <strong>Share</strong> button <span aria-hidden="true">—</span> the square with an arrow pointing up.</li>
             <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
@@ -84,7 +84,7 @@
 
       {# No install affordances: either the browser hasn't offered one yet, or
          the page isn't a secure context (installs need HTTPS or localhost). #}
-      <div x-show="!installed && !canInstall && !isIOS" x-cloak class="mt-3 text-sm text-stone-500">
+      <div x-show="!installed && !canInstall && !isIOS" x-cloak class="mt-3 text-sm text-stone-500 dark:text-stone-400">
         <template x-if="secure">
           <p>
             Your browser hasn't offered an install prompt yet. Installability is
@@ -107,8 +107,8 @@
 
     {# Push notifications #}
     <div class="card p-4">
-      <h2 class="text-sm font-semibold text-stone-700">Push notifications</h2>
-      <p class="mt-1 text-sm text-stone-500">
+      <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Push notifications</h2>
+      <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">
         Get notified on this device when a task is due, feeder stock runs low, or
         a sensor leaves its safe range.
       </p>
@@ -119,7 +119,7 @@
          behind a reverse proxy that doesn't set X-Forwarded-Proto — and when it
          was, this section hid the toggle on perfectly capable HTTPS sites.
          So: always render both branches, let Alpine pick. #}
-      <div x-show="!secure" x-cloak class="mt-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+      <div x-show="!secure" x-cloak class="mt-3 rounded-lg bg-amber-50 dark:bg-amber-950 px-4 py-3 text-sm text-amber-800 dark:text-amber-200 ring-1 ring-amber-200 dark:ring-amber-900">
         <p class="font-medium">Push notifications need HTTPS.</p>
         <p class="mt-1">
           You're reaching OpenHusbandry over plain HTTP on a non-localhost
@@ -135,24 +135,24 @@
         {# Status line + toggle #}
         <div class="flex items-center justify-between gap-3">
           <div>
-            <p class="text-sm font-medium text-stone-700">Enable push notifications</p>
-            <p class="text-xs text-stone-400" x-show="!supported">
+            <p class="text-sm font-medium text-stone-700 dark:text-stone-300">Enable push notifications</p>
+            <p class="text-xs text-stone-400 dark:text-stone-500" x-show="!supported">
               This browser doesn't support the Push API.
             </p>
-            <p class="text-xs text-stone-400" x-show="supported && subscribed">
+            <p class="text-xs text-stone-400 dark:text-stone-500" x-show="supported && subscribed">
               On — alerts raised in the app will appear on this device.
             </p>
-            <p class="text-xs text-stone-400" x-show="supported && !subscribed && !busy">
+            <p class="text-xs text-stone-400 dark:text-stone-500" x-show="supported && !subscribed && !busy">
               Off — tap to allow notifications for this browser.
             </p>
           </div>
           <button type="button" role="switch" :aria-checked="subscribed" x-cloak
                   x-show="supported"
                   :disabled="busy"
-                  :class="subscribed ? 'bg-scale-600' : 'bg-stone-300'"
+                  :class="subscribed ? 'bg-scale-600' : 'bg-stone-300 dark:bg-stone-600'"
                   class="relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition disabled:opacity-50"
                   @click="togglePush()">
-            <span class="inline-block h-4 w-4 transform rounded-full bg-white transition"
+            <span class="inline-block h-4 w-4 transform rounded-full bg-white dark:bg-stone-900 transition"
                   :class="subscribed ? 'translate-x-6' : 'translate-x-1'"></span>
           </button>
         </div>
@@ -160,10 +160,10 @@
         {# Feedback message (ok / err / pending) #}
         <div x-show="message" x-cloak
              :class="messageKind === 'ok'
-               ? 'bg-green-50 text-green-800 ring-green-200'
+               ? 'bg-green-50 dark:bg-green-950 text-green-800 dark:text-green-200 ring-green-200 dark:ring-green-900'
                : messageKind === 'err'
-                 ? 'bg-red-50 text-red-800 ring-red-200'
-                 : 'bg-stone-50 text-stone-600 ring-stone-200'"
+                 ? 'bg-red-50 dark:bg-red-950 text-red-800 dark:text-red-200 ring-red-200 dark:ring-red-900'
+                 : 'bg-stone-50 dark:bg-stone-800/50 text-stone-600 dark:text-stone-300 ring-stone-200 dark:ring-stone-800'"
              class="rounded-lg px-4 py-3 text-sm font-medium ring-1"
              x-text="message"></div>
 
@@ -172,31 +172,31 @@
           <button type="button" class="btn-secondary" :disabled="busy" @click="sendTest()">
             Send test push
           </button>
-          <p class="mt-1 text-xs text-stone-400">
+          <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">
             Sends a notification to every device subscribed below.
           </p>
         </div>
 
         {# Subscribed devices #}
         <div>
-          <h3 class="text-xs font-semibold uppercase tracking-wide text-stone-400">
+          <h3 class="text-xs font-semibold uppercase tracking-wide text-stone-400 dark:text-stone-500">
             Subscribed devices
           </h3>
           {% if subscriptions %}
-          <ul class="mt-2 divide-y divide-stone-100 rounded-lg ring-1 ring-stone-200">
+          <ul class="mt-2 divide-y divide-stone-100 dark:divide-stone-800 rounded-lg ring-1 ring-stone-200 dark:ring-stone-800">
             {% for sub in subscriptions %}
             <li class="flex items-center justify-between gap-3 px-3 py-2"
                 data-endpoint="{{ sub.endpoint }}">
               <div class="min-w-0">
-                <p class="truncate text-sm font-medium text-stone-700">
+                <p class="truncate text-sm font-medium text-stone-700 dark:text-stone-300">
                   {{ sub.device_label or 'This device' }}
                 </p>
-                <p class="text-xs text-stone-400">
+                <p class="text-xs text-stone-400 dark:text-stone-500">
                   Added {{ sub.created_at | fmt_datetime }}
                 </p>
               </div>
               <button type="button"
-                      class="text-sm font-medium text-red-600 hover:text-red-700"
+                      class="text-sm font-medium text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-400"
                       @click="removeDevice($el.closest('li').dataset.endpoint)">
                 Remove
               </button>
@@ -204,7 +204,7 @@
             {% endfor %}
           </ul>
           {% else %}
-          <p class="mt-2 text-sm text-stone-400">No devices subscribed yet.</p>
+          <p class="mt-2 text-sm text-stone-400 dark:text-stone-500">No devices subscribed yet.</p>
           {% endif %}
         </div>
       </div>
@@ -216,22 +216,22 @@
   {# ------------------------------------------------------------------ #}
   <section id="home-assistant" class="scroll-mt-24 space-y-6">
     <div>
-      <h2 class="text-xl font-semibold text-stone-900">Home Assistant</h2>
-      <p class="mt-1 text-sm text-stone-500">
+      <h2 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Home Assistant</h2>
+      <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">
         Live sensor readings from Home Assistant, with alerts routed through
         your HA notify services.
       </p>
     </div>
 
     {% if ha and ha.last_error %}
-    <div class="rounded-lg bg-red-50 px-4 py-3 text-sm font-medium text-red-800 ring-1 ring-red-200">
+    <div class="rounded-lg bg-red-50 dark:bg-red-950 px-4 py-3 text-sm font-medium text-red-800 dark:text-red-200 ring-1 ring-red-200 dark:ring-red-900">
       HA offline: {{ ha.last_error }}
     </div>
     {% endif %}
 
     {% if user.role == 'admin' %}
     <div class="card p-4">
-      <h3 class="text-sm font-semibold text-stone-700">Connection</h3>
+      <h3 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Connection</h3>
       <form method="post" action="/settings/ha" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div class="sm:col-span-2">
           <label for="ha-base-url" class="label">HA base URL</label>
@@ -243,7 +243,7 @@
           <input type="password" id="ha-token" name="token" class="input" autocomplete="off"
                  placeholder="{{ token_masked or 'Paste your HA token' }}">
           {% if token_masked %}
-          <p class="mt-1 text-xs text-stone-400">Leave blank to keep the saved token.</p>
+          <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Leave blank to keep the saved token.</p>
           {% endif %}
         </div>
         <div>
@@ -256,7 +256,7 @@
             <option value="{{ ha.notify_service }}" selected>{{ ha.notify_service }}</option>
             {% endif %}
           </select>
-          <p class="mt-1 text-xs text-stone-400">Leave blank to disable global notifications.</p>
+          <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Leave blank to disable global notifications.</p>
         </div>
         <div>
           <label for="ha-interval" class="label">Poll interval (seconds)</label>
@@ -269,7 +269,7 @@
         </div>
       </form>
       {% if ha %}
-      <p class="mt-3 text-xs text-stone-500">
+      <p class="mt-3 text-xs text-stone-500 dark:text-stone-400">
         Last sync: {% if ha.last_sync_at %}{{ ha.last_sync_at | fmt_datetime }}{% else %}never{% endif %}
         · polls every {{ ha.poll_interval_seconds }}s
       </p>
@@ -277,7 +277,7 @@
     </div>
     {% else %}
     <div class="card p-4">
-      <p class="text-sm text-stone-500">
+      <p class="text-sm text-stone-500 dark:text-stone-400">
         Connection settings are managed by an admin.{% if user.role != 'viewer' %} You can map and edit sensors
         for the enclosures you own below.{% else %} Ask an admin or keeper to map the sensors you need.{% endif %}
       </p>
@@ -286,7 +286,7 @@
 
     {% if user.role != 'viewer' %}
     <div class="card p-4">
-      <h3 class="text-sm font-semibold text-stone-700">Map a sensor</h3>
+      <h3 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Map a sensor</h3>
       <form method="post" action="/settings/ha/mappings" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div>
           <label for="ha-search" class="label">Search HA sensors</label>
@@ -340,12 +340,12 @@
     </div>
 
     <div class="card p-4">
-      <h3 class="text-sm font-semibold text-stone-700">Mapped sensors</h3>
+      <h3 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Mapped sensors</h3>
       {% if mapping_rows %}
       <div class="mt-3 overflow-x-auto">
         <table class="w-full text-sm">
           <thead>
-            <tr class="border-b border-stone-200 text-left text-xs uppercase tracking-wide text-stone-400">
+            <tr class="border-b border-stone-200 dark:border-stone-700 text-left text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">
               <th class="py-2 pr-3">Entity</th>
               <th class="py-2 pr-3">Display name</th>
               <th class="py-2 pr-3">Latest</th>
@@ -356,33 +356,33 @@
           </thead>
           <tbody>
             {% for row in mapping_rows %}
-            <tr class="border-b border-stone-100 align-top" x-data="{ editing: false, sharing: false }">
+            <tr class="border-b border-stone-100 dark:border-stone-800 align-top" x-data="{ editing: false, sharing: false }">
               <td class="py-3 pr-3" x-show="!editing">
-                <div class="font-medium text-stone-800">{{ row.mapping.entity_id }}</div>
-                <div class="text-xs text-stone-400">{{ row.enclosure_name }}</div>
+                <div class="font-medium text-stone-800 dark:text-stone-200">{{ row.mapping.entity_id }}</div>
+                <div class="text-xs text-stone-400 dark:text-stone-500">{{ row.enclosure_name }}</div>
               </td>
-              <td class="py-3 pr-3 text-stone-700" x-show="!editing">
+              <td class="py-3 pr-3 text-stone-700 dark:text-stone-300" x-show="!editing">
                 {{ row.mapping.display_name or '—' }}
               </td>
-              <td class="py-3 pr-3 text-stone-700" x-show="!editing">
+              <td class="py-3 pr-3 text-stone-700 dark:text-stone-300" x-show="!editing">
                 {% if row.cached %}
                 <div>{{ row.cached.value if row.cached.value is not none else row.cached.state }}</div>
-                <div class="text-xs text-stone-400">{{ row.cached.updated_at | fmt_datetime }}</div>
+                <div class="text-xs text-stone-400 dark:text-stone-500">{{ row.cached.updated_at | fmt_datetime }}</div>
                 {% else %}
-                <span class="text-stone-400">—</span>
+                <span class="text-stone-400 dark:text-stone-500">—</span>
                 {% endif %}
               </td>
-              <td class="py-3 pr-3 text-stone-700" x-show="!editing">
+              <td class="py-3 pr-3 text-stone-700 dark:text-stone-300" x-show="!editing">
                 {% if row.mapping.min_value is not none or row.mapping.max_value is not none %}
                 {{ row.mapping.min_value if row.mapping.min_value is not none else '—' }}
                 –
                 {{ row.mapping.max_value if row.mapping.max_value is not none else '—' }}{% if row.mapping.unit %} {{ row.mapping.unit }}{% endif %}
                 {% else %}
-                <span class="text-stone-400">—</span>
+                <span class="text-stone-400 dark:text-stone-500">—</span>
                 {% endif %}
               </td>
               <td class="py-3 pr-3" x-show="!editing">
-                <span class="badge {% if row.mapping.is_active %}bg-green-100 text-green-800{% else %}bg-stone-100 text-stone-500{% endif %}">
+                <span class="badge {% if row.mapping.is_active %}bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200{% else %}bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400{% endif %}">
                   {% if row.mapping.is_active %}Active{% else %}Inactive{% endif %}
                 </span>
               </td>
@@ -396,7 +396,7 @@
                   {% endif %}
                   <form method="post" action="/settings/ha/mappings/{{ row.mapping.id }}/delete"
                         onsubmit="return confirm('Remove this mapping?')">
-                    <button type="submit" class="text-xs text-red-600 underline">Remove</button>
+                    <button type="submit" class="text-xs text-red-600 dark:text-red-400 underline">Remove</button>
                   </form>
                 </div>
               </td>
@@ -442,7 +442,7 @@
                            placeholder="e.g. 32.0" value="{{ row.mapping.max_value if row.mapping.max_value is not none else '' }}">
                   </div>
                   <div class="flex items-center justify-between gap-2 sm:col-span-4">
-                    <label class="inline-flex items-center gap-2 text-stone-600">
+                    <label class="inline-flex items-center gap-2 text-stone-600 dark:text-stone-300">
                       <input type="checkbox" name="is_active" value="on" class="h-4 w-4 accent-scale-600"
                              {% if row.mapping.is_active %}checked{% endif %}>
                       active
@@ -463,7 +463,7 @@
         </table>
       </div>
       {% else %}
-      <p class="mt-3 text-sm text-stone-500">No sensors mapped yet — search and add one above.</p>
+      <p class="mt-3 text-sm text-stone-500 dark:text-stone-400">No sensors mapped yet — search and add one above.</p>
       {% endif %}
     </div>
     {% endif %}

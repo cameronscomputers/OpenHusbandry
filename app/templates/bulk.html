@@ -38,13 +38,13 @@
   }
 }">
   <div>
-    <p class="text-xs uppercase tracking-wide text-stone-400">Quick actions</p>
-    <h1 class="text-xl font-semibold text-stone-900">Apply tasks to many reptiles</h1>
+    <p class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Quick actions</p>
+    <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Apply tasks to many reptiles</h1>
   </div>
 
   {% if not reptiles %}
   <div class="card p-8 text-center">
-    <p class="text-sm text-stone-500">No active reptiles yet. Add a reptile before using quick actions.</p>
+    <p class="text-sm text-stone-500 dark:text-stone-400">No active reptiles yet. Add a reptile before using quick actions.</p>
   </div>
   {% else %}
   <form method="post" action="/bulk/review" class="space-y-6"
@@ -52,7 +52,7 @@
         x-init="$watch('tasks', () => $el.querySelector('[name=tasks]').setCustomValidity(''))">
     <div class="card p-5">
       <div class="mb-3 flex flex-wrap items-center gap-3">
-        <span class="text-sm font-medium text-stone-700">Reptiles</span>
+        <span class="text-sm font-medium text-stone-700 dark:text-stone-300">Reptiles</span>
         <select class="input w-auto" x-model="enclosure">
           <option value="all">All enclosures</option>
           {% for enclosure in enclosures %}
@@ -79,15 +79,15 @@
         </div>
       </div>
 
-      <ul class="divide-y divide-stone-100">
+      <ul class="divide-y divide-stone-100 dark:divide-stone-800">
         {% for reptile in reptiles %}
         <li x-show="visible(window.bulkReptiles[{{ loop.index0 }}])">
           <label class="flex cursor-pointer items-center gap-3 py-2">
-            <input type="checkbox" class="reptile-check h-4 w-4 rounded border-stone-300"
+            <input type="checkbox" class="reptile-check h-4 w-4 rounded border-stone-300 dark:border-stone-600"
                    id="bulk-chk-{{ reptile.id }}" name="reptile_ids" value="{{ reptile.id }}">
-            <span class="text-sm font-medium text-stone-900">{{ reptile.name }}</span>
-            <span class="text-xs text-stone-500">{{ reptile.species }}</span>
-            <span class="badge ml-auto bg-stone-100 text-stone-600">
+            <span class="text-sm font-medium text-stone-900 dark:text-stone-100">{{ reptile.name }}</span>
+            <span class="text-xs text-stone-500 dark:text-stone-400">{{ reptile.species }}</span>
+            <span class="badge ml-auto bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
               {{ reptile.enclosure_name or 'Unhoused' }}
             </span>
           </label>
@@ -102,17 +102,17 @@
         <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {% for value, label, _ in [('feeding', 'Feeding', '')] + event_tasks %}
           <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition"
-                 :class="hasTask('{{ value }}') ? 'border-scale-300 bg-scale-50 text-scale-900' : 'border-stone-200 bg-white text-stone-700'">
+                 :class="hasTask('{{ value }}') ? 'border-scale-300 dark:border-scale-700 bg-scale-50 dark:bg-scale-950 text-scale-900 dark:text-scale-200' : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300'">
             <input type="checkbox" name="tasks" value="{{ value }}" x-model="tasks"
-                   class="h-4 w-4 rounded border-stone-300 text-scale-600">
+                   class="h-4 w-4 rounded border-stone-300 dark:border-stone-600 text-scale-600">
             {{ label }}
           </label>
           {% endfor %}
         </div>
-        <p class="mt-1 text-xs text-stone-400">Tick one or more — feedings get their own step on the review page.</p>
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Tick one or more — feedings get their own step on the review page.</p>
       </div>
 
-      <p class="text-xs text-stone-400" x-show="hasTask('feeding')">
+      <p class="text-xs text-stone-400 dark:text-stone-500" x-show="hasTask('feeding')">
         Feedings are always logged at the current time.
       </p>
 
@@ -128,7 +128,7 @@
       </div>
 
       <div class="flex items-center justify-between gap-3">
-        <p class="text-xs text-stone-500"><span x-text="selectedCount()">0</span> reptile(s) selected</p>
+        <p class="text-xs text-stone-500 dark:text-stone-400"><span x-text="selectedCount()">0</span> reptile(s) selected</p>
         <div class="flex gap-3">
           <a href="/" class="btn-secondary">Cancel</a>
           <button type="submit" class="btn-primary" :disabled="tasks.length === 0">Review…</button>

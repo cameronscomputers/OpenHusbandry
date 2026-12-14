@@ -3,16 +3,16 @@
 {% block content %}
 <div class="mx-auto max-w-xl space-y-6">
   <div class="flex items-baseline justify-between">
-    <h1 class="text-xl font-semibold text-stone-900">Restock stock</h1>
-    <a href="/alerts" class="text-sm font-medium text-scale-700 hover:text-scale-900">Back to alerts</a>
+    <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Restock stock</h1>
+    <a href="/alerts" class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Back to alerts</a>
   </div>
 
   <div class="card space-y-3 p-5">
     <div class="flex flex-wrap items-center gap-2">
-      <span class="badge bg-purple-100 text-purple-800">low stock</span>
-      <span class="text-sm text-stone-700">{{ size.item.name }} — {{ size.name }}</span>
+      <span class="badge bg-purple-100 dark:bg-purple-900 text-purple-800 dark:text-purple-200">low stock</span>
+      <span class="text-sm text-stone-700 dark:text-stone-300">{{ size.item.name }} — {{ size.name }}</span>
     </div>
-    <p class="text-xs text-stone-400">
+    <p class="text-xs text-stone-400 dark:text-stone-500">
       Currently {{ stock.quantity if stock else 0 }} in stock
       (low at {{ stock.low_stock_at if stock else 5 }}{% if stock and stock.max_stock is not none %}, restock up to {{ stock.max_stock }}{% endif %})
     </p>
@@ -34,7 +34,7 @@
     </form>
 
     <form method="post" action="/alerts/{{ alert.id }}/resolve" class="pt-2">
-      <button type="submit" class="text-sm font-medium text-stone-500 hover:text-stone-900">
+      <button type="submit" class="text-sm font-medium text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100">
         Resolve without restocking
       </button>
     </form>

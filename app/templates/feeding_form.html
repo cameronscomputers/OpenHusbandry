@@ -9,18 +9,18 @@
 {% set sel_assisted = prefill.assisted if prefill else False %}
 {% set sel_notes = prefill.notes if prefill else '' %}
 <div class="mx-auto max-w-xl space-y-6">
-  <h1 class="text-xl font-semibold text-stone-900">Log a feeding</h1>
+  <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Log a feeding</h1>
 
   {% if error %}
-  <div class="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 ring-1 ring-red-200">{{ error }}</div>
+  <div class="rounded-lg bg-red-50 dark:bg-red-950 px-4 py-3 text-sm text-red-800 dark:text-red-200 ring-1 ring-red-200 dark:ring-red-900">{{ error }}</div>
   {% endif %}
 
   {% if not reptiles or not sizes %}
   <div class="card p-8 text-center">
     {% if not reptiles %}
-    <p class="text-sm text-stone-500">No active reptiles yet. Add a reptile before logging feedings.</p>
+    <p class="text-sm text-stone-500 dark:text-stone-400">No active reptiles yet. Add a reptile before logging feedings.</p>
     {% else %}
-    <p class="text-sm text-stone-500">No feeder sizes with stock yet. Add feeders and sizes first.</p>
+    <p class="text-sm text-stone-500 dark:text-stone-400">No feeder sizes with stock yet. Add feeders and sizes first.</p>
     {% endif %}
   </div>
   {% else %}
@@ -45,12 +45,12 @@
         <option value="{{ sid }}" {% if sid == sel_size %}selected{% endif %}>{{ slabel }}</option>
         {% endfor %}
       </select>
-      <label class="mt-2 flex items-center gap-2 text-sm text-stone-700">
+      <label class="mt-2 flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
         <input type="checkbox" name="save_default" value="on"
                {% if default_size_id and default_size_id != sel_size %}checked{% endif %}>
         Use this as the default feeder for the selected reptile
       </label>
-      <p class="mt-1 text-xs text-stone-400">Prefilled from the profile's default when there's no recent feeding to copy. Checking this updates the profile default to what you log.</p>
+      <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Prefilled from the profile's default when there's no recent feeding to copy. Checking this updates the profile default to what you log.</p>
     </div>
 
     <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -77,18 +77,18 @@
     </div>
 
     <div class="flex flex-wrap gap-5">
-      <label class="flex items-center gap-2 text-sm text-stone-700">
+      <label class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
         <input type="hidden" name="assisted" value="off">
         <input type="checkbox" name="assisted" value="on" {% if sel_assisted %}checked{% endif %}>
         Assisted feed
       </label>
-      <label class="flex items-center gap-2 text-sm text-stone-700"
+      <label class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300"
              x-show="!untracked.includes(sizeId)">
         <input type="hidden" name="deduct_stock" value="off">
         <input type="checkbox" name="deduct_stock" value="on" checked>
         Deduct from feeder stock
       </label>
-      <span class="text-sm text-stone-400" x-show="untracked.includes(sizeId)" x-cloak>
+      <span class="text-sm text-stone-400 dark:text-stone-500" x-show="untracked.includes(sizeId)" x-cloak>
         Untracked consumable — no stock to deduct.
       </span>
     </div>
@@ -96,7 +96,7 @@
     <div>
       <label for="feeding-fedat" class="label">Date &amp; time (optional)</label>
       <input type="datetime-local" id="feeding-fedat" name="fed_at" class="input" value="{{ now_input }}" max="{{ now_input }}" step="60">
-      <p class="mt-1 text-xs text-stone-400">Defaults to now — set it to backdate a feeding logged late.</p>
+      <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Defaults to now — set it to backdate a feeding logged late.</p>
     </div>
 
     <div>

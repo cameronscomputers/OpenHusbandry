@@ -822,6 +822,7 @@ def profile_update(
     display_name: str = Form(...),
     email: str = Form(""),
     ha_notify_service: str = Form(""),
+    theme: str | None = Form(None),
     current_password: str = Form(""),
     new_password: str = Form(""),
 ):
@@ -858,6 +859,11 @@ def profile_update(
         message = "Profile updated — your login email has changed."
     service = ha_notify_service.strip()
     user.ha_notify_service = service if service else None
+    # Theme is only touched when the form actually carries it (the other
+    # /profile forms post without it); closed set, unexpected → 'system'
+    # (no DB-level CHECK: SQLite can't add one cheaply).
+    if theme is not None:
+        user.theme = theme if theme in ("light", "dark", "system") else "system"
     try:
         db.commit()
     except IntegrityError:

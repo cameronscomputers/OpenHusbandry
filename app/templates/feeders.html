@@ -4,9 +4,9 @@
 {% block content %}
 <div class="space-y-6" x-data="{ showNew: false }">
   <div class="flex flex-wrap items-baseline justify-between gap-2">
-    <h1 class="text-xl font-semibold text-stone-900">Feeders</h1>
+    <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Feeders</h1>
     <div class="flex items-center gap-3">
-      <a href="/feeders/shopping-list" class="text-sm font-medium text-scale-700 hover:text-scale-900">Shopping list</a>
+      <a href="/feeders/shopping-list" class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Shopping list</a>
       {% if user.role != 'viewer' %}
       <button type="button" @click="showNew = !showNew" class="btn-primary"
               x-text="showNew ? 'Cancel' : 'New feeder'">New feeder</button>
@@ -45,7 +45,7 @@
       {% endif %}
       <button type="submit" class="btn-secondary">Filter</button>
       {% if q or location or category %}
-      <a href="/feeders" class="text-sm font-medium text-scale-700 hover:text-scale-900">Clear</a>
+      <a href="/feeders" class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Clear</a>
       {% endif %}
     </form>
   </div>
@@ -53,10 +53,10 @@
   {% if has_archived %}
   <div class="flex items-center gap-3 px-1">
     <a href="/feeders?{{ {'q': q, 'location': location, 'category': category, 'show_archived': '0' if show_archived else '1'} | urlencode }}"
-       class="text-sm font-medium text-scale-700 hover:text-scale-900"
+       class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200"
        x-text="'{{ 'Hide archived' if show_archived else 'Show archived' }}'">{{ 'Hide archived' if show_archived else 'Show archived' }}</a>
     {% if show_archived %}
-    <span class="text-xs text-stone-400">Archived feeders are hidden from feeding and shopping lists.</span>
+    <span class="text-xs text-stone-400 dark:text-stone-500">Archived feeders are hidden from feeding and shopping lists.</span>
     {% endif %}
   </div>
   {% endif %}
@@ -83,14 +83,14 @@
           <label for="new-feeder-location" class="label">Storage location</label>
           <input type="text" id="new-feeder-location" name="storage_location" class="input" placeholder="e.g. Fridge, Basement" autocomplete="off">
         </div>
-        <label class="flex items-center gap-2 pb-2 text-sm text-stone-700">
+        <label class="flex items-center gap-2 pb-2 text-sm text-stone-700 dark:text-stone-300">
           <input type="hidden" name="track_inventory" value="off">
           <input type="checkbox" name="track_inventory" value="on" checked @change="track = $event.target.checked">
           Track stock quantity
         </label>
         <button type="submit" class="btn-primary">Create</button>
       </form>
-      <p class="mt-2 text-xs text-stone-400" x-show="!track" x-cloak>
+      <p class="mt-2 text-xs text-stone-400 dark:text-stone-500" x-show="!track" x-cloak>
         Untracked consumables (powdered diets, supplements) have no stock count — add them to the shopping list manually when you need more.
       </p>
     </div>
@@ -99,7 +99,7 @@
 
   {% if not items %}
   <div class="card p-8 text-center">
-    <p class="text-sm text-stone-500">No feeders yet. Create one to start tracking prey stock.</p>
+    <p class="text-sm text-stone-500 dark:text-stone-400">No feeders yet. Create one to start tracking prey stock.</p>
   </div>
   {% endif %}
 
@@ -107,32 +107,32 @@
   {% set cat_items = items | selectattr('category', 'equalto', category) | list %}
   {% if cat_items %}
   <section class="space-y-3">
-    <h2 class="px-1 text-xs font-semibold uppercase tracking-wide text-stone-500">{{ category }}</h2>
+    <h2 class="px-1 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">{{ category }}</h2>
     {% for item in cat_items %}
     <div class="card p-4 {% if item.is_archived %}opacity-75{% endif %}" x-data="{ showEdit: false, showAddSize: false }">
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div class="flex items-center gap-2">
-          <h3 class="text-base font-medium text-stone-900">{{ item.name }}</h3>
+          <h3 class="text-base font-medium text-stone-900 dark:text-stone-100">{{ item.name }}</h3>
           {% if item.is_archived %}
-          <span class="badge bg-stone-200 text-stone-600">archived</span>
+          <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">archived</span>
           {% endif %}
           {% if not item.track_inventory %}
-          <span class="badge bg-stone-100 text-stone-600">consumable</span>
+          <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">consumable</span>
           {% elif not item.is_active %}
-          <span class="badge bg-stone-200 text-stone-600">inactive</span>
+          <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">inactive</span>
           {% endif %}
         </div>
         {% if user.role != 'viewer' %}
         <div class="inline-flex items-center gap-3 leading-none">
-          <button type="button" @click="showEdit = !showEdit" class="text-xs font-medium text-scale-700 hover:text-scale-900"
+          <button type="button" @click="showEdit = !showEdit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200"
                   x-text="showEdit ? 'Close' : 'Edit'">Edit</button>
           {% if item.owner_id == user.id or user.role == 'admin' %}
           <form method="post" action="/feeders/{{ item.id }}/archive" class="contents">
-            <button type="submit" class="text-xs font-medium text-scale-700 hover:text-scale-900">{{ 'Unarchive' if item.is_archived else 'Archive' }}</button>
+            <button type="submit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ 'Unarchive' if item.is_archived else 'Archive' }}</button>
           </form>
           <form method="post" action="/feeders/{{ item.id }}/delete" class="contents"
                 onsubmit="return confirm('Delete {{ item.name }} and all its sizes, stock, and history? Past feeding logs are kept (the feeder link is removed). This cannot be undone.');">
-            <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+            <button type="submit" class="text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">Delete</button>
           </form>
           {% endif %}
         </div>
@@ -140,7 +140,7 @@
       </div>
 
       <template x-if="showEdit">
-        <form method="post" action="/feeders/{{ item.id }}/edit" class="mt-3 flex flex-col gap-3 rounded-lg bg-stone-50 p-3">
+        <form method="post" action="/feeders/{{ item.id }}/edit" class="mt-3 flex flex-col gap-3 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-3">
           <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div class="flex-1">
               <label for="edit-name-{{ item.id }}" class="label">Name</label>
@@ -157,7 +157,7 @@
             </div>
           </div>
           <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label class="flex items-center gap-2 pb-2 text-sm text-stone-700">
+            <label class="flex items-center gap-2 pb-2 text-sm text-stone-700 dark:text-stone-300">
               <input type="hidden" name="track_inventory" value="off">
               <input type="checkbox" name="track_inventory" value="on" {% if item.track_inventory %}checked{% endif %}>
               Track stock quantity
@@ -166,7 +166,7 @@
           </div>
           {% if item.track_inventory and item.sizes %}
           {% set first_size = item.sizes | sort(attribute='sort_order') | first %}
-          <div class="flex flex-col gap-3 border-t border-stone-200 pt-3 sm:flex-row sm:items-end">
+          <div class="flex flex-col gap-3 border-t border-stone-200 dark:border-stone-700 pt-3 sm:flex-row sm:items-end">
             <div class="w-36">
               <label for="edit-threshold-{{ item.id }}" class="label">Low stock at</label>
               <input type="number" id="edit-threshold-{{ item.id }}" name="low_stock_threshold" class="input"
@@ -179,7 +179,7 @@
                      value="{{ first_size.supplier or '' }}" placeholder="unchanged" autocomplete="off">
             </div>
           </div>
-          <p class="text-xs text-stone-400">These apply to the first size ({{ first_size.name }}); leave blank to keep the current value.</p>
+          <p class="text-xs text-stone-400 dark:text-stone-500">These apply to the first size ({{ first_size.name }}); leave blank to keep the current value.</p>
           {% endif %}
         </form>
       </template>
@@ -187,47 +187,47 @@
       {% set item_sizes = visible_sizes[item.id] | default([], true) %}
       <div class="mt-3 space-y-2">
         {% for size in item_sizes %}
-        <div class="rounded-lg ring-1 ring-stone-200 {% if size.is_archived %}opacity-75{% endif %}" x-data="{ showSizeEdit: false }">
+        <div class="rounded-lg ring-1 ring-stone-200 dark:ring-stone-800 {% if size.is_archived %}opacity-75{% endif %}" x-data="{ showSizeEdit: false }">
           <div class="flex flex-wrap items-center justify-between gap-2 p-3">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-sm font-medium text-stone-900">{{ size.name }}</span>
+              <span class="text-sm font-medium text-stone-900 dark:text-stone-100">{{ size.name }}</span>
               {% if size.is_archived %}
-              <span class="badge bg-stone-200 text-stone-600">archived</span>
+              <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">archived</span>
               {% endif %}
               {% if item.track_inventory and not size.is_archived and size.stock and size.stock.quantity <= size.stock.low_stock_at %}
-              <span class="badge bg-amber-100 text-amber-800">low stock</span>
+              <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">low stock</span>
               {% endif %}
               {% if size.supplier %}
-              <span class="badge bg-stone-100 text-stone-600">{{ size.supplier }}</span>
+              <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ size.supplier }}</span>
               {% endif %}
               {% if restock_dates[size.id] %}
-              <span class="text-xs text-stone-400">Last restocked {{ restock_dates[size.id] }}</span>
+              <span class="text-xs text-stone-400 dark:text-stone-500">Last restocked {{ restock_dates[size.id] }}</span>
               {% endif %}
             </div>
             <div class="inline-flex items-center gap-3 leading-none">
               {% if item.track_inventory %}
-              <span class="text-sm font-semibold tabular-nums text-stone-900">{{ size.stock.quantity if size.stock else 0 }} in stock</span>
+              <span class="text-sm font-semibold tabular-nums text-stone-900 dark:text-stone-100">{{ size.stock.quantity if size.stock else 0 }} in stock</span>
               {% else %}
-              <span class="text-xs text-stone-400">untracked</span>
+              <span class="text-xs text-stone-400 dark:text-stone-500">untracked</span>
               {% endif %}
               {% if user.role != 'viewer' %}
-              <button type="button" @click="showSizeEdit = !showSizeEdit" class="text-xs font-medium text-scale-700 hover:text-scale-900"
+              <button type="button" @click="showSizeEdit = !showSizeEdit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200"
                       x-text="showSizeEdit ? 'Close' : 'Edit'">Edit</button>
               {% endif %}
               {% if item.owner_id == user.id or user.role == 'admin' %}
               <form method="post" action="/feeders/sizes/{{ size.id }}/archive" class="contents">
-                <button type="submit" class="text-xs font-medium text-scale-700 hover:text-scale-900">{{ 'Unarchive' if size.is_archived else 'Archive' }}</button>
+                <button type="submit" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ 'Unarchive' if size.is_archived else 'Archive' }}</button>
               </form>
               <form method="post" action="/feeders/sizes/{{ size.id }}/delete" class="contents"
                     onsubmit="return confirm('Delete {{ size.name }} of {{ item.name }}? Past feeding logs are kept (the size link is removed). This cannot be undone.');">
-                <button type="submit" class="text-xs font-medium text-red-600 hover:text-red-800">Delete</button>
+                <button type="submit" class="text-xs font-medium text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300">Delete</button>
               </form>
               {% endif %}
             </div>
           </div>
           <template x-if="showSizeEdit">
             <form method="post" action="/feeders/sizes/{{ size.id }}"
-                  class="flex flex-col gap-3 border-t border-stone-200 p-3 sm:flex-row sm:items-end">
+                  class="flex flex-col gap-3 border-t border-stone-200 dark:border-stone-700 p-3 sm:flex-row sm:items-end">
               <div class="flex-1">
                 <label for="size-name-{{ size.id }}" class="label">Name</label>
                 <input type="text" id="size-name-{{ size.id }}" name="name" value="{{ size.name }}" class="input" required>
@@ -253,7 +253,7 @@
           </template>
           {% if user.role != 'viewer' and item.track_inventory %}
           <form method="post" action="/feeders/sizes/{{ size.id }}/adjust"
-                class="flex flex-col gap-2 border-t border-stone-200 p-3 sm:flex-row sm:items-end">
+                class="flex flex-col gap-2 border-t border-stone-200 dark:border-stone-700 p-3 sm:flex-row sm:items-end">
             <div class="w-32 sm:w-36">
               <label for="adjust-kind-{{ size.id }}" class="label">Kind</label>
               <select id="adjust-kind-{{ size.id }}" name="kind" class="input">
@@ -278,13 +278,13 @@
 
         {% if user.role != 'viewer' and item.track_inventory %}
         <div class="flex items-center justify-between pt-1">
-          <span class="text-xs text-stone-400">{{ item_sizes | length }} size{{ 's' if item_sizes | length != 1 }}</span>
-          <button type="button" @click="showAddSize = !showAddSize" class="text-xs font-medium text-scale-700 hover:text-scale-900"
+          <span class="text-xs text-stone-400 dark:text-stone-500">{{ item_sizes | length }} size{{ 's' if item_sizes | length != 1 }}</span>
+          <button type="button" @click="showAddSize = !showAddSize" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200"
                   x-text="showAddSize ? 'Close' : 'Add size'">Add size</button>
         </div>
         <template x-if="showAddSize">
           <form method="post" action="/feeders/{{ item.id }}/sizes"
-                class="mt-2 flex flex-col gap-3 rounded-lg bg-stone-50 p-3 sm:flex-row sm:items-end">
+                class="mt-2 flex flex-col gap-3 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-3 sm:flex-row sm:items-end">
             <div class="flex-1">
               <label for="new-size-name-{{ item.id }}" class="label">Size name</label>
               <input type="text" id="new-size-name-{{ item.id }}" name="name" class="input" placeholder="e.g. F2" required>
@@ -308,7 +308,7 @@
         {% endif %}
       </div>
 
-      <div class="mt-4 border-t border-stone-200 pt-4">
+      <div class="mt-4 border-t border-stone-200 dark:border-stone-700 pt-4">
         {% set sc = share_contexts[item.id] %}
         {{ share_controls(sc.shares, sc.other_users, sc.can_manage_shares, sc.owner_name, '/feeders/' ~ item.id ~ '/share', '/feeders/' ~ item.id ~ '/unshare') }}
       </div>
@@ -317,7 +317,7 @@
       {% set transfer_targets = transfer_users | selectattr('id', 'ne', item.owner_id) | list %}
       {% if transfer_targets %}
       <form method="post" action="/feeders/{{ item.id }}/transfer"
-            class="mt-3 flex flex-wrap items-end gap-2 border-t border-stone-100 pt-3"
+            class="mt-3 flex flex-wrap items-end gap-2 border-t border-stone-100 dark:border-stone-800 pt-3"
             onsubmit="return confirm('Transfer ownership of {{ item.name | e }}? Its sizes, stock and history go with it.');">
         <div class="min-w-0 flex-1">
           <label for="transfer-user-{{ item.id }}" class="label">Transfer ownership</label>
@@ -339,21 +339,21 @@
 
   <section class="space-y-3" x-data="{ shown: 10 }">
     {% set total_movements = recent_movements | length %}
-    <h2 class="px-1 text-xs font-semibold uppercase tracking-wide text-stone-500">Recent stock movements</h2>
-    <div class="card divide-y divide-stone-100">
+    <h2 class="px-1 text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Recent stock movements</h2>
+    <div class="card divide-y divide-stone-100 dark:divide-stone-800">
       {% for movement in recent_movements %}
       <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 p-3"
            x-show="{{ loop.index0 }} < shown">
         <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <span class="text-sm font-semibold tabular-nums {% if movement.delta >= 0 %}text-scale-700{% else %}text-red-600{% endif %}"
+          <span class="text-sm font-semibold tabular-nums {% if movement.delta >= 0 %}text-scale-700 dark:text-scale-300{% else %}text-red-600 dark:text-red-400{% endif %}"
                 >{{ '+' if movement.delta >= 0 else '' }}{{ movement.delta }}</span>
-          <span class="text-sm text-stone-900">{{ movement.size.item.name }} — {{ movement.size.name }}</span>
-          <span class="badge bg-stone-100 text-stone-600">{{ movement.reason }}</span>
+          <span class="text-sm text-stone-900 dark:text-stone-100">{{ movement.size.item.name }} — {{ movement.size.name }}</span>
+          <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ movement.reason }}</span>
           {% if movement.note %}
-          <span class="text-xs text-stone-500">{{ movement.note }}</span>
+          <span class="text-xs text-stone-500 dark:text-stone-400">{{ movement.note }}</span>
           {% endif %}
         </div>
-        <span class="text-xs text-stone-400">
+        <span class="text-xs text-stone-400 dark:text-stone-500">
           {{ movement.created_at | fmt_datetime }}{% if movement.user %} · {{ movement.user.display_name }}{% endif %}
         </span>
       </div>
@@ -364,10 +364,10 @@
                 x-text="'Show more (' + ({{ total_movements }} - shown) + ' older)'"></button>
       </div>
       <div class="p-3 text-center" x-show="shown >= {{ total_movements }}">
-        <button type="button" class="text-xs text-stone-500 underline" @click="shown = 10">Show less</button>
+        <button type="button" class="text-xs text-stone-500 dark:text-stone-400 underline" @click="shown = 10">Show less</button>
       </div>
       {% elif total_movements == 0 %}
-      <p class="p-6 text-center text-sm text-stone-500">No stock movements yet.</p>
+      <p class="p-6 text-center text-sm text-stone-500 dark:text-stone-400">No stock movements yet.</p>
       {% endif %}
     </div>
   </section>
