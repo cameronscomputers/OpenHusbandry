@@ -8,7 +8,7 @@ deduplicated ``low_stock`` alert; back above the threshold resolves it.
 """
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -31,6 +31,7 @@ from ..models import (
     Feeding,
     HASettings,
     ResourceShare,
+    Reptile,
     ShoppingListItem,
     ShoppingQtyOverride,
     StockMovement,
@@ -392,6 +393,18 @@ def feeder_list(
             "restock_dates": restock_dates,
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
+            "transfer_users": (
+                db.scalars(
+                    select(User)
+                    .where(
+                        User.role.in_(("keeper", "admin")),
+                        User.id != user.id,
+                    )
+                    .order_by(User.display_name)
+                ).all()
+                if user.role in ("keeper", "admin")
+                else []
+            ),
         },
     )
 
@@ -518,6 +531,13 @@ def feeder_delete(
         select(Feeding).where(Feeding.feeder_size_id.in_(size_ids))
     ):
         feeding.feeder_size_id = None
+    # Clear reptile-profile defaults pointing at any of the item's sizes
+    # (the column has no DB-level FK to do this for us).
+    if size_ids:
+        for reptile in db.scalars(
+            select(Reptile).where(Reptile.default_feeder_size_id.in_(size_ids))
+        ):
+            reptile.default_feeder_size_id = None
     # Resolve any open low-stock alerts the sizes own (alerts are not cascaded).
     _clear_size_alerts(db, size_ids)
     # Remove share rows explicitly (the FK has no cascade).
@@ -678,6 +698,12 @@ def feeder_size_delete(
         select(Feeding).where(Feeding.feeder_size_id == size.id)
     ):
         feeding.feeder_size_id = None
+    # The DB column has no FK clause (SQLite can't add one), so clear the
+    # reptile-profile defaults pointing here — the intended SET NULL.
+    for reptile in db.scalars(
+        select(Reptile).where(Reptile.default_feeder_size_id == size.id)
+    ):
+        reptile.default_feeder_size_id = None
     # Resolve this size's open low-stock alert before the cascade removes it.
     _clear_size_alerts(db, [size.id])
     db.delete(size)  # cascades to stock row and ledger rows
@@ -1266,3 +1292,38 @@ def feeder_unshare(
     else:
         message = "No share to remove."
     return flash_redirect("/feeders", message)
+
+
+@router.post("/feeders/{item_id}/transfer")
+def feeder_transfer(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    target_user_id: int = Form(...),
+):
+    """Transfer ownership of a feeder to another keeper or admin.
+
+    Gated to owners and admins only. Sizes, stock, history and shopping
+    list entries all hang off the item, so they follow automatically.
+    Any share row the new owner had on this feeder is removed —
+    ownership replaces them.
+    """
+    item = db.get(FeederItem, item_id)
+    if item is None or not (item.owner_id == user.id or user.role == "admin"):
+        return flash_redirect("/feeders", "Feeder not found.")
+    target = db.get(User, target_user_id)
+    if target is None or target.role not in ("keeper", "admin"):
+        return flash_redirect("/feeders", "Transfer needs a keeper or admin.")
+    target_name = target.display_name or target.email
+    if target.id == item.owner_id:
+        return flash_redirect("/feeders", f"{target_name} already owns this feeder.")
+    db.execute(
+        delete(ResourceShare).where(
+            ResourceShare.resource_type == "feeder",
+            ResourceShare.resource_id == item.id,
+            ResourceShare.shared_with_user_id == target.id,
+        )
+    )
+    item.owner_id = target.id
+    db.commit()
+    return flash_redirect("/feeders", f"Transferred {item.name} to {target_name}.")

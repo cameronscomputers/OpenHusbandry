@@ -174,13 +174,16 @@ def service_worker() -> Response:
     A worker registered from /static/sw.js would be scoped to /static/ only;
     serving it from / (with Service-Worker-Allowed) lets it control the whole
     app. Read from disk on each request so container rebuilds never ship a
-    stale worker. The ``__APP_VERSION__`` placeholder in the cache name is
-    substituted here, so each release rotates the cache and the worker's
-    activate handler evicts the old one.
+    stale worker. The ``__APP_VERSION__`` and ``__ASSET_V__`` placeholders in
+    the cache name are substituted here: the asset stamp (compiled-CSS mtime)
+    rotates on every stylesheet rebuild, so each deploy ships a fresh cache
+    name and the activate handler evicts the previous one.
     """
+    from .jinja import asset_v
+
     body = (Path("app/static") / "sw.js").read_text(encoding="utf-8").replace(
         "__APP_VERSION__", APP_VERSION
-    )
+    ).replace("__ASSET_V__", asset_v())
     return Response(
         content=body,
         media_type="application/javascript",

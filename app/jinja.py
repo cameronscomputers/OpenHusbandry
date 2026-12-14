@@ -8,13 +8,36 @@ so filters registered on one instance (``fmt_date`` / ``fmt_datetime`` /
 """
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi.templating import Jinja2Templates
 
 from .timeutil import local_tz
 
 templates = Jinja2Templates(directory="app/templates")
+
+_css_path = Path("app/static/css/app.css")
+
+
+def asset_v() -> str:
+    """Cache-busting query string for static assets.
+
+    Derived from the compiled stylesheet's mtime, so every CSS rebuild
+    (container build or local ``npm run build``) rotates the value and
+    browsers fetch the fresh file instead of serving a stale cached copy.
+    A missing file (e.g. a bare checkout without ``npm run build``)
+    degrades to a stable '0' — cache-busting then only kicks in once the
+    CSS exists, which is fine.
+    """
+    try:
+        return str(int(_css_path.stat().st_mtime))
+    except OSError:
+        return "0"
+
+
+templates.env.globals["asset_v"] = asset_v
 
 
 def _ha_connected() -> bool:

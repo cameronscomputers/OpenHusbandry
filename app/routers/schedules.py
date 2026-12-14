@@ -66,7 +66,7 @@ from ..scoping import (
     scoped_filter,
     share_targets,
 )
-from ..timeutil import local_today, utc_to_local_date
+from ..timeutil import local_today, local_tz, utc_to_local_date
 from .feeders import _size_label
 
 from ..jinja import templates  # shared env — see app/jinja.py
@@ -107,7 +107,14 @@ def _render(request: Request, template: str, context: dict):
     return response
 
 
-# ---------- Date math (all UTC) ----------
+# ---------- Date math ----------
+#
+# ``next_due_at`` stores the due date's LOCAL MIDNIGHT as a UTC instant
+# (e.g. Dec 13 in America/Toronto is stored as 2026-12-13T05:00:00.000Z),
+# mirroring how the importer anchors date-only HP dates. Converting the
+# value back to the viewer's timezone always lands on the intended calendar
+# day, so ``fmt_date``, ``utc_to_local_date``, the overdue engine, and the
+# dashboard's due-today query all agree — in any configured timezone.
 
 
 def _fmt(dt: datetime) -> str:
@@ -116,6 +123,25 @@ def _fmt(dt: datetime) -> str:
 
 def _parse(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def _due_instant(day: date) -> str:
+    """A due calendar date as the app's UTC text: its local midnight
+    expressed in UTC. Round-trips through ``utc_to_local_date`` back to
+    ``day`` in the viewer's timezone."""
+    local = datetime(day.year, day.month, day.day, tzinfo=local_tz())
+    return _fmt(local.astimezone(timezone.utc))
+
+
+def _due_day(ts: str) -> date:
+    """The due calendar date of a stored ``next_due_at`` value. Because the
+    value holds the due date's local midnight as a UTC instant, its local
+    calendar date *is* the due date. Falls back to the raw UTC date if the
+    value is somehow not round-trippable."""
+    local = utc_to_local_date(ts)
+    if local:
+        return date.fromisoformat(local)
+    return _parse(ts).date()
 
 
 def _add_period(day: date, period: int, unit: str) -> date:
@@ -129,8 +155,81 @@ def _add_period(day: date, period: int, unit: str) -> date:
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
-def _initial_due(anchor: str, period: int, unit: str) -> str:
-    """First due occurrence: one full period past the anchor date.
+def parse_days_of_week(values) -> frozenset[int] | None:
+    """Normalize a days-of-week form submission into a set of ISO weekday
+    numbers (0=Mon..6=Sun), or None when the schedule runs every day.
+
+    Accepts repeated form values (``["0", "2", "4"]``) or a single
+    comma-separated string; ``Schedule.days_of_week`` stores the CSV form.
+    Invalid entries are ignored — an empty result means "every day".
+    """
+    if values is None:
+        return None
+    if isinstance(values, str):
+        parts = values.split(",")
+    else:
+        parts = list(values)
+    days = set()
+    for part in parts:
+        part = str(part).strip()
+        if part.isdigit() and 0 <= int(part) <= 6:
+            days.add(int(part))
+    return frozenset(days) if days else None
+
+
+_DAY_ABBRS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _run_label(start: int, end: int) -> str:
+    """One consecutive run of weekdays as a label: single day, a two-day
+    pair ("Sat, Sun"), or a compressed range ("Mon–Fri", three or more)."""
+    if start == end:
+        return _DAY_ABBRS[start]
+    if end - start == 1:
+        return f"{_DAY_ABBRS[start]}, {_DAY_ABBRS[end]}"
+    return f"{_DAY_ABBRS[start]}–{_DAY_ABBRS[end]}"
+
+
+def format_days_of_week(csv_value: str | None) -> str | None:
+    """Format stored weekday CSV into a display label (``"0,2,4"`` →
+    ``"Mon, Wed, Fri"``). Consecutive runs of three or more days compress
+    (``"0,1,2,3,4"`` → ``"Mon–Fri"``). Returns None for no selection,
+    which means "every day"."""
+    days = parse_days_of_week(csv_value)
+    if not days:
+        return None
+    ordered = sorted(days)
+    parts: list[str] = []
+    run_start = run_end = ordered[0]
+    for d in ordered[1:]:
+        if d == run_end + 1:
+            run_end = d
+            continue
+        parts.append(_run_label(run_start, run_end))
+        run_start = run_end = d
+    parts.append(_run_label(run_start, run_end))
+    return ", ".join(parts)
+
+
+def _roll_to_allowed_day(day: date, days: frozenset[int] | None) -> date:
+    """Roll a due date forward to the next allowed weekday.
+
+    ``days`` is None (every day) or a set of ISO weekday numbers. The roll
+    keeps the day itself eligible (a Monday due date stays Monday) and
+    wraps at most a week, so a 7-day cycle can't drift further.
+    """
+    if not days:
+        return day
+    offset = 0
+    while (day + timedelta(days=offset)).weekday() not in days:
+        offset += 1
+    return day + timedelta(days=offset)
+
+
+def _initial_due(anchor: str, period: int, unit: str,
+                 days: frozenset[int] | None = None) -> str:
+    """First due occurrence: one full period past the anchor date, rolled
+    forward to the next allowed weekday.
 
     The anchor marks where the cycle starts (the day the reptile arrived,
     the day the task was last done), so the first due lands one period
@@ -138,23 +237,83 @@ def _initial_due(anchor: str, period: int, unit: str) -> str:
     past makes the schedule overdue the moment it's created.
     """
     anchor_d = date.fromisoformat(anchor)
-    due_d = _add_period(anchor_d, period, unit)
-    return _fmt(datetime(due_d.year, due_d.month, due_d.day, tzinfo=timezone.utc))
+    due_d = _roll_to_allowed_day(_add_period(anchor_d, period, unit), days)
+    return _due_instant(due_d)
 
 
-def _advance_due(current_due: str, period: int, unit: str) -> str:
-    """Next occurrence after the completed due date, rolled past ``now``.
+def _resolve_form_due(picked: str, date_mode: str, period: int, unit: str,
+                      days: frozenset[int] | None) -> tuple[str, str]:
+    """Resolve a schedule-form date into ``(anchor_date, next_due_at)``.
 
-    A schedule that was several periods overdue doesn't re-alert immediately
-    after being marked done: keep stepping by ``period`` until the result is
-    in the future.
+    ``date_mode`` says what the date the user picked means:
+
+    - ``"first_due"`` (the default): the picked date IS the next due date,
+      rolled forward to the next selected weekday. The stored anchor is
+      back-derived one period earlier so the cycle still has a real start
+      (and "Cycle starts" stays honest);
+    - ``"last_done"``: the picked date is when the task was last completed —
+      it becomes the anchor and the first due lands one period later.
+
+    Returning the anchor alongside the due instant lets the create/edit
+    routes store a consistent pair regardless of which mode was used.
     """
-    due_day = _parse(current_due).date()
+    picked_d = date.fromisoformat(picked)
+    if date_mode == "last_done":
+        anchor_d = picked_d
+        due_d = _roll_to_allowed_day(_add_period(anchor_d, period, unit), days)
+    else:
+        due_d = _roll_to_allowed_day(picked_d, days)
+        anchor_d = _add_period(due_d, -period, unit)
+    return anchor_d.isoformat(), _due_instant(due_d)
+
+
+def _next_selected_day(day: date, days: frozenset[int]) -> date:
+    """The next selected weekday strictly after ``day`` (wraps within a
+    week; ``days`` must be non-empty)."""
+    for offset in range(1, 8):
+        cand = day + timedelta(days=offset)
+        if cand.weekday() in days:
+            return cand
+    return day + timedelta(days=7)  # unreachable — defensive
+
+
+def _next_due_from(day: date, period: int, unit: str,
+                   days: frozenset[int] | None = None) -> str:
+    """Next due date after a cycle completed on ``day`` (viewer-local).
+
+    When several weekdays are selected they *are* the occurrences: the next
+    due is the next selected weekday strictly after ``day``, not a full
+    period ahead — otherwise a weekly Sun+Tue schedule completed on Sunday
+    would jump to the following Sunday and skip Tuesday entirely. For
+    multi-weekday schedules the weekday set defines the cadence and the
+    period is not applied.
+
+    Single-weekday (or every-day) schedules advance by ``period``. A
+    completion that lands several periods in the past (e.g. a backdated
+    feeding) doesn't re-alert immediately: keep stepping (by ``period``, or
+    to the next selected weekday) until the result is in the future. Each
+    candidate lands on an allowed weekday (``days``).
+    """
     now = datetime.now(timezone.utc)
-    nxt = _add_period(due_day, period, unit)
-    while datetime(nxt.year, nxt.month, nxt.day, tzinfo=timezone.utc) < now:
-        nxt = _add_period(nxt, period, unit)
-    return _fmt(datetime(nxt.year, nxt.month, nxt.day, tzinfo=timezone.utc))
+    multi = bool(days) and len(days) > 1
+    if multi:
+        nxt = _next_selected_day(day, days)
+    else:
+        nxt = _roll_to_allowed_day(_add_period(day, period, unit), days)
+    while datetime(nxt.year, nxt.month, nxt.day, tzinfo=local_tz()).astimezone(
+        timezone.utc
+    ) < now:
+        if multi:
+            nxt = _next_selected_day(nxt, days)
+        else:
+            nxt = _roll_to_allowed_day(_add_period(nxt, period, unit), days)
+    return _due_instant(nxt)
+
+
+def _advance_due(current_due: str, period: int, unit: str,
+                 days: frozenset[int] | None = None) -> str:
+    """Next occurrence after the stored due date (see ``_next_due_from``)."""
+    return _next_due_from(_due_day(current_due), period, unit, days)
 
 
 # ---------- Target + list helpers ----------
@@ -221,7 +380,8 @@ def _resolve_overdue_alert(db: Session, schedule: Schedule) -> None:
 
 
 def _finish_cycle(db: Session, schedule: Schedule, user: User, record: object,
-                  record_id: int | None, record_kind: str | None, message: str) -> RedirectResponse:
+                  record_id: int | None, record_kind: str | None, message: str,
+                  completed_day: str | None = None) -> RedirectResponse:
     """Shared tail of the done routes: run row, advance, resolve alert, commit.
 
     Each completion closes the schedule's *current* due date and advances
@@ -229,16 +389,34 @@ def _finish_cycle(db: Session, schedule: Schedule, user: User, record: object,
     overdue). Completing a not-yet-due schedule is allowed and advances the
     same single step — completions never stack onto future dates, and the
     UNIQUE(schedule_id, due_date) run key makes a double completion impossible.
+
+    ``completed_day`` (viewer-local) is set when the cycle is completed by a
+    record that carries its own actual date — the quick-log feeding route,
+    where the Feeding's ``fed_at`` is "now". The cycle is then re-anchored to
+    that date and the next due is recomputed from it (``_next_due_from``),
+    not from the old stored due date — same rule as
+    ``close_due_feeding_schedules``.
     """
+    due_local = utc_to_local_date(schedule.next_due_at)
     run = ScheduleRun(
         schedule_id=schedule.id,
-        due_date=schedule.next_due_at[:10],
+        due_date=due_local or schedule.next_due_at[:10],
         feeding_id=record_id if record_kind == "feeding" else None,
         event_id=record_id if record_kind == "event" else None,
         created_at=utcnow(),
     )
     db.add(run)
-    schedule.next_due_at = _advance_due(schedule.next_due_at, schedule.period, schedule.unit)
+    if completed_day is not None:
+        schedule.anchor_date = completed_day
+        schedule.next_due_at = _next_due_from(
+            date.fromisoformat(completed_day), schedule.period, schedule.unit,
+            parse_days_of_week(schedule.days_of_week),
+        )
+    else:
+        schedule.next_due_at = _advance_due(
+            schedule.next_due_at, schedule.period, schedule.unit,
+            parse_days_of_week(schedule.days_of_week),
+        )
     _resolve_overdue_alert(db, schedule)
     try:
         db.commit()
@@ -249,28 +427,50 @@ def _finish_cycle(db: Session, schedule: Schedule, user: User, record: object,
         db.rollback()
         return flash_redirect(
             "/schedules",
-            f"Could not record that cycle for {schedule.next_due_at[:10]} — it may "
-            "already be logged.",
+            f"Could not record that cycle for {due_local or schedule.next_due_at[:10]}"
+            " — it may already be logged.",
         )
     return flash_redirect("/schedules", message)
 
 
-def close_due_feeding_schedules(db: Session, reptile_id: int, feeding_id: int) -> int:
-    """Close a reptile's currently-due feeding cycles after a feeding was
-    logged outside the schedules page (the feeding form or the bulk page).
+def close_due_feeding_schedules(db: Session, reptile_id: int, feeding: Feeding) -> int:
+    """Advance a reptile's feeding schedules from the ACTUAL feeding date
+    after a feeding was logged outside the schedules page (the feeding form
+    or the bulk/quick-actions page).
 
-    A logged feeding satisfies every active feeding schedule targeting this
-    reptile whose current due date is today or earlier (viewer-local — the
-    same comparison the due/overdue badges use): each closed cycle gets a
-    ``ScheduleRun`` linked to the feeding, ``next_due_at`` advances one
-    period (rolled past ``now``), and any open ``overdue:schedule:<id>``
-    alert resolves — the same bookkeeping ``_finish_cycle`` does for the
-    done routes. Schedules not yet due keep their countdown: feeding early
-    doesn't push a cycle back.
+    An accepted feeding re-anchors the reptile's feeding cycle to the day
+    it actually happened: each active feeding schedule targeting this
+    reptile gets ``anchor_date`` set to the feeding's local calendar date
+    (``fed_at`` converted to the viewer's timezone), and ``next_due_at``
+    recomputed one full period past that date — not past the old future due
+    date — so a weekly schedule fed on Monday comes due the next Monday,
+    and a multi-weekday schedule advances to the next selected weekday
+    after the feeding date.
+
+    A cycle whose current due date is today or earlier (viewer-local — the
+    same comparison the due/overdue badges use) is also *closed*: it gets a
+    ``ScheduleRun`` linked to the feeding, and any open
+    ``overdue:schedule:<id>`` alert resolves — the same bookkeeping
+    ``_finish_cycle`` does for the done routes. The next due is always
+    recomputed from the actual feeding date, so feeding early simply
+    restarts the cycle from the day the animal really ate (``_next_due_from``
+    steps the result into the future even for backdated feedings).
+
+    Refused feedings never advance anything: the refusal is still logged
+    for the record, but the schedule stays due so the keeper sees the
+    animal is awaiting a retry.
 
     Stages changes only — the caller's transaction commits or rolls back as
-    a unit. Returns the number of schedules closed.
+    a unit. Returns the number of schedules whose due cycle was *closed*
+    (a run row landed on today-or-earlier); every active feeding schedule
+    for the reptile is re-anchored regardless.
     """
+    if feeding.accepted == "refused":
+        return 0
+    fed_local = utc_to_local_date(feeding.fed_at)
+    if not fed_local:
+        return 0
+    fed_day = date.fromisoformat(fed_local)
     today = local_today()
     schedules = db.scalars(
         select(Schedule).where(
@@ -280,34 +480,37 @@ def close_due_feeding_schedules(db: Session, reptile_id: int, feeding_id: int) -
             Schedule.is_active.is_(True),
         )
     ).all()
-    closed = 0
+    advanced = 0
     for schedule in schedules:
         due_local = utc_to_local_date(schedule.next_due_at)
-        if not due_local or due_local > today:
-            continue  # not due yet — the countdown stands
-        due_date = schedule.next_due_at[:10]
-        # UNIQUE(schedule_id, due_date): a run for this due date may already
-        # exist (e.g. a re-anchored schedule pointing back at a past date) —
-        # advance the cycle without duplicating the run row.
-        already_run = db.scalar(
-            select(ScheduleRun.id).where(
-                ScheduleRun.schedule_id == schedule.id,
-                ScheduleRun.due_date == due_date,
-            )
-        )
-        if already_run is None:
-            db.add(
-                ScheduleRun(
-                    schedule_id=schedule.id,
-                    due_date=due_date,
-                    feeding_id=feeding_id,
-                    created_at=utcnow(),
+        is_due = bool(due_local) and due_local <= today
+        if is_due:
+            advanced += 1
+            # UNIQUE(schedule_id, due_date): a run for this due date may
+            # already exist (e.g. a re-anchored schedule pointing back at a
+            # past date) — close the cycle without duplicating the run row.
+            already_run = db.scalar(
+                select(ScheduleRun.id).where(
+                    ScheduleRun.schedule_id == schedule.id,
+                    ScheduleRun.due_date == due_local,
                 )
             )
-        schedule.next_due_at = _advance_due(schedule.next_due_at, schedule.period, schedule.unit)
+            if already_run is None:
+                db.add(
+                    ScheduleRun(
+                        schedule_id=schedule.id,
+                        due_date=due_local,
+                        feeding_id=feeding.id,
+                        created_at=utcnow(),
+                    )
+                )
+        schedule.anchor_date = fed_local
+        schedule.next_due_at = _next_due_from(
+            fed_day, schedule.period, schedule.unit,
+            parse_days_of_week(schedule.days_of_week),
+        )
         _resolve_overdue_alert(db, schedule)
-        closed += 1
-    return closed
+    return advanced
 
 
 def _share_context(db: Session, user: User, schedule: Schedule) -> dict:
@@ -366,6 +569,8 @@ def schedule_list(
     for s in schedules:
         due_local = utc_to_local_date(s.next_due_at)
         s.overdue = bool(due_local) and due_local < today
+        # Display-only label for the weekday selection (None = every day).
+        s.days_label = format_days_of_week(s.days_of_week)
     visible_reptile_ids = {s.target_id for s in schedules if s.target_type == "reptile"}
     visible_enclosure_ids = {s.target_id for s in schedules if s.target_type == "enclosure"}
     reptiles = {
@@ -527,7 +732,7 @@ def schedule_new(
             "reptiles": reptiles,
             "enclosures": enclosures,
             "sizes": _size_options(db, user, all_keepers),
-            "today": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "today": local_today(),
             "error": None,
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
@@ -563,6 +768,16 @@ def schedule_edit_form(
         return flash_redirect("/schedules", "Schedule not found.")
     reptiles, enclosures = _target_options(db, user, all_keepers)
     sizes = _size_options(db, user, all_keepers)
+    # Has this schedule ever completed a cycle? A never-run schedule's date
+    # field should default to its next due date ("first due" mode); a
+    # schedule with run history defaults to "last done" mode anchored at
+    # the stored anchor_date, so saving without touching the date doesn't
+    # silently re-anchor the cycle.
+    has_runs = db.scalar(
+        select(ScheduleRun.id)
+        .where(ScheduleRun.schedule_id == schedule.id)
+        .limit(1)
+    ) is not None
     # Keep the current selection visible even when it's outside the option
     # lists (e.g. an inactive reptile, or a feeder the user can't edit) so
     # saving doesn't silently drop it.
@@ -588,11 +803,13 @@ def schedule_edit_form(
             "reptiles": reptiles,
             "enclosures": enclosures,
             "sizes": sizes,
-            "today": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "today": local_today(),
             "error": None,
             "can_all_keepers": user.role == "admin",
             "all_keepers": all_keepers,
             "schedule": schedule,
+            "has_runs": has_runs,
+            "due_date": utc_to_local_date(schedule.next_due_at),
             "form_title": f"Edit schedule — {schedule.name}",
             "form_action": f"/schedules/{schedule.id}/edit",
             "submit_label": "Save changes",
@@ -610,8 +827,10 @@ def schedule_create(
     period: str = Form("1"),
     unit: str = Form("day"),
     anchor_date: str = Form(""),
+    date_mode: str = Form("first_due"),
     name: str = Form(""),
     feeder_size_id: str = Form(""),
+    days_of_week: list[str] = Form([]),
     is_active: str = Form("on"),
 ):
     if target_type not in ("reptile", "enclosure"):
@@ -620,6 +839,8 @@ def schedule_create(
         kind = "feeding"
     if unit not in UNITS:
         unit = "day"
+    if date_mode not in ("first_due", "last_done"):
+        date_mode = "first_due"
     try:
         period_int = int(period)
     except ValueError:
@@ -629,7 +850,7 @@ def schedule_create(
     try:
         date.fromisoformat(anchor_date.strip())
     except ValueError:
-        return flash_redirect("/schedules/new", "Pick an anchor date.")
+        return flash_redirect("/schedules/new", "Pick a date.")
     target_id_int = int(target_id) if target_id.strip() else None
     if target_id_int is None:
         return flash_redirect("/schedules/new", "Choose a target.")
@@ -655,6 +876,10 @@ def schedule_create(
 
     label = KIND_LABELS[kind].lower()
     name_str = name.strip() or f"Every {period_int} {unit if unit == 'day' else unit + 's'} — {label}"
+    days = parse_days_of_week(days_of_week)
+    anchor_str, due_at = _resolve_form_due(
+        anchor_date.strip(), date_mode, period_int, unit, days
+    )
     schedule = Schedule(
         target_type=target_type,
         target_id=target_id_int,
@@ -662,9 +887,10 @@ def schedule_create(
         kind=kind,
         period=period_int,
         unit=unit,
-        anchor_date=anchor_date.strip(),
-        next_due_at=_initial_due(anchor_date.strip(), period_int, unit),
+        anchor_date=anchor_str,
+        next_due_at=due_at,
         feeder_size_id=size.id if size else None,
+        days_of_week=",".join(str(d) for d in sorted(days)) if days else None,
         is_active=is_active.strip() in ("on", "1", "true", "yes"),
         created_at=utcnow(),
     )
@@ -675,7 +901,9 @@ def schedule_create(
         db.rollback()
         return flash_redirect("/schedules/new", "Could not create the schedule — check the details.")
     return flash_redirect(
-        "/schedules", f"Schedule created: {schedule.name} (next due {schedule.next_due_at[:10]})."
+        "/schedules",
+        f"Schedule created: {schedule.name} "
+        f"(next due {utc_to_local_date(schedule.next_due_at)}).",
     )
 
 
@@ -690,11 +918,13 @@ def schedule_edit(
     period: str = Form("1"),
     unit: str = Form("day"),
     anchor_date: str = Form(""),
+    date_mode: str = Form("first_due"),
     name: str = Form(""),
     feeder_size_id: str = Form(""),
+    days_of_week: list[str] = Form([]),
     is_active: str = Form("on"),
 ):
-    """Update a schedule's settings. Changing the anchor, period, or unit
+    """Update a schedule's settings. Changing the anchor, period, unit, or
     re-anchors ``next_due_at`` to anchor + period — past work stays recorded
     in the run history, and the overdue alert re-raises on the next check if
     the new due date has already passed. Gated to the linked target's owner
@@ -710,6 +940,8 @@ def schedule_edit(
         kind = "feeding"
     if unit not in UNITS:
         unit = "day"
+    if date_mode not in ("first_due", "last_done"):
+        date_mode = "first_due"
     try:
         period_int = int(period)
     except ValueError:
@@ -719,7 +951,7 @@ def schedule_edit(
     try:
         date.fromisoformat(anchor_date.strip())
     except ValueError:
-        return flash_redirect(f"/schedules/{schedule_id}/edit", "Pick an anchor date.")
+        return flash_redirect(f"/schedules/{schedule_id}/edit", "Pick a date.")
     target_id_int = int(target_id) if target_id.strip() else None
     if target_id_int is None:
         return flash_redirect(f"/schedules/{schedule_id}/edit", "Choose a target.")
@@ -741,14 +973,19 @@ def schedule_edit(
         if size is None:
             return flash_redirect(f"/schedules/{schedule_id}/edit", "Feeder size not found.")
 
+    days = parse_days_of_week(days_of_week)
+    anchor_str, due_at = _resolve_form_due(
+        anchor_date.strip(), date_mode, period_int, unit, days
+    )
     schedule.target_type = target_type
     schedule.target_id = target_id_int
     schedule.kind = kind
     schedule.period = period_int
     schedule.unit = unit
-    schedule.anchor_date = anchor_date.strip()
-    schedule.next_due_at = _initial_due(anchor_date.strip(), period_int, unit)
+    schedule.anchor_date = anchor_str
+    schedule.next_due_at = due_at
     schedule.feeder_size_id = size.id if size else None
+    schedule.days_of_week = ",".join(str(d) for d in sorted(days)) if days else None
     schedule.is_active = is_active.strip() in ("on", "1", "true", "yes")
     name_str = name.strip()
     if name_str:
@@ -993,6 +1230,16 @@ def schedule_done_feeding(
                 user_id=user.id,
             )
         )
+    # A refusal is logged for the record but does NOT satisfy the cycle:
+    # the schedule stays due so the keeper sees the animal awaits a retry.
+    if accepted == "refused":
+        db.commit()
+        return flash_redirect(
+            "/schedules",
+            f"Refusal logged for {reptile.name} — {schedule.name} stays due for a retry.",
+        )
+    # Completion re-anchors the cycle to the actual feeding date (today),
+    # not the old due date — same rule as close_due_feeding_schedules.
     return _finish_cycle(
         db,
         schedule,
@@ -1001,6 +1248,7 @@ def schedule_done_feeding(
         feeding.id,
         "feeding",
         f"Feeding logged for {reptile.name} ({accepted}).",
+        completed_day=local_today(),
     )
 
 

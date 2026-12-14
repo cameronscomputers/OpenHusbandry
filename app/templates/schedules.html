@@ -40,6 +40,7 @@
             {% else %}
             <a href="/enclosures/{{ s.target_id }}" class="font-medium text-scale-700 hover:text-scale-900">{{ enclosure_names.get(s.target_id, 'Unknown enclosure') }}</a>
             {% endif %}
+            {% if s.days_label %} · <span class="font-medium text-stone-600">{{ s.days_label }}</span>{% endif %}
           </p>
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
             {% if s.is_active %}
@@ -109,7 +110,7 @@
       {% if can_manage or user.role != 'viewer' %}
       <div class="mt-auto pt-3">
         <div class="flex items-center justify-between border-t border-stone-100 pt-2">
-          <span class="text-xs text-stone-400">Anchor {{ s.anchor_date }}</span>
+          <span class="text-xs text-stone-400">Cycle starts {{ s.anchor_date }}</span>
           <div class="flex items-center gap-3 leading-none">
             {% if ctx.get('shares') or can_manage %}
             <button type="button" @click="shareOpen = !shareOpen"

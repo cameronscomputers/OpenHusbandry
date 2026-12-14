@@ -191,11 +191,20 @@ def _prefill_form(
         "prefill": None,
         "error": error,
         "now_input": local_now_input(),
+        "default_size_id": None,
+        "default_qty": None,
     }
     if reptile_id is not None:
         prefill = _last_feeding(db, reptile_id)
         if prefill is not None:
             context["prefill"] = prefill
+        # Fall back to the profile's default feeder when the last feeding
+        # didn't record one (the template only uses these when no prefill
+        # size/count exists).
+        reptile = db.get(Reptile, reptile_id)
+        if reptile is not None and reptile.default_feeder_size_id is not None:
+            context["default_size_id"] = reptile.default_feeder_size_id
+            context["default_qty"] = reptile.default_feeder_qty
     return _render(request, "feeding_form.html", context)
 
 
@@ -253,6 +262,7 @@ def feeding_create(
     deduct_stock: str = Form(""),
     notes: str = Form(""),
     fed_at: str = Form(""),
+    save_default: bool = Form(False),
 ):
     reptile_id = int(reptile_id) if reptile_id.strip() else None
     if reptile_id is None:
@@ -295,6 +305,13 @@ def feeding_create(
             or size.is_archived
         ):
             return flash_redirect("/feedings/new", "Feeder size not found.")
+
+    # "Use as default" checkbox: keep the profile's default feeder in sync
+    # with what was just logged (size + count) so the next form prefill
+    # matches reality.
+    if save_default and size is not None:
+        reptile.default_feeder_size_id = size.id
+        reptile.default_feeder_qty = count_int
 
     # Explicit value always wins; field absent → default for this combination
     # (deduct for anything accepted and for frozen-thawed refusals — the prey
@@ -355,11 +372,11 @@ def feeding_create(
         low_stock_alert = _low_stock_alert(db, stock, size)
         _resolve_low_stock_alert(db, stock, size)
 
-    # A logged feeding satisfies this reptile's currently-due feeding
-    # schedules (run history + advance + alert resolution, same bookkeeping
-    # as the done routes) — staged in the same transaction, so everything
-    # above/below commits or rolls back as one unit.
-    close_due_feeding_schedules(db, reptile.id, feeding.id)
+    # An accepted feeding re-anchors this reptile's feeding schedules to the
+    # actual feeding date (closing any due cycle, run history + alert
+    # resolution; refusals never advance) — staged in the same transaction,
+    # so everything above/below commits or rolls back as one unit.
+    close_due_feeding_schedules(db, reptile.id, feeding)
 
     try:
         db.commit()

@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="OpenHusbandry">
   <meta name="theme-color" content="#059669">
-  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ asset_v() }}">
   <style>[x-cloak] { display: none !important; }</style>
   {# data-cfasync="false": keep Cloudflare Rocket Loader from rewriting these —
      it breaks Alpine.js initialization, which kills all interactive elements. #}
@@ -39,6 +39,71 @@
           .catch(function (err) { console.warn('SW registration failed:', err); });
       });
     }
+
+    // Filter/scroll preservation across POST redirects. Most list pages take
+    // their filters via GET query params, but action forms POST and the
+    // server redirects back to the bare path — dropping both the filters
+    // and the scroll position. Remember the URL + scroll right before a
+    // same-page POST; when we land back on that path without its query,
+    // reload with the saved params (and restore the scroll on the reload).
+    (function () {
+      var KEY = 'oh.postReturn';
+      var MAX_AGE = 60000; // ignore stale entries from an earlier visit
+
+      document.addEventListener('submit', function (event) {
+        var form = event.target;
+        var method = (form.method || 'get').toLowerCase();
+        if (method !== 'post') return;
+        var action = (form.getAttribute('action') || location.pathname).split('?')[0];
+        // Only capture forms that post back into this page's flow — forms
+        // with an explicit different action (login, logout, transfers from
+        // another page) navigate somewhere else entirely.
+        if (action !== location.pathname) return;
+        try {
+          sessionStorage.setItem(KEY, JSON.stringify({
+            url: location.href,
+            y: window.scrollY,
+            at: Date.now()
+          }));
+        } catch (err) { /* storage unavailable — nothing to preserve */ }
+      }, true);
+
+      window.addEventListener('pageshow', function (event) {
+        var raw;
+        try { raw = sessionStorage.getItem(KEY); } catch (err) { return; }
+        if (!raw) return;
+        var state;
+        try { state = JSON.parse(raw); } catch (err) { return; }
+        // Consume the entry on the first landing, whether or not we use it.
+        try { sessionStorage.removeItem(KEY); } catch (err) { /* ignore */ }
+
+        if (event.persisted) {
+          // Back/forward cache restore — just put the scroll back.
+          window.scrollTo(0, state.y);
+          return;
+        }
+        if (Date.now() - state.at > MAX_AGE) return;
+
+        var saved;
+        try { saved = new URL(state.url, location.origin); } catch (err) { return; }
+        if (saved.origin !== location.origin) return;
+        if (saved.pathname !== location.pathname) return; // different page — leave it
+        if (!saved.search) return;                        // no filters were set
+        if (saved.search !== location.search) {
+          // The server dropped the query (bare redirect) — reload with the
+          // saved params, re-arming the entry so the scroll survives too.
+          try {
+            sessionStorage.setItem(KEY, JSON.stringify({
+              url: saved.href, y: state.y, at: Date.now()
+            }));
+          } catch (err) { /* ignore */ }
+          location.replace(saved.href);
+          return;
+        }
+        // Params survived — just restore the scroll position.
+        window.scrollTo(0, state.y);
+      });
+    })();
   </script>
 </head>
 <body class="min-h-full">

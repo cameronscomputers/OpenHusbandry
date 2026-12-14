@@ -42,6 +42,9 @@
           <label for="acquired_date" class="label">Acquired date</label>
           <input type="date" id="acquired_date" name="acquired_date" class="input" value="{{ reptile.acquired_date | date_input if reptile else '' }}">
         </div>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label for="enclosure_id" class="label">Enclosure</label>
           <select id="enclosure_id" name="enclosure_id" class="input">
@@ -50,11 +53,6 @@
             <option value="{{ enclosure.id }}" {% if reptile and reptile.enclosure_id == enclosure.id %}selected{% endif %}>{{ enclosure.name }}</option>
             {% endfor %}
           </select>
-        </div>
-        <div>
-          <label for="location" class="label">Location</label>
-          <input type="text" id="location" name="location" class="input" value="{{ reptile.location or '' if reptile else '' }}" placeholder="e.g. Vivarium room" autocomplete="off">
-          <p class="mt-1 text-xs text-stone-500">Leave empty to use the enclosure's location.</p>
         </div>
         <div>
           <label for="status" class="label">Status</label>
@@ -67,20 +65,51 @@
       </div>
 
       <div>
-        <label for="photo" class="label">Photo</label>
-        <input type="file" id="photo" name="photo" accept="image/*" class="block w-full text-sm text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-scale-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-scale-700 hover:file:bg-scale-100">
-        <p class="mt-1 text-xs text-stone-500">JPEG, PNG, or similar — up to 10 MB. Larger images are downscaled.{% if reptile %} Leave empty to keep the current photo.{% endif %}</p>
+        <label for="location" class="label">Location</label>
+        <input type="text" id="location" name="location" class="input" value="{{ reptile.location or '' if reptile else '' }}" placeholder="e.g. Vivarium room" autocomplete="off">
+        <p class="mt-1 text-xs text-stone-500">Leave empty to use the enclosure's location.</p>
       </div>
 
-      {% if reptile and reptile.photo_path %}
-      <div class="flex items-center gap-3">
-        <img src="/photos/{{ reptile.photo_path }}" alt="Current photo of {{ reptile.name }}" class="h-16 w-16 rounded-lg object-cover">
-        <label class="flex items-center gap-2 text-sm text-stone-600">
-          <input type="checkbox" name="remove_photo" value="true" class="h-4 w-4 rounded border-stone-300 text-scale-600">
-          Remove current photo
-        </label>
+      <div class="rounded-xl border border-stone-200 bg-stone-50/60 p-3.5">
+        <div class="flex items-start gap-3">
+          {% if reptile and reptile.photo_path %}
+          <img src="/photos/{{ reptile.photo_path }}" alt="Current photo of {{ reptile.name }}" class="h-16 w-16 shrink-0 rounded-lg object-cover">
+          {% endif %}
+          <div class="min-w-0 flex-1">
+            <label for="photo" class="label">Photo</label>
+            <input type="file" id="photo" name="photo" accept="image/*" class="block w-full text-sm text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-emerald-700 hover:file:bg-emerald-100">
+            <p class="mt-1 text-xs text-stone-500">JPEG, PNG, or similar — up to 10 MB. Larger images are downscaled.{% if reptile %} Leave empty to keep the current photo.{% endif %}</p>
+            {% if reptile and reptile.photo_path %}
+            <label class="mt-1.5 flex items-center gap-2 text-sm text-stone-600">
+              <input type="checkbox" name="remove_photo" value="true" class="h-4 w-4 rounded border-stone-300 text-scale-600">
+              Remove current photo
+            </label>
+            {% endif %}
+          </div>
+        </div>
       </div>
-      {% endif %}
+
+      <div>
+        <span class="label">Default feeder</span>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label for="default_feeder_size_id" class="mb-1 block text-xs text-stone-500">Feeder / diet item</label>
+            <select id="default_feeder_size_id" name="default_feeder_size_id" class="input">
+              <option value="">No default</option>
+              {% for sid, label in sizes %}
+              <option value="{{ sid }}" {% if reptile and reptile.default_feeder_size_id == sid %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label for="default_feeder_qty" class="mb-1 block text-xs text-stone-500">Default quantity</label>
+            <input type="number" id="default_feeder_qty" name="default_feeder_qty" class="input" min="1" step="1"
+                   value="{{ reptile.default_feeder_qty if reptile and reptile.default_feeder_qty else '' }}"
+                   placeholder="e.g. 1">
+          </div>
+        </div>
+        <p class="mt-1 text-xs text-stone-500">Pre-fills the feeding form for this reptile — it never logs anything by itself.</p>
+      </div>
 
       <div>
         <label for="notes" class="label">Notes</label>

@@ -10,7 +10,7 @@
     <li class="flex items-center justify-between gap-2 py-2">
       <span class="text-sm text-stone-900">{{ share.shared_with.display_name if share.shared_with else 'Unknown user' }}</span>
       <span class="flex items-center gap-3">
-        <span class="badge bg-stone-100 text-stone-600">{{ share.permission }}</span>
+        <span class="badge bg-stone-100 text-stone-600">{{ share.permission|title }}</span>
         {% if can_manage_shares %}
         <form method="post" action="{{ unshare_action }}">
           <input type="hidden" name="user_id" value="{{ share.shared_with_user_id }}">

@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}Review quick action · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<div class="mx-auto w-full max-w-3xl space-y-6">
+  <div>
+    <p class="text-xs uppercase tracking-wide text-stone-400">Quick actions</p>
+    <h1 class="text-xl font-semibold text-stone-900">Review before logging</h1>
+  </div>
+
+  <div class="card p-5">
+    <dl class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+      <div class="sm:col-span-2">
+        <dt class="text-xs uppercase tracking-wide text-stone-400">Tasks</dt>
+        <dd class="font-medium text-stone-900">
+          {% for t in tasks %}{{ task_labels[t] }}{{ ", " if not loop.last }}{% endfor %}
+        </dd>
+      </div>
+      {% if occurred_at %}
+      <div>
+        <dt class="text-xs uppercase tracking-wide text-stone-400">Event date</dt>
+        <dd class="text-stone-700">{{ occurred_at }}</dd>
+      </div>
+      {% endif %}
+      {% if notes %}
+      <div class="sm:col-span-2">
+        <dt class="text-xs uppercase tracking-wide text-stone-400">Notes</dt>
+        <dd class="text-stone-700">{{ notes }}</dd>
+      </div>
+      {% endif %}
+    </dl>
+  </div>
+
+  <form method="post" action="/bulk" class="space-y-6"
+        onsubmit="return window.bulkSubmitGuard ? window.bulkSubmitGuard(event) : true;">
+    {# Carry everything back to /bulk: tasks, selected reptiles, dates, notes. #}
+    {% for t in tasks %}
+    <input type="hidden" name="tasks" value="{{ t }}">
+    {% endfor %}
+    {% for reptile in reptiles %}
+    <input type="hidden" name="reptile_ids" value="{{ reptile.id }}">
+    {% endfor %}
+    <input type="hidden" name="occurred_at" value="{{ occurred_at }}">
+    <input type="hidden" name="notes" value="{{ notes }}">
+
+    {% if feeding_rows %}
+    <script>
+      window.bulkStock = {{ stock_map | tojson }};
+      // Submit guard: while any feeding row is still on the "Choose feeder…"
+      // placeholder the form can't be applied — server enforces the same rule.
+      window.bulkGuard = function () {
+        const btn = document.getElementById("bulk-apply");
+        if (!btn) return;
+        const missing = Array.from(
+          document.querySelectorAll('select[name^="feed_size_"]')
+        ).some((s) => !s.value);
+        btn.disabled = missing;
+        btn.classList.toggle("opacity-50", missing);
+        btn.classList.toggle("cursor-not-allowed", missing);
+        btn.title = missing
+          ? "Choose a feeder for every reptile first."
+          : "";
+      };
+      window.bulkSubmitGuard = function (e) {
+        const missing = Array.from(
+          document.querySelectorAll('select[name^="feed_size_"]')
+        ).some((s) => !s.value);
+        if (missing) {
+          if (e) e.preventDefault();
+          alert("Choose a feeder for every reptile before applying.");
+          return false;
+        }
+        return true;
+      };
+      document.addEventListener("DOMContentLoaded", window.bulkGuard);
+    </script>
+    <div class="card p-5">
+      <p class="text-sm font-medium text-stone-700">Feeding plan</p>
+      <p class="mb-3 text-xs text-stone-400">
+        Prefilled with each reptile's last feeding, or its profile default. Adjust per
+        reptile — "Set as default" saves the choice to the reptile's profile, and
+        "Don't deduct stock" logs the feeding without touching on-hand quantities.
+      </p>
+      <ul class="divide-y divide-stone-100">
+        {% for row in feeding_rows %}
+        {% set rid = row.reptile.id %}
+        <li class="flex flex-wrap items-center gap-2 py-2.5"
+            x-data="{
+              size: '{{ row.size_id if row.size_id is not none else '' }}',
+              qty: {{ row.count or 1 }},
+              stock: {{ row.stock_qty }},
+              // A feeder resolved at zero on-hand starts with skip ticked;
+              // picking a different feeder re-evaluates from its stock.
+              skip: {{ 'true' if row.size_id is not none and row.stock_qty == 0 else 'false' }},
+              refresh() {
+                if (this.size === '') { this.stock = 0; this.skip = false; }
+                else {
+                  this.stock = window.bulkStock[this.size] ?? 0;
+                  this.skip = this.stock === 0;
+                }
+                window.bulkGuard();
+              }
+            }">
+          <span class="w-28 shrink-0 text-sm font-medium text-stone-900">{{ row.name }}</span>
+          <select name="feed_size_{{ rid }}" x-model="size" @change="refresh()" class="input max-w-56" aria-label="Feeder size for {{ row.name }}">
+            {# Always-present placeholder. Selecting it (or leaving it on an
+               unresolved row) disables skip-deduct and blocks Apply — both
+               client-side and on the server. #}
+            <option value="" {% if row.size_id is none %}selected{% endif %}>Choose feeder…</option>
+            {% if row.extra_option and row.extra_option[0] not in (sizes | map(attribute=0)) %}
+            <option value="{{ row.extra_option[0] }}" {% if row.size_id == row.extra_option[0] %}selected{% endif %}>{{ row.extra_option[1] }}</option>
+            {% endif %}
+            {% for sid, slabel in sizes %}
+            <option value="{{ sid }}" {% if row.size_id == sid %}selected{% endif %}>{{ slabel }}</option>
+            {% endfor %}
+          </select>
+          <input type="number" name="feed_count_{{ rid }}" x-model="qty" class="input w-20" min="1" step="1"
+                 value="{{ row.count or 1 }}" aria-label="Quantity for {{ row.name }}">
+          <span class="text-xs text-stone-400" x-text="stock + ' in stock'"></span>
+          <span class="badge bg-amber-50 text-amber-700 ring-1 ring-amber-200"
+                x-show="size && !skip && stock < (parseInt(qty) || 1)">Not enough stock — will be skipped</span>
+          <label class="ml-auto flex items-center gap-1.5 text-xs text-stone-600">
+            <input type="checkbox" name="skip_deduct_{{ rid }}" value="on" x-model="skip"
+                   :disabled="!size"
+                   class="h-3.5 w-3.5 rounded border-stone-300 text-scale-600 disabled:opacity-40">
+            Don't deduct stock
+          </label>
+          <label class="flex items-center gap-1.5 text-xs text-stone-600">
+            <input type="checkbox" name="set_default_{{ rid }}" value="on"
+                   class="h-3.5 w-3.5 rounded border-stone-300 text-scale-600">
+            Set as default
+          </label>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <div class="card p-5">
+      <p class="mb-3 text-sm font-medium text-stone-700">
+        {{ reptiles | length }} reptile(s) will be updated
+      </p>
+      {% if feeding_rows %}
+      <p class="text-xs text-stone-400">Feedings with no feeder resolved or not enough stock are skipped and listed again in the result message.</p>
+      {% else %}
+      <ul class="divide-y divide-stone-100">
+        {% for reptile in reptiles %}
+        <li class="flex items-center gap-3 py-2">
+          <span class="text-sm font-medium text-stone-900">{{ reptile.name }}</span>
+          <span class="text-xs text-stone-500">{{ reptile.species }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+
+    <div class="flex items-center justify-end gap-3">
+      <a href="/bulk" class="btn-secondary">Back</a>
+      <button type="submit" id="bulk-apply" class="btn-primary">Apply now</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

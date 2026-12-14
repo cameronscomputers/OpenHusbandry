@@ -119,6 +119,12 @@ class Reptile(Base):
     status_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     status_date: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Default feeder prefilled on the feeding form (and bulk quick-log):
+    # which feeder size to offer, and how many. NULL = no default.
+    default_feeder_size_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="SET NULL"), nullable=True
+    )
+    default_feeder_qty: Mapped[int | None] = mapped_column(INTEGER, nullable=True)
     # NOTE: schema.sql intentionally uses %F (date only) here — preserved verbatim.
     created_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_DATE_NOW, insert_default=UTC_DATE_NOW
@@ -144,6 +150,11 @@ class Reptile(Base):
     )
     events: Mapped[list["Event"]] = relationship(
         back_populates="reptile", cascade="all, delete-orphan"
+    )
+    # Convenience for displaying the prefilled feeder on the detail page;
+    # ownership/visibility of the feeder itself is unaffected.
+    default_feeder_size: Mapped["FeederSize | None"] = relationship(
+        foreign_keys=[default_feeder_size_id]
     )
 
 
@@ -402,6 +413,10 @@ class Schedule(Base):
     feeder_size_id: Mapped[int | None] = mapped_column(
         INTEGER, ForeignKey("feeder_sizes.id", ondelete="SET NULL"), nullable=True
     )
+    # Comma-separated ISO weekday numbers (0=Mon..6=Sun) the cycle may land
+    # on; NULL/empty means every day. Due dates roll forward to the next
+    # allowed weekday instead of falling on a weekend.
+    days_of_week: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
     created_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW

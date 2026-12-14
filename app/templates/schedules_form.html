@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ form_title }} · {{ settings.app_name }}{% endblock %}
 {% block content %}
+{% set sel_days = schedule.days_of_week.split(',') | map('int') | list if schedule and schedule.days_of_week else [] %}
 <div class="mx-auto w-full max-w-md space-y-6">
   <h1 class="text-xl font-semibold text-stone-900">{{ form_title }}</h1>
 
@@ -11,76 +12,250 @@
     </div>
     {% endif %}
     <form method="post" action="{{ form_action }}" class="mt-3 space-y-4"
-          x-data="{ targetType: '{{ schedule.target_type if schedule else 'reptile' }}' }">
-      <div>
-        <label for="target-type" class="label">Target type</label>
-        <select id="target-type" x-model="targetType" class="input">
-          <option value="reptile">Reptile</option>
-          <option value="enclosure">Enclosure</option>
-        </select>
-        <input type="hidden" name="target_type" x-model="targetType">
+          x-data="{
+            targetType: '{{ schedule.target_type if schedule else 'reptile' }}',
+            kind: '{{ schedule.kind if schedule else 'feeding' }}',
+            period: {{ schedule.period if schedule else 1 }},
+            unit: '{{ schedule.unit if schedule else 'day' }}',
+            date: '{% if schedule %}{{ due_date if not has_runs else schedule.anchor_date }}{% else %}{{ today }}{% endif %}',
+            // 'first_due': the date below IS the next due date — the backend
+            // rolls it to the next selected weekday and back-derives the
+            // cycle anchor, so no client-side anchor math is needed.
+            // 'last_done': the date below is when the task was last completed
+            // (submitted as the anchor, so the first due lands one cycle later).
+            // Editing a never-run schedule defaults to 'first_due' with the
+            // current due date; a schedule with run history defaults to
+            // 'last_done' anchored at its stored anchor, so saving without
+            // touching the date can't silently re-anchor the cycle.
+            dateMode: '{% if schedule %}{{ 'first_due' if not has_runs else 'last_done' }}{% else %}first_due{% endif %}',
+            days: [{{ sel_days | join(', ') }}],
+            dayNames: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+
+            // Checkbox @change handler: keep `days` strictly numeric so the
+            // pill class bindings and roll logic can compare apples to apples.
+            toggleDay(value) {
+              const i = this.days.indexOf(value);
+              if (i >= 0) this.days.splice(i, 1);
+              else this.days.push(value);
+            },
+            every() {
+              const n = parseInt(this.period, 10);
+              return Number.isFinite(n) && n > 0 ? n : 1;
+            },
+            // Mirror of the backend's _add_period: months clamp to month end.
+            // Operates on `base` (a YYYY-MM-DD string) when given, else this.date.
+            shift(days, months, base) {
+              const d = new Date((base || this.date) + 'T00:00:00');
+              if (Number.isNaN(d.getTime())) return null;
+              if (days) d.setUTCDate(d.getUTCDate() + days);
+              if (months) {
+                const day = d.getUTCDate();
+                d.setUTCDate(1);
+                d.setUTCMonth(d.getUTCMonth() + months);
+                const dim = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+                d.setUTCDate(Math.min(day, dim));
+              }
+              return d;
+            },
+            // First due exactly as the backend computes it from the chosen
+            // date + mode: 'first_due' → the chosen date itself, rolled
+            // forward to the next selected weekday; 'last_done' → one period
+            // past the chosen date (also rolled). Running the chosen date
+            // through the same period-add the backend does keeps month-end
+            // clamping identical.
+            firstDue() {
+              const n = this.every();
+              let d = null;
+              if (this.dateMode === 'first_due') {
+                // The chosen date IS the first due — no period added. The
+                // backend rolls it to the next selected weekday itself.
+                d = this.shift(0, 0);
+              } else if (this.unit === 'day') d = this.shift(n, 0);
+              else if (this.unit === 'week') d = this.shift(n * 7, 0);
+              else d = this.shift(0, n);
+              if (!d) return null;
+              if (this.unit === 'week' && this.days.length) {
+                let offset = 0;
+                while (!this.days.includes((d.getUTCDay() + 6) % 7)) {
+                  d = this.shift(1, 0, this.fmt(d));
+                  offset += 1;
+                  if (offset > 7) break;
+                }
+              }
+              return d;
+            },
+            // The chosen date, submitted as-is under both modes: in
+            // 'last_done' it IS the anchor; in 'first_due' the backend
+            // treats it as the due date and back-derives the anchor.
+            anchorToSubmit() {
+              return this.date;
+            },
+            fmt(d) {
+              if (!d) return '';
+              const p = (v) => String(v).padStart(2, '0');
+              return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
+            },
+            usDate(d) {
+              if (!d) return '';
+              const p = (v) => String(v).padStart(2, '0');
+              return p(d.getUTCMonth() + 1) + '/' + p(d.getUTCDate()) + '/' + d.getUTCFullYear();
+            },
+            repeatPhrase() {
+              const n = this.every();
+              if (this.unit === 'week') return n === 1 ? 'Repeats weekly' : `Repeats every ${n} weeks`;
+              if (this.unit === 'month') return n === 1 ? 'Repeats monthly' : `Repeats every ${n} months`;
+              return n === 1 ? 'Repeats daily' : `Repeats every ${n} days`;
+            },
+            daysPhrase() {
+              if (this.unit !== 'week' || !this.days.length) return '';
+              const names = [...this.days]
+                .sort((a, b) => a - b)
+                .map((d) => this.dayNames[d]);
+              if (names.length === 1) return names[0];
+              return names.slice(0, -1).join(', ') + ' & ' + names[names.length - 1];
+            },
+            // The pill always previews when the task will first be due,
+            // whichever mode the date input is in — the same resolution the
+            // backend applies to the submitted date + mode.
+            summary() {
+              let s = this.repeatPhrase();
+              const dp = this.daysPhrase();
+              if (dp) s += ' on ' + dp;
+              s += ' · First due: ';
+              const fd = this.firstDue();
+              s += fd ? this.usDate(fd) : '—';
+              return s;
+            },
+            overdue() {
+              const fd = this.firstDue();
+              if (!fd) return false;
+              const now = new Date();
+              const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+              return fd.getTime() < today;
+            }
+          }">
+      {# The chosen date + what it means — the backend resolves the mode:
+         'first_due' rolls it to the next selected weekday (and back-derives
+         the cycle anchor); 'last_done' treats it as the anchor. #}
+      <input type="hidden" name="anchor_date" :value="anchorToSubmit">
+      <input type="hidden" name="date_mode" :value="dateMode">
+
+      {# Target type + target entity, side by side on wider screens #}
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label for="target-type" class="label">Target type</label>
+          <select id="target-type" x-model="targetType" class="input">
+            <option value="reptile">Reptile</option>
+            <option value="enclosure">Enclosure</option>
+          </select>
+          <input type="hidden" name="target_type" x-model="targetType">
+        </div>
+
+        <template x-if="targetType === 'reptile'">
+          <div>
+            <label for="target-reptile" class="label">Reptile</label>
+            <select id="target-reptile" name="target_id" class="input" required>
+              <option value="" {% if not schedule %}disabled selected{% endif %}>Choose a reptile…</option>
+              {% for id, name in reptiles %}
+              <option value="{{ id }}" {% if schedule and schedule.target_type == 'reptile' and schedule.target_id == id %}selected{% endif %}>{{ name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </template>
+        <template x-if="targetType === 'enclosure'">
+          <div>
+            <label for="target-enclosure" class="label">Enclosure</label>
+            <select id="target-enclosure" name="target_id" class="input" required>
+              <option value="" {% if not schedule %}disabled selected{% endif %}>Choose an enclosure…</option>
+              {% for id, name in enclosures %}
+              <option value="{{ id }}" {% if schedule and schedule.target_type == 'enclosure' and schedule.target_id == id %}selected{% endif %}>{{ name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </template>
       </div>
 
-      <template x-if="targetType === 'reptile'">
+      {# Type of care beside the repeat controls on desktop #}
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
-          <label for="target-reptile" class="label">Reptile</label>
-          <select id="target-reptile" name="target_id" class="input" required>
-            <option value="" {% if not schedule %}disabled selected{% endif %}>Choose a reptile…</option>
-            {% for id, name in reptiles %}
-            <option value="{{ id }}" {% if schedule and schedule.target_type == 'reptile' and schedule.target_id == id %}selected{% endif %}>{{ name }}</option>
+          <label for="kind" class="label">Type of care</label>
+          <select id="kind" name="kind" x-model="kind" class="input">
+            {% for value, label in kinds %}
+            <option value="{{ value }}" {% if schedule %}{% if value == schedule.kind %}selected{% endif %}{% else %}{% if value == 'feeding' %}selected{% endif %}{% endif %}>{{ label }}</option>
             {% endfor %}
           </select>
         </div>
-      </template>
-      <template x-if="targetType === 'enclosure'">
-        <div>
-          <label for="target-enclosure" class="label">Enclosure</label>
-          <select id="target-enclosure" name="target_id" class="input" required>
-            <option value="" {% if not schedule %}disabled selected{% endif %}>Choose an enclosure…</option>
-            {% for id, name in enclosures %}
-            <option value="{{ id }}" {% if schedule and schedule.target_type == 'enclosure' and schedule.target_id == id %}selected{% endif %}>{{ name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-      </template>
 
-      <div>
-        <label for="kind" class="label">Type of care</label>
-        <select id="kind" name="kind" class="input">
-          {% for value, label in kinds %}
-          <option value="{{ value }}" {% if schedule %}{% if value == schedule.kind %}selected{% endif %}{% else %}{% if value == 'feeding' %}selected{% endif %}{% endif %}>{{ label }}</option>
+        <div>
+          <span class="label">Repeats</span>
+          <div class="flex gap-3">
+            <div class="flex-1">
+              <label for="period" class="sr-only">Every</label>
+              <input type="number" id="period" name="period" x-model="period" class="input"
+                     value="{{ schedule.period if schedule else 1 }}" min="1" step="1" required>
+            </div>
+            <div class="flex-1">
+              <label for="unit" class="sr-only">Unit</label>
+              <select id="unit" name="unit" x-model="unit" class="input">
+                {% for u in units %}
+                <option value="{{ u }}" {% if schedule %}{% if u == schedule.unit %}selected{% endif %}{% else %}{% if u == 'day' %}selected{% endif %}{% endif %}>{{ u | capitalize }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {# Weekday selector — only meaningful for weekly schedules #}
+      <div x-show="unit === 'week'" x-cloak>
+        <span class="label">Days of week <span class="font-normal text-stone-400">(optional)</span></span>
+        <div class="grid grid-cols-7 gap-1.5" role="group" aria-label="Days of week">
+          {% for value, abbr in [(0, 'Mon'), (1, 'Tue'), (2, 'Wed'), (3, 'Thu'), (4, 'Fri'), (5, 'Sat'), (6, 'Sun')] %}
+          {# The checkbox is visually hidden with inline styles so the pills
+             degrade gracefully if the stylesheet is stale/missing; the
+             selected state is expressed as a full class string so no
+             individual utility can leave the label unreadable. #}
+          <label class="flex cursor-pointer items-center justify-center rounded-lg border px-1 py-1.5 text-sm font-medium transition"
+                 :class="days.includes({{ value }})
+                   ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                   : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'">
+            <input type="checkbox" name="days_of_week" value="{{ value }}"
+                   :checked="days.includes({{ value }})" @change="toggleDay({{ value }})"
+                   aria-label="{{ abbr }}"
+                   style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">
+            {{ abbr }}
+          </label>
           {% endfor %}
-        </select>
+        </div>
+        <p class="mt-1 text-xs text-stone-400">Due dates roll forward to the next selected day, so a task never lands on an unselected weekday. With several days selected, each one is an occurrence — completing one advances to the next selected day (the interval above is ignored). With no days selected, the due date stays on the same weekday every cycle.</p>
       </div>
 
-      <div class="flex gap-3">
-        <div class="flex-1">
-          <label for="period" class="label">Every</label>
-          <input type="number" id="period" name="period" class="input"
-                 value="{{ schedule.period if schedule else 1 }}" min="1" step="1" required>
-        </div>
-        <div class="flex-1">
-          <label for="unit" class="label">Unit</label>
-          <select id="unit" name="unit" class="input">
-            {% for u in units %}
-            <option value="{{ u }}" {% if schedule %}{% if u == schedule.unit %}selected{% endif %}{% else %}{% if u == 'day' %}selected{% endif %}{% endif %}>{{ u | capitalize }}</option>
-            {% endfor %}
-          </select>
-        </div>
-      </div>
-
+      {# First-due / last-done choice + date #}
       <div>
-        <label for="anchor-date" class="label">Anchor date</label>
-        <input type="date" id="anchor-date" name="anchor_date" class="input"
-               value="{{ schedule.anchor_date if schedule else today }}" required>
-        <p class="mt-1 text-xs text-stone-400">The first due date lands one period after this — e.g. pick the day the reptile arrived or the task was last done. If that's in the past, the schedule starts as overdue.</p>
+        <span class="label">Date</span>
+        <div class="mb-2 inline-flex rounded-lg bg-stone-100 p-0.5 text-sm" role="group" aria-label="Date meaning">
+          <button type="button" @click="dateMode = 'first_due'"
+                  :class="dateMode === 'first_due' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'"
+                  class="rounded-md px-3 py-1 font-medium transition">First due on</button>
+          <button type="button" @click="dateMode = 'last_done'"
+                  :class="dateMode === 'last_done' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-700'"
+                  class="rounded-md px-3 py-1 font-medium transition">Last completed on</button>
+        </div>
+        <label for="schedule-date" class="sr-only">Date</label>
+        <input type="date" id="schedule-date" x-model="date" class="input" required>
+        <p class="mt-1 text-xs text-stone-400" x-show="dateMode === 'first_due'">The first due date lands on this date — or rolls forward to the next selected weekday above when weekly days are chosen.</p>
+        <p class="mt-1 text-xs text-stone-400" x-show="dateMode === 'last_done'" x-cloak>The first due date lands one period after this — e.g. pick the day the task was last done. If that's in the past, the schedule starts as overdue.</p>
+        <p class="mt-2 inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-600 ring-1 ring-inset ring-stone-200">
+          <span x-text="summary"></span>
+          <span x-show="overdue" x-cloak class="text-amber-600">· overdue</span>
+        </p>
       </div>
 
       <div>
         <label for="name" class="label">Name <span class="font-normal text-stone-400">(optional)</span></label>
         <input type="text" id="name" name="name" class="input"
                value="{{ schedule.name if schedule else '' }}"
-               placeholder="e.g. Every 2 days — feeding" autocomplete="off">
+               :placeholder="summary" autocomplete="off">
       </div>
 
       <div>

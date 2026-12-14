@@ -2,8 +2,8 @@
 {% block title %}Log feeding · {{ settings.app_name }}{% endblock %}
 {% block content %}
 {% set sel_reptile = reptile_id or (prefill.reptile.id if prefill and prefill.reptile else None) %}
-{% set sel_size = prefill.feeder_size.id if prefill and prefill.feeder_size else None %}
-{% set sel_count = prefill.count if prefill else 1 %}
+{% set sel_size = prefill.feeder_size.id if prefill and prefill.feeder_size else (default_size_id or None) %}
+{% set sel_count = prefill.count if prefill else (default_qty or 1) %}
 {% set sel_accepted = prefill.accepted if prefill else 'accepted' %}
 {% set sel_type = prefill.feed_type if prefill else 'frozen_thawed' %}
 {% set sel_assisted = prefill.assisted if prefill else False %}
@@ -45,6 +45,12 @@
         <option value="{{ sid }}" {% if sid == sel_size %}selected{% endif %}>{{ slabel }}</option>
         {% endfor %}
       </select>
+      <label class="mt-2 flex items-center gap-2 text-sm text-stone-700">
+        <input type="checkbox" name="save_default" value="on"
+               {% if default_size_id and default_size_id != sel_size %}checked{% endif %}>
+        Use this as the default feeder for the selected reptile
+      </label>
+      <p class="mt-1 text-xs text-stone-400">Prefilled from the profile's default when there's no recent feeding to copy. Checking this updates the profile default to what you log.</p>
     </div>
 
     <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">

@@ -45,6 +45,8 @@ CREATE TABLE reptiles (
     photo_path    TEXT,                          -- /data/photos/<uuid>.jpg
     status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','deceased')),
     notes         TEXT,
+    default_feeder_size_id INTEGER REFERENCES feeder_sizes(id) ON DELETE SET NULL,
+    default_feeder_qty INTEGER,                  -- default prey count on the feeding form
     created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%F','now'))
 );
 CREATE INDEX idx_reptiles_enclosure ON reptiles(enclosure_id) WHERE status='active';
@@ -153,6 +155,7 @@ CREATE TABLE schedules (
     anchor_date   TEXT NOT NULL,                 -- first due date; subsequent = anchor + n*period
     next_due_at   TEXT NOT NULL,                 -- maintained by scheduler
     feeder_size_id INTEGER REFERENCES feeder_sizes(id) ON DELETE SET NULL, -- default prey for feeding schedules
+    days_of_week  TEXT,                          -- "0,1,2,3,4" (0=Mon..6=Sun); NULL = every day
     is_active     INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );

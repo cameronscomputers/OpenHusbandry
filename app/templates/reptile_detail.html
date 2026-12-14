@@ -97,7 +97,14 @@
       <template x-if="tab === 'feedings'">
         <div class="space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-sm font-semibold text-stone-900">Feeding history</h2>
+            <div>
+              <h2 class="text-sm font-semibold text-stone-900">Feeding history</h2>
+              {% if reptile.default_feeder_size %}
+              <p class="mt-0.5 text-xs text-stone-500">
+                Default feeder: {{ reptile.default_feeder_qty if reptile.default_feeder_qty else 1 }}× {{ reptile.default_feeder_size.item.name }} — {{ reptile.default_feeder_size.name }}
+              </p>
+              {% endif %}
+            </div>
             {% if user.role != 'viewer' %}
             <div class="flex gap-2">
               <a href="/feedings/new?reptile_id={{ reptile.id }}" class="btn-secondary">Log feeding</a>

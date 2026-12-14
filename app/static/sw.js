@@ -6,14 +6,15 @@
  * runtime only cache successful same-origin GETs so the app still opens
  * (with stale data) when the network drops.
  *
- * The CACHE name below carries a __APP_VERSION__ placeholder that the
- * /sw.js route substitutes with APP_VERSION at serve time, so every
- * release ships a fresh cache name and the activate handler evicts the
- * previous one automatically.
+ * The CACHE name below carries __APP_VERSION__ and __ASSET_V__ placeholders
+ * that the /sw.js route substitutes at serve time. __ASSET_V__ is derived
+ * from the compiled stylesheet's mtime, so any CSS rebuild rotates the cache
+ * name and the activate handler evicts the previous one automatically —
+ * stale precached assets can never outlive a deploy.
  */
 'use strict';
 
-const CACHE = 'openhusbandry-__APP_VERSION__';
+const CACHE = 'openhusbandry-__APP_VERSION__-__ASSET_V__';
 const SHELL = [
   '/',
   '/static/css/app.css',

@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Bump on every release; displayed in the footer and Settings → System/About,
 # and compared against GitHub releases by the update checker.
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.3.0"
 
 
 class Settings(BaseSettings):

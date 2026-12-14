@@ -43,8 +43,9 @@ from ..models import (
     utcnow,
 )
 from ..scoping import can_edit, can_view, visible_ids
+from ..timeutil import utc_to_local_date
 from .feeders import _apply_adjustment, _get_size_or_none
-from .schedules import _advance_due
+from .schedules import _advance_due, parse_days_of_week
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -262,13 +263,16 @@ def snooze_alert(
         db.commit()
         return flash_redirect("/alerts", "Alert resolved.")
     # Push the due date one period out — same math as "mark done" without
-    # logging a record.
-    schedule.next_due_at = _advance_due(schedule.next_due_at, schedule.period, schedule.unit)
+    # logging a record (weekday restrictions included).
+    schedule.next_due_at = _advance_due(
+        schedule.next_due_at, schedule.period, schedule.unit,
+        parse_days_of_week(schedule.days_of_week),
+    )
     if alert.resolved_at is None:
         alert.resolved_at = utcnow()
     db.commit()
     return flash_redirect(
-        "/alerts", f"Snoozed: next due {schedule.next_due_at[:10]}."
+        "/alerts", f"Snoozed: next due {utc_to_local_date(schedule.next_due_at)}."
     )
 
 

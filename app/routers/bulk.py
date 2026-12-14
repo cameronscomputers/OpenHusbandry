@@ -1,18 +1,20 @@
-"""Bulk care tasks (M5.5): apply one task to many reptiles in a single submission.
+"""Bulk care tasks (M5.5): apply one or more tasks to many reptiles.
 
 Kepters often do the same thing to every reptile at once — a water change, a
 cleaning, a supplement round, or a feeding round. This page lets a keeper or
 admin tick several reptiles (optionally filtered by enclosure or species) and
-apply the task once:
+one or more tasks, review the plan, and apply it in one go:
 
-- Water change / Cleaning / Supplement → one ``events`` row per reptile
-  (date-only ``occurred_at``, like the per-reptile event form; supplement
-  maps to ``medication``, same as the schedules supplement kind).
-- Feeding → one ``feedings`` row per reptile, reusing each reptile's last
-  feeder size/count by default, with stock deducted in the same transaction
-  (same helpers as the single feeding form). Reptiles that can't be fed
-  (no feeder on record, or out of stock) are skipped and listed in the
-  result message rather than aborting the whole batch.
+- Water change / Cleaning / Supplement → one ``events`` row per reptile per
+  task (date-only ``occurred_at``, like the per-reptile event form;
+  supplement maps to ``medication``, same as the schedules supplement kind).
+- Feeding → one ``feedings`` row per reptile, with the plan resolved on the
+  review page (last feeder size/count, falling back to the profile default)
+  and editable per reptile there — including an "update default" checkbox
+  that writes the chosen size/count back to the reptile's profile. Stock is
+  deducted in the same transaction (same helpers as the single feeding form).
+  Reptiles that can't be fed (no feeder resolved, or out of stock) are
+  skipped and listed in the result message rather than aborting the batch.
 """
 from datetime import timezone
 
@@ -41,10 +43,7 @@ from ..models import (
 )
 from ..timeutil import (
     is_future_date,
-    is_future_local,
-    local_now_input,
     local_today,
-    parse_local_datetime,
 )
 from .feedings import (
     _last_feeding,
@@ -52,6 +51,7 @@ from .feedings import (
     _resolve_low_stock_alert,
     _size_options,
 )
+from .feeders import _size_label
 from .schedules import close_due_feeding_schedules
 
 from ..jinja import templates  # shared env — see app/jinja.py
@@ -67,6 +67,9 @@ EVENT_TASKS = [
 ]
 TASK_LABELS = {value: label for value, label, _ in EVENT_TASKS}
 TASK_LABELS["feeding"] = "Feeding"
+# Stable order for iterating the selected tasks (feeding first, then the
+# event tasks in the order they appear on the form).
+TASK_ORDER = ["feeding"] + [value for value, _, _ in EVENT_TASKS]
 
 
 def _render(request: Request, template: str, context: dict):
@@ -89,6 +92,25 @@ def _active_reptiles(
         if reptile_scope is not None:
             query = query.where(reptile_scope)
     return db.scalars(query).all()
+
+
+def _parse_tasks(raw) -> list[str]:
+    """The selected tasks, validated and in display order, duplicates dropped."""
+    chosen = {str(t).strip() for t in raw if str(t).strip() in TASK_LABELS}
+    return [t for t in TASK_ORDER if t in chosen]
+
+
+def _parse_form_tasks(form) -> list[str]:
+    """Tasks from a form submission: ``tasks`` repeats (checkbox group) or a
+    single ``task`` field (older submits / hidden input on the review page).
+
+    ``form`` is a Starlette ``FormData`` (awaited in the route) — it has
+    ``getlist``/``get`` like a multi-dict.
+    """
+    raw = form.getlist("tasks")
+    if raw:
+        return _parse_tasks(raw)
+    return _parse_tasks([form.get("task", "")])
 
 
 @router.get("/bulk")
@@ -133,31 +155,90 @@ def bulk_page(
         "species": species,
         "locations": locations,
         "event_tasks": EVENT_TASKS,
-        "sizes": _size_options(db, user, all_keepers),
         "can_all_keepers": user.role == "admin",
         "all_keepers": all_keepers,
         "today": local_today(),
-        "now_input": local_now_input(),
     }
     return _render(request, "bulk.html", context)
 
 
-@router.post("/bulk")
-def bulk_apply(
+@router.post("/bulk/review")
+def bulk_review(
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
+    all_keepers: bool = Depends(get_all_keepers),
     reptile_ids: list[str] = Form([]),
+    tasks: list[str] = Form([]),
     task: str = Form(""),
     occurred_at: str = Form(""),
-    fed_at: str = Form(""),
     notes: str = Form(""),
-    feeder_size_id: str = Form(""),
-    count: str = Form("1"),
 ):
-    if task not in TASK_LABELS:
-        return flash_redirect("/bulk", "Pick a task.")
+    """Step 2: confirm (and fine-tune) the plan before applying.
 
-    # Which reptiles were ticked (every checkbox submits under `reptile_ids`).
+    For feedings this resolves each reptile's plan — its last feeder size
+    and count, falling back to the profile default — and renders editable
+    inputs so the keeper can change size/qty per row or tick "update
+    default". Every value is carried back to ``/bulk`` on confirm.
+    """
+    tasks = _parse_tasks(tasks or [task])
+    if not tasks:
+        return flash_redirect("/bulk", "Pick at least one task.")
+    reptiles = _active_selection(db, _selected_ids(reptile_ids))
+    if not reptiles:
+        return flash_redirect("/bulk", "Select at least one reptile.")
+
+    occurred_at = occurred_at.strip()
+    if "feeding" not in tasks:
+        if not occurred_at:
+            return flash_redirect("/bulk", "Pick a date.")
+        if is_future_date(occurred_at):
+            return flash_redirect("/bulk", "Date can't be in the future.")
+
+    feeding_rows = None
+    sizes = None
+    stock_map = None
+    if "feeding" in tasks:
+        sizes = _size_options(db, user, all_keepers)
+        feeding_rows = _feeding_plan_rows(db, reptiles)
+        # Live stock per size for the review page's JS: every selectable
+        # size plus any resolved size that isn't selectable (archived /
+        # shared read), so changing a row's feeder updates its stock hint.
+        wanted = {sid for sid, _ in sizes}
+        for row in feeding_rows:
+            if row["size_id"] is not None:
+                wanted.add(row["size_id"])
+            if row["extra_option"]:
+                wanted.add(row["extra_option"][0])
+        stock_map = (
+            {
+                s.feeder_size_id: s.quantity
+                for s in db.scalars(
+                    select(FeederStock).where(FeederStock.feeder_size_id.in_(wanted))
+                ).all()
+            }
+            if wanted
+            else {}
+        )
+
+    context = {
+        "user": user,
+        "settings": get_settings(),
+        "tasks": tasks,
+        "task_labels": TASK_LABELS,
+        "reptiles": reptiles,
+        "occurred_at": occurred_at,
+        "notes": notes.strip(),
+        "feeding_rows": feeding_rows,
+        "sizes": sizes or [],
+        "stock_map": stock_map or {},
+        "all_keepers": all_keepers,
+    }
+    return _render(request, "bulk_review.html", context)
+
+
+def _selected_ids(reptile_ids: list[str]) -> list[int]:
+    """Parse the repeated ``reptile_ids`` form values into ints, dropping junk."""
     selected_ids: list[int] = []
     for chunk in reptile_ids:
         chunk = chunk.strip()
@@ -167,20 +248,95 @@ def bulk_apply(
             selected_ids.append(int(chunk))
         except ValueError:
             continue
-    reptiles = [
+    return selected_ids
+
+
+def _active_selection(db: Session, selected_ids: list[int]) -> list[Reptile]:
+    """The selected reptiles that still exist and are active."""
+    return [
         r
         for rid in selected_ids
         if (r := db.get(Reptile, rid)) is not None and r.status == "active"
     ]
+
+
+def _feeding_plan_rows(db: Session, reptiles: list[Reptile]) -> list[dict]:
+    """Resolve the review-page plan for a feeding batch: per reptile, its
+    last feeder size/count or the profile default.
+
+    Each row carries the resolved ``size_id``/``count`` (editable on the
+    review page) plus a stock check. ``extra_option`` covers a resolved size
+    that's not among the user's selectable sizes (archived or shared read)
+    so the select can still show and keep it.
+    """
+    rows = []
+    for reptile in reptiles:
+        row = {"reptile": reptile, "name": reptile.name, "size_id": None,
+               "count": None, "stock_qty": 0, "skip": None, "extra_option": None}
+        last = _last_feeding(db, reptile.id)
+        size = last.feeder_size if last is not None and last.feeder_size_id is not None else None
+        if size is None and reptile.default_feeder_size_id is not None:
+            size = db.get(FeederSize, reptile.default_feeder_size_id)
+        if size is not None:
+            row["size_id"] = size.id
+            row["extra_option"] = (size.id, _size_label(size))
+            if last is not None:
+                row["count"] = last.count
+            else:
+                row["count"] = reptile.default_feeder_qty or 1
+            stock = size.stock
+            row["stock_qty"] = stock.quantity if stock is not None else 0
+        rows.append(row)
+    return rows
+
+
+@router.post("/bulk")
+async def bulk_apply(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    reptile_ids: list[str] = Form([]),
+):
+    # Async route so the dynamic per-reptile keys (``feed_size_<id>`` …) can
+    # be read from the raw form; the static fields come via Form() above.
+    form = await request.form()
+    tasks = _parse_form_tasks(form)
+    if not tasks:
+        return flash_redirect("/bulk", "Pick at least one task.")
+
+    reptiles = _active_selection(db, _selected_ids(reptile_ids))
     if not reptiles:
         return flash_redirect("/bulk", "Select at least one reptile.")
 
-    notes = notes.strip() or None
-    label = TASK_LABELS[task]
+    if "feeding" in tasks:
+        # Hard requirement, matching the review page's disabled Apply button:
+        # every reptile must have a feeder chosen. (The placeholder itself is
+        # a disabled option, so this also catches hand-crafted posts.)
+        per_reptile = _per_reptile_form(form)
+        unnamed = [
+            r.name for r in reptiles if not per_reptile.get(r.id, ("",))[0]
+        ]
+        if unnamed:
+            return flash_redirect(
+                "/bulk",
+                "Choose a feeder for every reptile before applying: "
+                + ", ".join(unnamed) + ".",
+            )
 
-    if task != "feeding":
-        return _apply_event_task(db, user, reptiles, task, occurred_at, notes, label)
-    return _apply_feeding(db, user, reptiles, fed_at, notes, feeder_size_id, count)
+    notes = form.get("notes", "").strip() or None
+    occurred_at = form.get("occurred_at", "").strip()
+    messages = []
+    if "feeding" in tasks:
+        message = _apply_feeding(
+            db, user, reptiles, notes, form
+        )
+        messages.append(message)
+    for task in tasks:
+        if task == "feeding":
+            continue
+        message = _apply_event_task(db, user, reptiles, task, occurred_at, notes)
+        messages.append(message)
+    return flash_redirect("/bulk", " ".join(messages))
 
 
 def _apply_event_task(
@@ -190,15 +346,14 @@ def _apply_event_task(
     task: str,
     occurred_at: str,
     notes: str | None,
-    label: str,
-) -> RedirectResponse:
+) -> str:
     """Water change / cleaning / supplement → one events row per reptile."""
-    _, _, stored_type = next(t for t in EVENT_TASKS if t[0] == task)
+    _, label, stored_type = next(t for t in EVENT_TASKS if t[0] == task)
     occurred_at = occurred_at.strip()
     if not occurred_at:
-        return flash_redirect("/bulk", "Pick a date.")
+        return "Pick a date."
     if is_future_date(occurred_at):
-        return flash_redirect("/bulk", "Date can't be in the future.")
+        return "Date can't be in the future."
 
     for reptile in reptiles:
         db.add(
@@ -211,99 +366,139 @@ def _apply_event_task(
             )
         )
     db.commit()
-    return flash_redirect(
-        "/bulk", f"{label} logged for {len(reptiles)} reptile(s) on {occurred_at}."
-    )
+    return f"{label} logged for {len(reptiles)} reptile(s) on {occurred_at}."
+
+
+def _per_reptile_form(form) -> dict[int, tuple[str, str, bool, bool]]:
+    """Per-reptile feeding inputs from the review page:
+    ``feed_size_<id>``, ``feed_count_<id>``, ``set_default_<id>``,
+    ``skip_deduct_<id>``.
+
+    Named per reptile (rather than aligned parallel lists) so the review
+    page can't desync the rows. ``form`` is a Starlette ``FormData``.
+    Returns ``{reptile_id: (size, count, set_default, skip_deduct)}`` with
+    raw strings; the two booleans are True when the checkbox was ticked.
+    ``skip_deduct`` logs the feeding without touching feeder stock.
+    """
+    out: dict[int, tuple[str, str, bool, bool]] = {}
+    # Starlette's FormData.multi_items() yields one (key, value) pair per
+    # field with a plain-string value — not a list of values per key.
+    for key, value in form.multi_items():
+        if key.startswith("feed_size_"):
+            rid = key[len("feed_size_"):]
+            if rid.isdigit():
+                # Tuples are immutable — rebuild with the new size.
+                size, count, flag, skip = out.get(int(rid), ("", "1", False, False))
+                out[int(rid)] = (value.strip(), count, flag, skip)
+        elif key.startswith("feed_count_"):
+            rid = key[len("feed_count_"):]
+            if rid.isdigit():
+                size, count, flag, skip = out.get(int(rid), ("", "1", False, False))
+                out[int(rid)] = (size, value.strip(), flag, skip)
+        elif key.startswith("set_default_"):
+            rid = key[len("set_default_"):]
+            if rid.isdigit():
+                size, count, _, skip = out.get(int(rid), ("", "1", False, False))
+                out[int(rid)] = (size, count, True, skip)
+        elif key.startswith("skip_deduct_"):
+            rid = key[len("skip_deduct_"):]
+            if rid.isdigit():
+                size, count, flag, _ = out.get(int(rid), ("", "1", False, False))
+                out[int(rid)] = (size, count, flag, True)
+    return out
 
 
 def _apply_feeding(
     db: Session,
     user: User,
     reptiles: list[Reptile],
-    fed_at: str,
     notes: str | None,
-    feeder_size_id: str,
-    count: str,
-) -> RedirectResponse:
-    """Feeding → one feedings row per reptile, deducting stock as we go."""
-    # Optional when the feeding happened; defaults to now. Stored as a UTC
-    # timestamp like every other record (same rules as the feeding form).
+    form,
+) -> str:
+    """Feeding → one feedings row per reptile, deducting stock as we go.
+
+    Size/count come from the review page's per-reptile inputs (which the
+    review page prefilled from last feeding / profile default). A ticked
+    ``set_default`` also writes the size/count to the reptile's profile; a
+    ticked ``skip_deduct`` logs the feeding without touching stock.
+    """
+    # Feedings are logged at the current time (the bulk page has no
+    # backdating); stored as a UTC timestamp like every other record.
     fed_at_utc = utcnow()
-    if fed_at.strip():
-        parsed = parse_local_datetime(fed_at)
-        if parsed is None:
-            return flash_redirect("/bulk", "Feeding date/time is not in a valid format.")
-        if is_future_local(parsed):
-            return flash_redirect("/bulk", "Feeding date/time can't be in the future.")
-        fed_at_utc = parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    explicit_size: FeederSize | None = None
-    explicit_size_id = int(feeder_size_id) if feeder_size_id.strip() else None
-    if explicit_size_id is not None:
-        explicit_size = db.get(FeederSize, explicit_size_id)
-        if explicit_size is None:
-            return flash_redirect("/bulk", "Feeder size not found.")
-    try:
-        explicit_count = int(count)
-    except ValueError:
-        return flash_redirect("/bulk", "Count must be a whole number.")
-    if explicit_count <= 0:
-        return flash_redirect("/bulk", "Count must be at least 1.")
-
+    per_reptile = _per_reptile_form(form)
     fed: list[str] = []
     skipped: list[str] = []
     newly_raised: list[Alert] = []
     for reptile in reptiles:
-        if explicit_size is not None:
-            size, n, feed_type = explicit_size, explicit_count, None
-        else:
-            # Default: this reptile's last feeder item/size (and count).
-            last = _last_feeding(db, reptile.id)
-            size = last.feeder_size if last is not None and last.feeder_size_id is not None else None
-            if size is None:
-                skipped.append(f"{reptile.name} (no feeder size on record — feed from its page)")
-                continue
-            n = last.count if last is not None else 1
-            feed_type = last.feed_type if last is not None else None
-
-        stock = size.stock
-        if stock is None:
-            stock = FeederStock(feeder_size_id=size.id)
-            db.add(stock)
-        if stock.quantity < n:
-            skipped.append(f"{reptile.name} (only {stock.quantity} of {size.item.name} — {size.name} left)")
+        size_raw, count_raw, set_default, skip_deduct = per_reptile.get(
+            reptile.id, ("", "1", False, False)
+        )
+        if not size_raw:
+            skipped.append(f"{reptile.name} (no feeder size selected — feed from its page)")
             continue
+        try:
+            size = db.get(FeederSize, int(size_raw))
+        except ValueError:
+            size = None
+        if size is None:
+            skipped.append(f"{reptile.name} (feeder size not found)")
+            continue
+        try:
+            n = int(count_raw) if count_raw else 1
+        except ValueError:
+            skipped.append(f"{reptile.name} (count must be a whole number)")
+            continue
+        if n <= 0:
+            skipped.append(f"{reptile.name} (count must be at least 1)")
+            continue
+
+        stock = None
+        if not skip_deduct:
+            stock = size.stock
+            if stock is None:
+                stock = FeederStock(feeder_size_id=size.id)
+                db.add(stock)
+            if stock.quantity < n:
+                skipped.append(f"{reptile.name} (only {stock.quantity} of {size.item.name} — {size.name} left)")
+                continue
 
         feeding = Feeding(
             reptile_id=reptile.id,
             feeder_size_id=size.id,
             count=n,
             accepted="accepted",
-            feed_type=feed_type,
+            feed_type=None,
             notes=notes or "Feeding (applied from the quick actions page).",
             user_id=user.id,
             fed_at=fed_at_utc,
         )
         db.add(feeding)
         db.flush()  # get feeding.id for the ledger link, still uncommitted
-        stock.quantity -= n
-        stock.updated_at = fed_at_utc
-        db.add(
-            StockMovement(
-                feeder_size_id=size.id,
-                delta=-n,
-                reason="feeding",
-                feeding_id=feeding.id,
-                user_id=user.id,
+        if stock is not None:
+            stock.quantity -= n
+            stock.updated_at = fed_at_utc
+            db.add(
+                StockMovement(
+                    feeder_size_id=size.id,
+                    delta=-n,
+                    reason="feeding",
+                    feeding_id=feeding.id,
+                    user_id=user.id,
+                )
             )
-        )
-        new_alert = _low_stock_alert(db, stock, size)
-        if new_alert is not None:
-            newly_raised.append(new_alert)
-        _resolve_low_stock_alert(db, stock, size)
-        # This feeding satisfies the reptile's currently-due feeding
-        # schedules — staged with the rest of the batch, committed below.
-        close_due_feeding_schedules(db, reptile.id, feeding.id)
+        if set_default:
+            reptile.default_feeder_size_id = size.id
+            reptile.default_feeder_qty = n
+        if stock is not None:
+            new_alert = _low_stock_alert(db, stock, size)
+            if new_alert is not None:
+                newly_raised.append(new_alert)
+            _resolve_low_stock_alert(db, stock, size)
+        # This feeding re-anchors the reptile's feeding schedules to the
+        # actual feeding date — staged with the rest of the batch, committed
+        # below.
+        close_due_feeding_schedules(db, reptile.id, feeding)
         fed.append(reptile.name)
 
     db.commit()
@@ -317,4 +512,4 @@ def _apply_feeding(
     message = f"Feeding logged for {len(fed)} of {len(reptiles)} reptile(s)."
     if skipped:
         message += " Skipped: " + "; ".join(skipped) + "."
-    return flash_redirect("/bulk", message)
+    return message

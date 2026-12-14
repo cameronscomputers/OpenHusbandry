@@ -31,7 +31,7 @@ from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped
 from ..timeutil import local_today
 
 from ..jinja import templates  # shared env — see app/jinja.py
-from .schedules import purge_schedules_for
+from .schedules import _size_options, purge_schedules_for
 
 router = APIRouter()
 
@@ -39,6 +39,30 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_DIMENSION = 1600  # downscale anything larger, long edge
 
 SEXES = ["male", "female", "unknown"]
+
+
+def _parse_default_feeder(
+    db: Session, user: User, size_raw: str, qty_raw: str
+) -> tuple[int | None, int | None] | str:
+    """Validate the default-feeder form fields.
+
+    Returns ``(size_id, qty)`` — either may be None — or an error message
+    when the size isn't one the user may pick (same list the form offers) or
+    the quantity isn't a positive whole number.
+    """
+    size_raw = (size_raw or "").strip()
+    qty_raw = (qty_raw or "").strip()
+    size_id = int(size_raw) if size_raw.isdigit() else None
+    if size_id is not None and size_id not in {sid for sid, _ in _size_options(db, user)}:
+        return "Default feeder size not found."
+    if not qty_raw:
+        return (size_id, None)
+    if not qty_raw.isdigit():
+        return "Default quantity must be a whole number."
+    qty = int(qty_raw)
+    if qty <= 0:
+        return "Default quantity must be at least 1."
+    return (size_id, qty)
 
 
 def _login_redirect() -> RedirectResponse:
@@ -274,6 +298,7 @@ def reptile_new(
             "settings": get_settings(),
             "reptile": None,
             "enclosures": enclosures,
+            "sizes": _size_options(db, user),
             "error": None,
         },
     )
@@ -293,6 +318,8 @@ def reptile_create(
     location: str = Form(""),
     status: str = Form("active"),
     notes: str = Form(""),
+    default_feeder_size_id: str = Form(""),
+    default_feeder_qty: str = Form(""),
     photo: UploadFile | None = File(None),
 ):
     if user is None:
@@ -308,6 +335,11 @@ def reptile_create(
     if status not in ("active", "sold", "deceased"):
         status = "active"
     enc_id = int(enclosure_id) if enclosure_id.isdigit() else None
+    default_size, default_qty = _parse_default_feeder(
+        db, user, default_feeder_size_id, default_feeder_qty
+    )
+    if isinstance(default_size, str):
+        return flash_redirect("/reptiles/new", default_size)
     try:
         photo_path = _save_photo(photo) if photo is not None else None
     except ValueError as exc:
@@ -325,6 +357,8 @@ def reptile_create(
         photo_path=photo_path,
         status=status,
         notes=notes.strip() or None,
+        default_feeder_size_id=default_size,
+        default_feeder_qty=default_qty,
     )
     db.add(reptile)
     try:
@@ -422,6 +456,7 @@ def reptile_edit(
             "settings": get_settings(),
             "reptile": reptile,
             "enclosures": enclosures,
+            "sizes": _size_options(db, user),
             "error": None,
             "can_edit_reptile": can_edit(db, user, reptile),
             **_share_context(db, user, reptile),
@@ -444,6 +479,8 @@ def reptile_update(
     location: str = Form(""),
     status: str = Form("active"),
     notes: str = Form(""),
+    default_feeder_size_id: str = Form(""),
+    default_feeder_qty: str = Form(""),
     photo: UploadFile | None = File(None),
     remove_photo: bool = Form(False),
 ):
@@ -464,6 +501,11 @@ def reptile_update(
         sex = "unknown"
     if status not in ("active", "sold", "deceased"):
         status = "active"
+    default_size, default_qty = _parse_default_feeder(
+        db, user, default_feeder_size_id, default_feeder_qty
+    )
+    if isinstance(default_size, str):
+        return flash_redirect(f"/reptiles/{reptile_id}/edit", default_size)
     if status != reptile.status:
         # Lifecycle transitions keep housing and status metadata consistent:
         # leaving "active" unhouses the reptile and records when it happened.
@@ -507,6 +549,8 @@ def reptile_update(
     reptile.location = location.strip() or None
     reptile.status = status
     reptile.notes = notes.strip() or None
+    reptile.default_feeder_size_id = default_size
+    reptile.default_feeder_qty = default_qty
     try:
         db.commit()
     except IntegrityError:
