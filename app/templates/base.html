@@ -10,6 +10,23 @@
    so a stray cookie on a non-admin account is inert. #}
 {% set can_all_keepers = user and user.role == 'admin' %}
 {% set all_keepers = can_all_keepers and request.cookies.get('all_keepers') == '1' %}
+{# Theme icon for the resolved preference, shared by the header toggle and
+   the mobile menu entry so the three SVG variants live in exactly one place. #}
+{% macro theme_icon(cls) %}
+{% if theme == 'light' %}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="{{ cls }}" aria-hidden="true">
+  <path d="M10 2a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 2zM10 15a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 15zM10 7a3 3 0 100 6 3 3 0 000-6zM15.657 5.404a.75.75 0 10-1.06-1.06l-1.061 1.06a.75.75 0 001.06 1.06l1.06-1.06zM6.464 14.596a.75.75 0 10-1.06-1.06l-1.061 1.06a.75.75 0 001.06 1.06l1.06-1.06zM18 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 0118 10zM5 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 015 10zM14.596 15.657a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.06 1.06l1.06 1.06zM5.404 6.464a.75.75 0 001.06 1.06l1.06-1.06a.75.75 0 10-1.06-1.06l-1.06 1.06z"/>
+</svg>
+{% elif theme == 'dark' %}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="{{ cls }}" aria-hidden="true">
+  <path fill-rule="evenodd" d="M7.455 2.004a.75.75 0 01.26.77 7 7 0 009.958 7.967.75.75 0 011.067.853A8.5 8.5 0 116.647 1.921a.75.75 0 01.808.083z" clip-rule="evenodd"/>
+</svg>
+{% else %}
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="{{ cls }}" aria-hidden="true">
+  <path d="M13 8a2 2 0 11-4 0 2 2 0 014 0zM4.75 4.5a.75.75 0 00-.75.75v6.5a.75.75 0 00.75.75h10.5a.75.75 0 00.75-.75v-6.5a.75.75 0 00-.75-.75H4.75zM2.5 5.25A2.25 2.25 0 014.75 3h10.5A2.25 2.25 0 0117.5 5.25v6.5A2.25 2.25 0 0115.25 14H4.75A2.25 2.25 0 012.5 11.75v-6.5zM7 17.25a.75.75 0 01.75-.75h4.5a.75.75 0 010 1.5h-4.5a.75.75 0 01-.75-.75z"/>
+</svg>
+{% endif %}
+{% endmacro %}
 <html lang="en" class="h-full{% if theme == 'dark' %} dark{% endif %}">
 <head>
   <meta charset="utf-8">
@@ -150,14 +167,25 @@
 </head>
 <body class="min-h-full">
   <div class="mx-auto flex min-h-full max-w-5xl flex-col px-4 py-4 sm:px-6">
-    <header class="mb-6 flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
-      <div class="flex items-center gap-2">
+    {# relative: the mobile menu dropdown is absolutely positioned against the
+       header (not the hamburger wrapper, which shrinks to the button on mobile)
+       so it spans the full content width on one row. #}
+    <header class="relative mb-6 flex flex-wrap items-center justify-between gap-x-3 gap-y-3">
+      {# flex-1 min-w-0: the group's flex-basis is 0, so the header's
+         flex-wrap line-breaking (which uses pre-shrink sizes) never pushes
+         the hamburger to a second row; the group then grows to fill the row
+         on wide screens. On narrow phones the row carries only logo + name +
+         All Keepers toggle + burger — the role badge and theme toggle move
+         into the mobile menu below md, so the wordmark never truncates. #}
+      <div class="flex min-w-0 flex-1 items-center gap-2">
         <a href="/" class="flex items-center gap-2 text-lg font-bold text-scale-800 dark:text-scale-200">
-          <img src="/static/img/logo.svg" alt="" class="h-7 w-7">
-          {{ settings.app_name }}
+          <img src="/static/img/logo.svg" alt="" class="h-7 w-7 shrink-0">
+          <span>{{ settings.app_name }}</span>
         </a>
         {% if user %}
-        <span class="badge bg-stone-200 capitalize text-stone-700 dark:bg-stone-800 dark:text-stone-300">{{ user.role }}</span>
+        {# Role badge: header real estate on phones is scarce, so it hides
+           below md and lives in the mobile menu (above Log out) instead. #}
+        <span class="badge shrink-0 whitespace-nowrap bg-stone-200 capitalize text-stone-700 hidden md:inline-flex dark:bg-stone-800 dark:text-stone-300">{{ user.role }}</span>
         {% endif %}
         {% if user and can_all_keepers %}
         {# Admin "All Keepers" toggle: flips the server-side all_keepers cookie
@@ -167,38 +195,28 @@
         {% set back = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
         <a href="/toggle-all-keepers?next={{ back | urlencode }}"
            title="All Keepers: {{ 'on' if all_keepers else 'off' }} — click to toggle"
-           class="badge cursor-pointer {{ 'bg-scale-600 text-white' if all_keepers else 'bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700' }}">
+           class="badge shrink-0 cursor-pointer whitespace-nowrap {{ 'bg-scale-600 text-white' if all_keepers else 'bg-stone-200 text-stone-600 hover:bg-stone-300 dark:bg-stone-800 dark:text-stone-300 dark:hover:bg-stone-700' }}">
           All Keepers
         </a>
         {% endif %}
+        {# Quick theme cycle (light → dark → system): a server-rendered link
+           like the All-keepers toggle, so the new preference applies with no
+           flash and follows the account. Header-only on md+; on phones it
+           lives in the mobile menu so the wordmark keeps the full row. #}
+        <a href="/theme?next={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}"
+           class="hidden shrink-0 rounded-lg p-2 text-stone-500 transition hover:bg-stone-200 hover:text-stone-700 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-200 md:inline-flex"
+           title="Theme: {{ theme }} — click to switch"
+           aria-label="Switch theme (currently {{ theme }})">
+          {{ theme_icon('h-5 w-5') }}
+        </a>
       </div>
       {% if user %}
       {% set p = request.url.path %}
       {% set care_active = p.startswith('/feeders') or p.startswith('/schedules') or (p == '/bulk' and user.role != 'viewer') %}
       {% set settings_active = p.startswith('/settings') or p.startswith('/admin/users') or p == '/profile' %}
-      <div class="relative flex w-full items-center justify-between md:w-auto md:justify-end" x-data="{ mobile: false, care: false, settings: false }">
-        {# Quick theme cycle (light → dark → system): a server-rendered link
-           like the All-keepers toggle, so the new preference applies with no
-           flash and follows the account. ml-auto keeps it beside the
-           hamburger on mobile and after the nav links on desktop. #}
-        <a href="/theme?next={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}"
-           class="ml-auto rounded-lg p-2 text-stone-500 transition hover:bg-stone-200 hover:text-stone-700 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-200 md:ml-1"
-           title="Theme: {{ theme }} — click to switch"
-           aria-label="Switch theme (currently {{ theme }})">
-          {% if theme == 'light' %}
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" aria-hidden="true">
-            <path d="M10 2a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 2zM10 15a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 15zM10 7a3 3 0 100 6 3 3 0 000-6zM15.657 5.404a.75.75 0 10-1.06-1.06l-1.061 1.06a.75.75 0 001.06 1.06l1.06-1.06zM6.464 14.596a.75.75 0 10-1.06-1.06l-1.06 1.06a.75.75 0 001.06 1.06l1.06-1.06zM18 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 0118 10zM5 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 015 10zM14.596 15.657a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.061 1.06l1.06 1.06zM5.404 6.464a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.061 1.061l1.06 1.06z"/>
-          </svg>
-          {% elif theme == 'dark' %}
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" aria-hidden="true">
-            <path fill-rule="evenodd" d="M7.455 2.004a.75.75 0 01.26.77 7 7 0 009.958 7.967.75.75 0 011.067.853A8.5 8.5 0 116.647 1.921a.75.75 0 01.808.083z" clip-rule="evenodd"/>
-          </svg>
-          {% else %}
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5" aria-hidden="true">
-            <path d="M13 8a2 2 0 11-4 0 2 2 0 014 0zM4.75 4.5a.75.75 0 00-.75.75v6.5a.75.75 0 00.75.75h10.5a.75.75 0 00.75-.75v-6.5a.75.75 0 00-.75-.75H4.75zM2.5 5.25A2.25 2.25 0 014.75 3h10.5A2.25 2.25 0 0117.5 5.25v6.5A2.25 2.25 0 0115.25 14H4.75A2.25 2.25 0 012.5 11.75v-6.5zM7 17.25a.75.75 0 01.75-.75h4.5a.75.75 0 010 1.5h-4.5a.75.75 0 01-.75-.75z"/>
-          </svg>
-          {% endif %}
-        </a>
+      {# No w-full/relative here: on mobile the wrapper shrinks to the hamburger
+         so the button shares the logo row; the dropdown anchors to the header. #}
+      <div class="flex items-center md:justify-end" x-data="{ mobile: false, care: false, settings: false }">
         <nav class="hidden items-center gap-1 md:flex" aria-label="Main">
           <a href="/" class="{{ 'nav-link-active' if p == '/' else 'nav-link' }}">Dashboard</a>
           <a href="/enclosures" class="{{ 'nav-link-active' if p.startswith('/enclosures') else 'nav-link' }}">Enclosures</a>
@@ -274,6 +292,18 @@
             <a href="/settings" @click="mobile = false" class="{{ 'nav-link-active' if p == '/settings' else 'nav-link' }}">System</a>
             <a href="/admin/users" @click="mobile = false" class="{{ 'nav-link-active' if p.startswith('/admin/users') else 'nav-link' }}">Users</a>
             {% endif %}
+            {# Role badge and theme cycle live in the header on md+ screens;
+               on phones they move here so the header row can keep the full
+               wordmark next to the hamburger. #}
+            <div class="mt-1 flex items-center justify-between gap-2 border-t border-stone-200 px-3 pt-2 dark:border-stone-800">
+              <span class="badge bg-stone-200 capitalize text-stone-700 dark:bg-stone-800 dark:text-stone-300">{{ user.role }}</span>
+              <a href="/theme?next={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}"
+                 title="Theme: {{ theme }} — click to switch"
+                 class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-medium text-stone-500 transition hover:bg-stone-100 hover:text-stone-700 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-200">
+                {{ theme_icon('h-4 w-4') }}
+                <span class="capitalize">{{ theme }}</span>
+              </a>
+            </div>
             <form method="post" action="/logout" class="mt-1">
               <button type="submit" class="nav-link w-full text-left">Log out</button>
             </form>
