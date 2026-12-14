@@ -269,8 +269,6 @@ def reptile_list(
             "include_inactive": include_inactive,
             "all_species": all_species,
             "ownership": ownership,
-            "can_all_keepers": user.role == "admin",
-            "all_keepers": all_keepers,
         },
     )
 

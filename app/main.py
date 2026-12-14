@@ -452,8 +452,6 @@ def home(
             "feedings": feedings,
             "events": events,
             "today": format_local_date(today),
-            "can_all_keepers": user.role == "admin",
-            "all_keepers": all_keepers,
         },
     )
     if request.cookies.get(FLASH_COOKIE):

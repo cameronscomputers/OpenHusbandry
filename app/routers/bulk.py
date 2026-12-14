@@ -155,8 +155,6 @@ def bulk_page(
         "species": species,
         "locations": locations,
         "event_tasks": EVENT_TASKS,
-        "can_all_keepers": user.role == "admin",
-        "all_keepers": all_keepers,
         "today": local_today(),
     }
     return _render(request, "bulk.html", context)
@@ -232,7 +230,6 @@ def bulk_review(
         "feeding_rows": feeding_rows,
         "sizes": sizes or [],
         "stock_map": stock_map or {},
-        "all_keepers": all_keepers,
     }
     return _render(request, "bulk_review.html", context)
 

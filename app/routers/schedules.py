@@ -599,8 +599,7 @@ def schedule_list(
             "quick_log_statuses": QUICK_LOG_STATUSES,
             "size_options": _size_options(db, user, all_keepers),
             "share_contexts": {s.id: _share_context(db, user, s) for s in schedules},
-            "can_all_keepers": user.role == "admin",
-            "all_keepers": all_keepers,
+
         },
     )
 
@@ -734,8 +733,7 @@ def schedule_new(
             "sizes": _size_options(db, user, all_keepers),
             "today": local_today(),
             "error": None,
-            "can_all_keepers": user.role == "admin",
-            "all_keepers": all_keepers,
+
             "schedule": None,
             "form_title": "New schedule",
             "form_action": "/schedules",
@@ -805,8 +803,7 @@ def schedule_edit_form(
             "sizes": sizes,
             "today": local_today(),
             "error": None,
-            "can_all_keepers": user.role == "admin",
-            "all_keepers": all_keepers,
+
             "schedule": schedule,
             "has_runs": has_runs,
             "due_date": utc_to_local_date(schedule.next_due_at),

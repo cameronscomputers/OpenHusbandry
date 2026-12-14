@@ -243,8 +243,6 @@ def enclosure_list(
             "tiles": _ha_tiles(db, visible),
             "all_locations": locations,
             "location": location,
-            "can_all_keepers": user.role == "admin",
-            "all_keepers": all_keepers,
         },
     )
 

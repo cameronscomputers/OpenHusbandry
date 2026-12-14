@@ -46,10 +46,13 @@
   .badge {
     @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
   }
+  /* px-2 (not px-3): the desktop header is one row of logo + badges + nav
+     inside max-w-5xl; the looser padding pushed the All-keepers-badge variant
+     ~57px over and wrapped the nav to a second row on every page. */
   .nav-link {
-    @apply rounded-lg px-3 py-2 text-sm font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100;
+    @apply rounded-lg px-2 py-2 text-sm font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-stone-100;
   }
   .nav-link-active {
-    @apply rounded-lg bg-scale-600 px-3 py-2 text-sm font-medium text-white;
+    @apply rounded-lg bg-scale-600 px-2 py-2 text-sm font-medium text-white;
   }
 }

@@ -391,8 +391,7 @@ def feeder_list(
             "all_locations": all_locations,
             "location": location,
             "restock_dates": restock_dates,
-            "can_all_keepers": user.role == "admin",
-            "all_keepers": all_keepers,
+
             "transfer_users": (
                 db.scalars(
                     select(User)
@@ -915,8 +914,7 @@ def shopping_list_page(
             "unpurchased_count": sum(
                 1 for e in entries if e["kind"] == "manual" and not e["purchased"]
             ),
-            "can_all_keepers": user.role == "admin",
-            "all_keepers": all_keepers,
+
         },
     )
 
