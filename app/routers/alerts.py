@@ -1,12 +1,12 @@
 """Alert center (M5).
 
-Lists open alerts (plus recently resolved ones) with two actions:
+Lists open alerts (plus recently resolved ones) with these actions:
 
 - **Resolve** — the condition is gone (fed, restocked, HA back online).
-- **Snooze** — postpone: for schedule alerts this advances the schedule's
-  ``next_due_at`` by one period (same math as "mark done" minus the record)
-  and resolves the alert; for non-schedule alerts it is a plain resolve
-  (there is no date to push), so the template only offers it for schedules.
+- **Dismiss** — acknowledge and hide: for alerts backed by an active
+  schedule it also postpones them (advances the schedule's ``next_due_at``
+  by one period — same math as "mark done" minus the record); otherwise it
+  is a plain resolve.
 - **Restock** — for low-stock alerts, a restock-quantity screen replaces the
   plain resolve: submitting it applies the stock increase and (once stock is
   back above the threshold) resolves the alert in one commit.
@@ -14,6 +14,8 @@ Lists open alerts (plus recently resolved ones) with two actions:
 "Run check now" invokes the same engine as the background APScheduler job
 (``app.scheduler.run_check_now``) and reports what it found.
 """
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
@@ -114,7 +116,7 @@ def _alert_visible(
 
 
 def _can_see_alert(db: Session, user: User, alert: Alert) -> bool:
-    """Detail-level check for resolve/snooze (admins always pass)."""
+    """Detail-level check for resolve/dismiss (admins always pass)."""
     ref = _alert_reference(db, alert)
     if ref is None:
         return True
@@ -160,7 +162,7 @@ def alerts_page(
         .limit(RECENT_RESOLVED_LIMIT)
     ).all()
     resolved_alerts = [a for a in resolved_rows if _alert_visible(db, user, a, ids)]
-    # Which open alerts are schedule-based (only those offer snooze).
+    # Schedule metadata for open alerts (shown as "Schedule: … — next due …").
     schedule_ids = {
         a.reference_id for a in open_alerts if a.reference_type == "schedule"
     }
@@ -190,98 +192,96 @@ def alerts_page(
     )
 
 
+def _safe_return_to(value: str) -> str:
+    """Validate a form-supplied return path — same-site relative only.
+
+    Alert actions are offered from both /alerts and the dashboard; the
+    templates pass ``return_to`` so the user lands back where they were.
+    Anything that isn't a plain relative path falls back to /alerts (no
+    open redirects).
+    """
+    value = (value or "").strip()
+    if value.startswith("/") and not value.startswith("//"):
+        return value
+    return "/alerts"
+
+
 @router.post("/alerts/{alert_id}/resolve")
 def resolve_alert(
     alert_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
+    return_to: str = Form("/alerts"),
 ):
+    back = _safe_return_to(return_to)
     alert = db.get(Alert, alert_id)
     if alert is None or alert.resolved_at is not None:
-        return flash_redirect("/alerts", "Alert already resolved or not found.")
+        return flash_redirect(back, "Alert already resolved or not found.")
     if not _can_see_alert(db, user, alert):
-        return flash_redirect("/alerts", "Alert not found.")
+        return flash_redirect(back, "Alert not found.")
     alert.resolved_at = utcnow()
     db.commit()
-    return flash_redirect("/alerts", "Alert resolved.")
+    return flash_redirect(back, "Alert resolved.")
 
 
-@router.post("/alerts/{alert_id}/silence")
-def silence_alert(
+@router.post("/alerts/{alert_id}/dismiss")
+def dismiss_alert(
     alert_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
-    enabled: str = Form("1"),
+    return_to: str = Form("/alerts"),
 ):
-    """Silence or unsilence an alert (same toggle pattern as reptile notify).
+    """Dismiss an alert — acknowledge it and hide it from the open lists.
 
-    A silenced alert stays open on the dashboard and the alert page, but the
-    scheduler skips its HA push fan-out while silenced. Low-stock alerts are
-    room-wide, so the per-resource user mute does not apply to them — this is
-    the only way to quiet one.
+    When the alert is backed by an active schedule, dismissing also postpones
+    it the way the old snooze did: the schedule's ``next_due_at`` advances by
+    one period (same math as "mark done" minus the record, weekday
+    restrictions included).
+
+    Otherwise it is a plain resolve: the alert leaves the open lists (it
+    shows up under "Recently resolved") and the scheduler stops tracking it.
     """
+    back = _safe_return_to(return_to)
     alert = db.get(Alert, alert_id)
     if alert is None or alert.resolved_at is not None:
-        return flash_redirect("/alerts", "Alert already resolved or not found.")
+        return flash_redirect(back, "Alert already resolved or not found.")
     if not _can_see_alert(db, user, alert):
-        return flash_redirect("/alerts", "Alert not found.")
-    turning_on = enabled.strip().lower() in ("1", "on", "true", "yes")
-    if alert.silenced != turning_on:
-        alert.silenced = turning_on
-        db.commit()
-    flash = (
-        "Alert silenced — it stays open but won't push."
-        if turning_on
-        else "Alert unsilenced."
-    )
-    return flash_redirect("/alerts", flash)
-
-
-@router.post("/alerts/{alert_id}/snooze")
-def snooze_alert(
-    alert_id: int,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_writer),
-):
-    alert = db.get(Alert, alert_id)
-    if alert is None:
-        return flash_redirect("/alerts", "Alert not found.")
-    if not _can_see_alert(db, user, alert):
-        return flash_redirect("/alerts", "Alert not found.")
-    schedule = None
+        return flash_redirect(back, "Alert not found.")
     if alert.reference_type == "schedule" and alert.reference_id is not None:
         schedule = db.get(Schedule, alert.reference_id)
-        if schedule is not None and not schedule.is_active:
-            # Paused schedules are intentionally untouched — just resolve.
-            schedule = None
-    if schedule is None:
-        if alert.resolved_at is not None:
-            return flash_redirect("/alerts", "Alert already resolved.")
-        alert.resolved_at = utcnow()
-        db.commit()
-        return flash_redirect("/alerts", "Alert resolved.")
-    # Push the due date one period out — same math as "mark done" without
-    # logging a record (weekday restrictions included).
-    schedule.next_due_at = _advance_due(
-        schedule.next_due_at, schedule.period, schedule.unit,
-        parse_days_of_week(schedule.days_of_week),
-    )
-    if alert.resolved_at is None:
-        alert.resolved_at = utcnow()
+        if schedule is not None and schedule.is_active:
+            # Snooze-style: push the due date one period out as well.
+            schedule.next_due_at = _advance_due(
+                schedule.next_due_at, schedule.period, schedule.unit,
+                parse_days_of_week(schedule.days_of_week),
+            )
+            alert.resolved_at = utcnow()
+            db.commit()
+            return flash_redirect(
+                back,
+                f"Dismissed: next due {utc_to_local_date(schedule.next_due_at)}.",
+            )
+    # Plain acknowledge: just close the alert.
+    alert.resolved_at = utcnow()
     db.commit()
-    return flash_redirect(
-        "/alerts", f"Snoozed: next due {utc_to_local_date(schedule.next_due_at)}."
-    )
+    return flash_redirect(back, "Alert dismissed.")
 
 
 @router.get("/alerts/{alert_id}/restock")
 def alert_restock_form(
     request: Request,
     alert_id: int,
+    return_to: str = "",
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
 ):
-    """Restock-quantity screen: resolving a low-stock alert by adding stock."""
+    """Restock-quantity screen: resolving a low-stock alert by adding stock.
+
+    ``return_to`` (query param) is carried through to the form so submitting
+    it lands the user back where they started — the dashboard when the
+    screen was opened from there.
+    """
+    back = _safe_return_to(return_to)
     alert = db.get(Alert, alert_id)
     if (
         alert is None
@@ -289,16 +289,16 @@ def alert_restock_form(
         or alert.kind != "low_stock"
         or alert.reference_type != "feeder_size"
     ):
-        return flash_redirect("/alerts", "Alert not found.")
+        return flash_redirect(back, "Alert not found.")
     if not _can_see_alert(db, user, alert):
-        return flash_redirect("/alerts", "Alert not found.")
+        return flash_redirect(back, "Alert not found.")
     size = _get_size_or_none(db, alert.reference_id)
     if size is None:
         return flash_redirect(
-            "/alerts", "That feeder size no longer exists — resolve the alert instead."
+            back, "That feeder size no longer exists — resolve the alert instead."
         )
     if not can_edit(db, user, size.item):
-        return flash_redirect("/alerts", "You don't have permission to restock this item.")
+        return flash_redirect(back, "You don't have permission to restock this item.")
     stock = size.stock
     # Suggested amount: top up to the max-stock target if set, else enough to
     # clear the low-stock state (mirrors _order_qty without a user override).
@@ -318,6 +318,7 @@ def alert_restock_form(
             "size": size,
             "stock": stock,
             "suggested": suggested,
+            "return_to": back,
         },
     )
 
@@ -329,7 +330,10 @@ def alert_restock(
     user: User = Depends(require_writer),
     quantity: str = Form(""),
     note: str = Form(""),
+    return_to: str = Form("/alerts"),
 ):
+    back = _safe_return_to(return_to)
+    form_url = f"/alerts/{alert_id}/restock?return_to={quote(back, safe='')}"
     alert = db.get(Alert, alert_id)
     if (
         alert is None
@@ -337,16 +341,16 @@ def alert_restock(
         or alert.kind != "low_stock"
         or alert.reference_type != "feeder_size"
     ):
-        return flash_redirect("/alerts", "Alert not found.")
+        return flash_redirect(back, "Alert not found.")
     if not _can_see_alert(db, user, alert):
-        return flash_redirect("/alerts", "Alert not found.")
+        return flash_redirect(back, "Alert not found.")
     size = _get_size_or_none(db, alert.reference_id)
     if size is None:
         return flash_redirect(
-            "/alerts", "That feeder size no longer exists — resolve the alert instead."
+            back, "That feeder size no longer exists — resolve the alert instead."
         )
     if not can_edit(db, user, size.item):
-        return flash_redirect("/alerts", "You don't have permission to restock this item.")
+        return flash_redirect(back, "You don't have permission to restock this item.")
     stock = size.stock
     if stock is None:  # defensive; stock rows are created with each size
         stock = FeederStock(feeder_size_id=size.id)
@@ -354,16 +358,16 @@ def alert_restock(
     try:
         quantity_int = int(quantity)
     except ValueError:
-        return flash_redirect(f"/alerts/{alert_id}/restock", "Amount must be a whole number.")
+        return flash_redirect(form_url, "Amount must be a whole number.")
     try:
         _apply_adjustment(db, size, stock, "restock", quantity_int, note.strip(), user)
     except ValueError as exc:
-        return flash_redirect(f"/alerts/{alert_id}/restock", str(exc))
+        return flash_redirect(form_url, str(exc))
     db.commit()
     # _apply_adjustment resolves the low-stock alert the moment stock is
     # back above the threshold, so the alert closes in the same commit.
     return flash_redirect(
-        "/alerts",
+        back,
         f"{size.item.name} — {size.name}: restocked {quantity_int}, now {stock.quantity} in stock.",
     )
 

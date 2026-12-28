@@ -24,6 +24,60 @@
         <label for="notes" class="label">Notes</label>
         <textarea id="notes" name="notes" rows="3" class="input" placeholder="Heat source, substrate, anything worth remembering…">{{ enclosure.notes or '' if enclosure else '' }}</textarea>
       </div>
+      {% if not enclosure %}
+      <div class="rounded-lg border border-stone-200 dark:border-stone-700 p-4" x-data="{ mode: 'new' }">
+        <p class="text-sm font-semibold text-stone-700 dark:text-stone-300">Add a reptile <span class="font-normal text-stone-400 dark:text-stone-500">(optional)</span></p>
+        <p class="mt-0.5 text-xs text-stone-400 dark:text-stone-500">
+          House an animal right away — create a new profile, or move one of your
+          existing reptiles in. You can complete the profile from the reptile page.
+        </p>
+        {% if reptile_candidates %}
+        <div class="mt-3">
+          <label for="reptile_mode" class="label">How</label>
+          <select id="reptile_mode" class="input" x-model="mode">
+            <option value="new">Create a new reptile</option>
+            <option value="existing">Use an existing reptile</option>
+          </select>
+        </div>
+        {% endif %}
+        {# Inactive panels are disabled, not just hidden, so their fields
+           never post alongside the active mode's. #}
+        <div class="mt-3" x-show="mode === 'new'">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label for="reptile_name" class="label">Reptile name</label>
+              <input type="text" id="reptile_name" name="reptile_name" class="input" placeholder="e.g. Ziggy" autocomplete="off" :disabled="mode !== 'new'">
+            </div>
+            <div>
+              <label for="reptile_species" class="label">Species</label>
+              <input type="text" id="reptile_species" name="reptile_species" class="input" placeholder="e.g. Ball python" autocomplete="off" :disabled="mode !== 'new'">
+            </div>
+          </div>
+          <div class="mt-3">
+            <label for="reptile_sex" class="label">Sex</label>
+            <select id="reptile_sex" name="reptile_sex" class="input" :disabled="mode !== 'new'">
+              <option value="unknown">Unknown</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </div>
+        </div>
+        {% if reptile_candidates %}
+        <div class="mt-3" x-show="mode === 'existing'">
+          <label for="existing_reptile" class="label">Reptile</label>
+          <select id="existing_reptile" name="existing_reptile_id" class="input" :disabled="mode !== 'existing'">
+            <option value="">— pick a reptile —</option>
+            {% for r in reptile_candidates %}
+            <option value="{{ r.id }}">{{ r.name }} ({{ r.species }}{% if r.enclosure_id and enclosure_names.get(r.enclosure_id) %} — in {{ enclosure_names[r.enclosure_id] }}{% endif %})</option>
+            {% endfor %}
+          </select>
+          <p class="mt-1.5 text-xs text-stone-400 dark:text-stone-500">
+            Reptiles already in an enclosure will be moved here.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
       <div class="flex items-center gap-2">
         <button type="submit" class="btn-primary">Save</button>
         <a href="{{ '/enclosures/' ~ enclosure.id if enclosure else '/enclosures' }}" class="btn-secondary">Cancel</a>

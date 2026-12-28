@@ -81,7 +81,7 @@ CREATE TABLE stock_movements (                   -- ledger: audit + history
     id            INTEGER PRIMARY KEY,
     feeder_size_id INTEGER NOT NULL REFERENCES feeder_sizes(id) ON DELETE CASCADE,
     delta         INTEGER NOT NULL,              -- +20 restock, -1 feeding, ...
-    reason        TEXT NOT NULL CHECK (reason IN ('restock','feeding','waste','correction')),
+    reason        TEXT NOT NULL CHECK (reason IN ('restock','feeding','waste','correction','replacement')),
     feeding_id    INTEGER,                       -- set when reason='feeding' (FK added after feedings)
     user_id       INTEGER REFERENCES users(id),
     note          TEXT,
@@ -149,24 +149,27 @@ CREATE TABLE schedules (
     target_type   TEXT NOT NULL CHECK (target_type IN ('reptile','enclosure')),
     target_id     INTEGER NOT NULL,              -- polymorphic; app-enforced
     name          TEXT NOT NULL,                 -- "Feeding", "Substrate cleaning"
-    kind          TEXT NOT NULL CHECK (kind IN ('feeding','cleaning','supplement','weighing','custom','water_change')),
+    kind          TEXT NOT NULL CHECK (kind IN ('feeding','cleaning','supplement','weighing','custom','water_change','bulb_replacement')),
     period        INTEGER NOT NULL,              -- 3 (days), 2 (weeks)...
     unit          TEXT NOT NULL CHECK (unit IN ('day','week','month')),
     anchor_date   TEXT NOT NULL,                 -- first due date; subsequent = anchor + n*period
     next_due_at   TEXT NOT NULL,                 -- maintained by scheduler
     feeder_size_id INTEGER REFERENCES feeder_sizes(id) ON DELETE SET NULL, -- default prey for feeding schedules
+    default_feeder_qty INTEGER,                 -- default prey count; NULL = fall back to last logged / 1
     days_of_week  TEXT,                          -- "0,1,2,3,4" (0=Mon..6=Sun); NULL = every day
     is_active     INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX idx_schedules_due ON schedules(next_due_at) WHERE is_active = 1;
 
-CREATE TABLE schedule_runs (                     -- which due dates were completed
+CREATE TABLE schedule_runs (                     -- which due dates were completed or skipped
     id           INTEGER PRIMARY KEY,
     schedule_id  INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
     due_date     TEXT NOT NULL,                  -- the anchor+n*period this run satisfied
     feeding_id   INTEGER REFERENCES feedings(id) ON DELETE SET NULL,
     event_id     INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    skipped      INTEGER NOT NULL DEFAULT 0,    -- 1 = cycle skipped, no record logged
+    note         TEXT,                          -- optional reason captured on skip
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     UNIQUE (schedule_id, due_date)
 );

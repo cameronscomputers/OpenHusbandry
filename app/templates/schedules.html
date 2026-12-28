@@ -10,6 +10,36 @@
     {% endif %}
   </div>
 
+  <div class="card p-4">
+    <form method="get" action="/schedules" class="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <div class="flex-1">
+        <label for="q" class="label">Search</label>
+        <input type="text" id="q" name="q" class="input" placeholder="Schedule or target name…" value="{{ q }}" autocomplete="off">
+      </div>
+      <div>
+        <label for="kind" class="label">Kind</label>
+        <select id="kind" name="kind" class="input">
+          <option value="">All kinds</option>
+          {% for k, label in kind_labels.items() %}
+          <option value="{{ k }}" {% if k == kind %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="status" class="label">Status</label>
+        <select id="status" name="status" class="input">
+          <option value="all" {% if status == "all" %}selected{% endif %}>All</option>
+          <option value="active" {% if status == "active" %}selected{% endif %}>Active</option>
+          <option value="inactive" {% if status == "inactive" %}selected{% endif %}>Paused</option>
+        </select>
+      </div>
+      <button type="submit" class="btn-secondary">Filter</button>
+      {% if q or kind or status != "all" %}
+      <a href="/schedules" class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Clear</a>
+      {% endif %}
+    </form>
+  </div>
+
   {% if schedules %}
   {# Card grid: single column on mobile, two columns from sm up so desktop
      doesn't stretch one narrow card row across the full viewport. Cards are
@@ -59,7 +89,11 @@
           </div>
           {% if last_runs.get(s.id) %}
           <p class="text-xs text-stone-400 dark:text-stone-500">
+            {% if last_runs[s.id].skipped %}
+            Skipped {{ last_runs[s.id].due_date | fmt_date }}{% if last_runs[s.id].note %} — {{ last_runs[s.id].note }}{% endif %}
+            {% else %}
             Last done: {{ last_runs[s.id].due_date | fmt_date }} · logged {{ last_runs[s.id].created_at | fmt_datetime }}
+            {% endif %}
           </p>
           {% endif %}
         </div>
@@ -74,8 +108,11 @@
           </form>
           {% elif s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id) %}
           {% set prefill = quick_log_prefills[s.id] %}
-          <form method="post" action="/schedules/{{ s.id }}/done-feeding"
+          {# data-quick-log: the "Skipped" result toggles the deduct checkbox
+             and reveals the reason note (see the change handler in base.html). #}
+          <form method="post" action="/schedules/{{ s.id }}/done-feeding" data-quick-log
                 class="flex w-full flex-col gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+            <input type="hidden" name="back" value="schedules">
             <div class="flex flex-wrap items-center gap-2">
               <select name="feeder_size_id" class="input max-w-52 min-w-40 flex-1" aria-label="Feeder size for {{ s.name }}">
                 {% for size_id, size_label in size_options %}
@@ -99,11 +136,39 @@
               </label>
               <button type="submit" class="btn-primary">Log</button>
             </div>
+            <input type="text" name="note" maxlength="500"
+                   class="input" placeholder="Notes" aria-label="Notes for {{ s.name }}">
+          </form>
+          {% elif s.kind == 'bulb_replacement' %}
+          <form method="post" action="/schedules/{{ s.id }}/done"
+                class="flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+            {% if s.feeder_size and s.feeder_size.item.track_inventory and not s.feeder_size.item.is_archived %}
+            <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
+              <input type="checkbox" name="deduct_stock" value="on" checked
+                     class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
+              Deduct stock
+            </label>
+            {% endif %}
+            <button type="submit" class="btn-primary">Mark done</button>
           </form>
           {% else %}
           <form method="post" action="/schedules/{{ s.id }}/done">
             <button type="submit" class="btn-primary">Mark done</button>
           </form>
+          {% endif %}
+          {# Feeding schedules log a skip through the quick-log form's
+             "Skipped" result instead — every other kind keeps this
+             disclosure (enclosure feedings have no quick-log form either). #}
+          {% if not (s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id)) %}
+          <details class="shrink-0">
+            <summary class="btn-secondary text-xs cursor-pointer list-none [&::-webkit-details-marker]:hidden">Skip…</summary>
+            <form method="post" action="/schedules/{{ s.id }}/skip"
+                  class="mt-2 flex w-full flex-col gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+              <input type="hidden" name="back" value="schedules">
+              <input type="text" name="note" maxlength="500" class="input" placeholder="Notes" aria-label="Notes for {{ s.name }}">
+              <button type="submit" class="btn-secondary text-xs">Skip cycle</button>
+            </form>
+          </details>
           {% endif %}
         {% endif %}
       </div>
@@ -141,6 +206,11 @@
       {% endif %}
     </div>
     {% endfor %}
+  </div>
+  {% elif q or kind or status != "all" %}
+  <div class="card p-4">
+    <p class="text-sm text-stone-600 dark:text-stone-300">No schedules match your filters.</p>
+    <a href="/schedules" class="mt-4 inline-flex text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Clear filters</a>
   </div>
   {% else %}
   <div class="card p-4">

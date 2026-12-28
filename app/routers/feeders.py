@@ -6,6 +6,8 @@ transaction, so the ledger is the audit trail and the total is always
 reconstructable from it. Dropping to/below ``low_stock_at`` raises a
 deduplicated ``low_stock`` alert; back above the threshold resolves it.
 """
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete, select
@@ -32,14 +34,23 @@ from ..models import (
     HASettings,
     ResourceShare,
     Reptile,
+    Schedule,
     ShoppingListItem,
     ShoppingQtyOverride,
     StockMovement,
     User,
     utcnow,
 )
-from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter, share_targets
-from ..timeutil import format_local_dt
+from ..scoping import (
+    can_edit,
+    can_manage,
+    can_view,
+    owner_display_name,
+    schedule_visible_ids,
+    scoped_filter,
+    share_targets,
+)
+from ..timeutil import format_local_dt, local_today, local_tz
 
 from ..jinja import templates  # shared env — see app/jinja.py
 
@@ -58,6 +69,7 @@ CATEGORIES = [
     "Chick",
     "Powdered Diet",
     "Supplement",
+    "Bulb",
     "Other",
 ]
 ADJUST_KINDS = ["restock", "waste", "correction"]
@@ -154,8 +166,10 @@ def _low_stock_alert(db: Session, stock: FeederStock, size: FeederSize) -> Alert
     row was created or re-opened, so the caller can push the HA notification.
     Returns None when an identical alert is already open, and when the size
     is not low (stock at or above the threshold, or no threshold set — 0
-    disables alerting).
+    disables alerting). Buy-as-needed sizes (``restock`` off) never alert.
     """
+    if not size.restock:
+        return None
     if stock.low_stock_at <= 0 or stock.quantity >= stock.low_stock_at:
         return None
     key = f"low_stock:feeder_size:{size.id}"
@@ -187,6 +201,14 @@ def _sync_low_stock_alert(db: Session, size: FeederSize) -> Alert | None:
     if stock is None:
         return None
     key = f"low_stock:feeder_size:{size.id}"
+    if not size.restock:
+        # Buy-as-needed: resolve any alert left over from when restock was on.
+        existing = db.scalar(
+            select(Alert).where(Alert.dedupe_key == key, Alert.resolved_at.is_(None))
+        )
+        if existing is not None:
+            existing.resolved_at = utcnow()
+        return None
     if stock.low_stock_at <= 0 or stock.quantity >= stock.low_stock_at:
         _resolve_low_stock_alert(db, stock, size)
         return None
@@ -279,7 +301,7 @@ def _apply_adjustment(
 # ---------- Item list (also the stock overview) ----------
 
 
-@router.get("/feeders")
+@router.get("/consumables")
 def feeder_list(
     request: Request,
     location: str = "",
@@ -411,7 +433,7 @@ def feeder_list(
 # ---------- Item CRUD ----------
 
 
-@router.post("/feeders")
+@router.post("/consumables")
 def feeder_create(
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
@@ -422,7 +444,7 @@ def feeder_create(
 ):
     name = name.strip()
     if not name:
-        return flash_redirect("/feeders", "Feeder name is required.")
+        return flash_redirect("/consumables", "Feeder name is required.")
     item = FeederItem(
         name=name,
         category=_normalize_category(category),
@@ -438,12 +460,12 @@ def feeder_create(
         db.commit()
     except IntegrityError:
         db.rollback()
-        return flash_redirect("/feeders", f"A feeder named {name} already exists.")
-    return flash_redirect("/feeders", f"Created feeder {name}.")
+        return flash_redirect("/consumables", f"A feeder named {name} already exists.")
+    return flash_redirect("/consumables", f"Created feeder {name}.")
 
 
-@router.post("/feeders/{item_id}")
-@router.post("/feeders/{item_id}/edit")
+@router.post("/consumables/{item_id}")
+@router.post("/consumables/{item_id}/edit")
 def feeder_update(
     item_id: int,
     request: Request,
@@ -454,22 +476,21 @@ def feeder_update(
     is_active: bool | None = Form(None),
     storage_location: str = Form(""),
     track_inventory: bool = Form(True),
-    low_stock_threshold: str = Form(""),
     supplier: str = Form(""),
 ):
-    """Edit a feeder's item-level fields plus its first size's threshold and
-    supplier. Stock quantities and historical ``stock_movements`` are never
-    touched here — only the threshold/target metadata. ``low_stock_threshold``
-    and ``supplier`` apply to the item's first size (by sort order); blank
-    threshold keeps the current value. ``is_active`` is only changed when the
+    """Edit a feeder's item-level fields plus its first size's supplier.
+    Stock quantities and historical ``stock_movements`` are never touched
+    here. ``supplier`` applies to the item's first size (by sort order);
+    low-stock thresholds and the restock toggle are per-size now and are
+    edited on each size's own form. ``is_active`` is only changed when the
     form sends it — the edit form no longer exposes it (archiving covers
     deactivation), but older clients/imports may still post it."""
     item = db.get(FeederItem, item_id)
     if item is None or not can_edit(db, user, item):
-        return flash_redirect("/feeders", "Feeder not found.")
+        return flash_redirect("/consumables", "Feeder not found.")
     name = name.strip()
     if not name:
-        return flash_redirect("/feeders", "Feeder name is required.")
+        return flash_redirect("/consumables", "Feeder name is required.")
     item.name = name
     item.category = _normalize_category(category)
     if is_active is not None:
@@ -482,31 +503,17 @@ def feeder_update(
         _ensure_default_size(db, item)
     sizes = sorted(item.sizes, key=lambda s: (s.sort_order, s.name))
     target_size = sizes[0] if sizes else None
-    changed_sizes: list[FeederSize] = []
-    if target_size is not None:
-        if low_stock_threshold.strip():
-            try:
-                threshold = max(0, int(low_stock_threshold))
-            except ValueError:
-                return flash_redirect("/feeders", "Low-stock threshold must be a whole number.")
-            if target_size.stock is not None and target_size.stock.low_stock_at != threshold:
-                target_size.stock.low_stock_at = threshold
-                changed_sizes.append(target_size)
-        if supplier.strip():
-            target_size.supplier = supplier.strip()
+    if target_size is not None and supplier.strip():
+        target_size.supplier = supplier.strip()
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        return flash_redirect("/feeders", f"A feeder named {name} already exists.")
-    for size in changed_sizes:
-        _sync_low_stock_alert(db, size)
-    if changed_sizes:
-        db.commit()
-    return flash_redirect("/feeders", f"Updated feeder {name}.")
+        return flash_redirect("/consumables", f"A feeder named {name} already exists.")
+    return flash_redirect("/consumables", f"Updated feeder {name}.")
 
 
-@router.post("/feeders/{item_id}/delete")
+@router.post("/consumables/{item_id}/delete")
 def feeder_delete(
     item_id: int,
     db: Session = Depends(get_db),
@@ -522,7 +529,7 @@ def feeder_delete(
     """
     item = db.get(FeederItem, item_id)
     if item is None or (item.owner_id != user.id and user.role != "admin"):
-        return flash_redirect("/feeders", "Feeder not found.")
+        return flash_redirect("/consumables", "Feeder not found.")
     name = item.name
     size_ids = [size.id for size in item.sizes]
     # Detach historical feeding logs so they survive the cascade.
@@ -549,10 +556,10 @@ def feeder_delete(
         db.delete(share)
     db.delete(item)  # cascades to sizes, stock rows, and ledger rows
     db.commit()
-    return flash_redirect("/feeders", f"Deleted feeder {name}.")
+    return flash_redirect("/consumables", f"Deleted feeder {name}.")
 
 
-@router.post("/feeders/{item_id}/archive")
+@router.post("/consumables/{item_id}/archive")
 def feeder_archive(
     item_id: int,
     db: Session = Depends(get_db),
@@ -566,19 +573,19 @@ def feeder_archive(
     """
     item = db.get(FeederItem, item_id)
     if item is None or (item.owner_id != user.id and user.role != "admin"):
-        return flash_redirect("/feeders", "Feeder not found.")
+        return flash_redirect("/consumables", "Feeder not found.")
     item.is_archived = not item.is_archived
     if item.is_archived:
         _clear_size_alerts(db, [size.id for size in item.sizes])
     db.commit()
     action = "Archived" if item.is_archived else "Unarchived"
-    return flash_redirect("/feeders", f"{action} {item.name}.")
+    return flash_redirect("/consumables", f"{action} {item.name}.")
 
 
 # ---------- Size CRUD ----------
 
 
-@router.post("/feeders/{item_id}/sizes")
+@router.post("/consumables/{item_id}/sizes")
 def feeder_size_create(
     item_id: int,
     db: Session = Depends(get_db),
@@ -587,29 +594,31 @@ def feeder_size_create(
     low_stock_at: str = Form("5"),
     max_stock: str = Form(""),
     supplier: str = Form(""),
+    restock: bool = Form(True),
 ):
     item = db.get(FeederItem, item_id)
     if item is None or not can_edit(db, user, item):
-        return flash_redirect("/feeders", "Feeder not found.")
+        return flash_redirect("/consumables", "Feeder not found.")
     name = name.strip()
     if not name:
-        return flash_redirect("/feeders", "Size name is required.")
+        return flash_redirect("/consumables", "Size name is required.")
     try:
         threshold = max(0, int(low_stock_at))
     except ValueError:
-        return flash_redirect("/feeders", "Low-stock threshold must be a whole number.")
+        return flash_redirect("/consumables", "Low-stock threshold must be a whole number.")
     target = None
     if max_stock.strip():
         try:
             target = max(0, int(max_stock))
         except ValueError:
-            return flash_redirect("/feeders", "Restock up to must be a whole number.")
+            return flash_redirect("/consumables", "Restock up to must be a whole number.")
     max_order = max((s.sort_order for s in item.sizes), default=0)
     size = FeederSize(
         feeder_item_id=item.id,
         name=name,
         sort_order=max_order + 1,
         supplier=supplier.strip() or None,
+        restock=restock,
     )
     db.add(size)
     db.flush()  # populate size.id before the stock row's FK needs it
@@ -622,11 +631,11 @@ def feeder_size_create(
         db.commit()
     except IntegrityError:
         db.rollback()
-        return flash_redirect("/feeders", f"{name} already exists under {item.name}.")
-    return flash_redirect("/feeders", f"Added size {name} to {item.name}.")
+        return flash_redirect("/consumables", f"{name} already exists under {item.name}.")
+    return flash_redirect("/consumables", f"Added size {name} to {item.name}.")
 
 
-@router.post("/feeders/sizes/{size_id}")
+@router.post("/consumables/sizes/{size_id}")
 def feeder_size_update(
     size_id: int,
     db: Session = Depends(get_db),
@@ -635,30 +644,33 @@ def feeder_size_update(
     supplier: str = Form(""),
     low_stock_at: str = Form("5"),
     max_stock: str = Form(""),
+    restock: bool = Form(True),
 ):
-    """Edit a size's name, supplier, low-stock threshold and restock-up-to
-    target. Blank "restock up to" clears the target."""
+    """Edit a size's name, supplier, low-stock threshold, restock-up-to
+    target and restock flag. Blank "restock up to" clears the target."""
     size = _get_size_or_none(db, size_id)
     item = size.item if size is not None else None
     if size is None or item is None or not can_edit(db, user, item):
-        return flash_redirect("/feeders", "Feeder size not found.")
+        return flash_redirect("/consumables", "Feeder size not found.")
     name = name.strip()
     if not name:
-        return flash_redirect("/feeders", "Size name is required.")
+        return flash_redirect("/consumables", "Size name is required.")
     try:
         threshold = max(0, int(low_stock_at))
     except ValueError:
-        return flash_redirect("/feeders", "Low-stock threshold must be a whole number.")
+        return flash_redirect("/consumables", "Low-stock threshold must be a whole number.")
     target = None
     if max_stock.strip():
         try:
             target = max(0, int(max_stock))
         except ValueError:
-            return flash_redirect("/feeders", "Restock up to must be a whole number.")
+            return flash_redirect("/consumables", "Restock up to must be a whole number.")
     old_name = size.name
     size.name = name
     size.supplier = supplier.strip() or None
     threshold_changed = size.stock is not None and size.stock.low_stock_at != threshold
+    restock_changed = size.restock != restock
+    size.restock = restock
     if size.stock is not None:
         size.stock.low_stock_at = threshold
         size.stock.max_stock = target
@@ -666,21 +678,23 @@ def feeder_size_update(
         db.commit()
     except IntegrityError:
         db.rollback()
-        return flash_redirect("/feeders", f"{name} already exists under {item.name}.")
-    if threshold_changed:
+        return flash_redirect("/consumables", f"{name} already exists under {item.name}.")
+    if threshold_changed or restock_changed:
         # The open alert's message embeds the old threshold (and whether one
-        # is raised at all depends on it) — re-sync it after committing.
+        # is raised at all depends on the threshold and the restock flag) —
+        # re-sync it after committing. Turning restock off resolves any
+        # leftover alert; turning it on re-raises one if the size is low.
         alert = _sync_low_stock_alert(db, size)
         db.commit()
         if alert is not None:
             scheduler._push_ha(db.get(HASettings, 1), [alert])
             scheduler._push_web([alert])
     return flash_redirect(
-        "/feeders", f"Updated {item.name} — {size.name}."
+        "/consumables", f"Updated {item.name} — {size.name}."
     )
 
 
-@router.post("/feeders/sizes/{size_id}/delete")
+@router.post("/consumables/sizes/{size_id}/delete")
 def feeder_size_delete(
     size_id: int,
     db: Session = Depends(get_db),
@@ -689,7 +703,7 @@ def feeder_size_delete(
     size = db.get(FeederSize, size_id)
     item = size.item if size is not None else None
     if size is None or item is None or (item.owner_id != user.id and user.role != "admin"):
-        return flash_redirect("/feeders", "Feeder size not found.")
+        return flash_redirect("/consumables", "Feeder size not found.")
     name = size.name
     # Detach historical feeding logs so they survive the cascade — same
     # pattern as feeder_delete.
@@ -707,10 +721,10 @@ def feeder_size_delete(
     _clear_size_alerts(db, [size.id])
     db.delete(size)  # cascades to stock row and ledger rows
     db.commit()
-    return flash_redirect("/feeders", f"Deleted {item.name} — {name}.")
+    return flash_redirect("/consumables", f"Deleted {item.name} — {name}.")
 
 
-@router.post("/feeders/sizes/{size_id}/archive")
+@router.post("/consumables/sizes/{size_id}/archive")
 def feeder_size_archive(
     size_id: int,
     db: Session = Depends(get_db),
@@ -725,16 +739,89 @@ def feeder_size_archive(
     size = db.get(FeederSize, size_id)
     item = size.item if size is not None else None
     if size is None or item is None or (item.owner_id != user.id and user.role != "admin"):
-        return flash_redirect("/feeders", "Feeder size not found.")
+        return flash_redirect("/consumables", "Feeder size not found.")
     size.is_archived = not size.is_archived
     if size.is_archived:
         _clear_size_alerts(db, [size.id])
     db.commit()
     action = "Archived" if size.is_archived else "Unarchived"
-    return flash_redirect("/feeders", f"{action} {item.name} — {size.name}.")
+    return flash_redirect("/consumables", f"{action} {item.name} — {size.name}.")
 
 
 # ---------- Shopping list (per-keeper) ----------
+
+
+def _bulb_entries(
+    db: Session, user: User, all_keepers: bool, overrides: dict[int, ShoppingQtyOverride]
+) -> list[dict]:
+    """Shopping entries for due bulb replacements.
+
+    Every active ``bulb_replacement`` schedule that is due (its ``next_due_at``
+    lands on/before the viewer's local today) and has a bulb size set counts as
+    one bulb needed for that enclosure. Sizes needed by several enclosures are
+    consolidated into one entry with the total count. When the size's on-hand
+    stock already covers everything due, the size is left off the list;
+    otherwise the order quantity is the shortfall (or the user's pinned
+    override). These entries never raise low-stock alerts — they exist only
+    while a replacement cycle is due.
+    """
+    end_of_today = (
+        datetime.strptime(local_today(), "%Y-%m-%d")
+        .replace(hour=23, minute=59, second=59, tzinfo=local_tz())
+        .astimezone(timezone.utc)
+    )
+    q = (
+        select(Schedule)
+        .where(
+            Schedule.is_active.is_(True),
+            Schedule.kind == "bulb_replacement",
+            Schedule.feeder_size_id.isnot(None),
+            # Same text boundary as the dashboard's due-today query.
+            Schedule.next_due_at <= end_of_today.strftime("%Y-%m-%dT%H:%M:%S") + ".000Z",
+        )
+        .order_by(Schedule.next_due_at)
+    )
+    visible = schedule_visible_ids(db, user, all_keepers)
+    if visible is not None:
+        q = q.where(Schedule.id.in_(visible or [-1]))
+    needed: dict[int, int] = {}
+    for schedule in db.scalars(q).all():
+        needed[schedule.feeder_size_id] = needed.get(schedule.feeder_size_id, 0) + 1
+    entries = []
+    for size_id, count in needed.items():
+        size = db.get(FeederSize, size_id)
+        item = size.item if size is not None else None
+        if (
+            size is None
+            or item is None
+            or not item.is_active
+            or item.is_archived
+            or size.is_archived
+        ):
+            continue
+        stock = size.stock
+        on_hand = stock.quantity if stock is not None else 0
+        if on_hand >= count:
+            # Spares on hand cover every due replacement — nothing to buy.
+            continue
+        override = overrides.get(size.id)
+        entries.append(
+            {
+                "kind": "bulb",
+                "id": size.id,
+                "item_id": item.id,
+                "name": f"{item.name} — {size.name}",
+                "qty": on_hand,
+                "needed": count,
+                "order_qty": override.qty if override is not None else count - on_hand,
+                "qty_pinned": override is not None,
+                "supplier": size.supplier,
+                "location": item.storage_location,
+                "can_edit": can_edit(db, user, item),
+                "last_restocked": format_local_dt(size.last_restocked_at) or None,
+            }
+        )
+    return entries
 
 
 def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
@@ -745,6 +832,9 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
       ``order_qty`` resolved per-user (pinned override → restock-up-to minus
       stock → low-stock threshold) plus whether the user may act on it
       (``can_edit`` on the feeder);
+    - *bulb* entries: bulbs needed by due bulb-replacement schedules,
+      consolidated per size and skipped when on-hand stock covers them all
+      (see ``_bulb_entries``);
     - *manual* entries: the user's own ``shopping_list_items`` rows (custom
       or size-linked), where ``order_qty`` is the entry's desired quantity.
 
@@ -773,6 +863,10 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
         for size in item.sizes:
             if size.is_archived:
                 continue
+            if not size.restock:
+                # Buy-as-needed: no automatic low-stock cart entries. A due
+                # bulb cycle still adds the size via _bulb_entries below.
+                continue
             stock = size.stock
             if stock is None or stock.quantity > stock.low_stock_at:
                 continue
@@ -793,6 +887,7 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
                     "last_restocked": format_local_dt(size.last_restocked_at) or None,
                 }
             )
+    entries.extend(_bulb_entries(db, user, all_keepers, overrides))
     for entry in db.scalars(
         select(ShoppingListItem)
         .where(ShoppingListItem.owner_id == user.id)
@@ -814,13 +909,14 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
                 name = entry.custom_name or "Unknown item"
             linked = False
             supplier = entry.supplier
-            location = None
+            location = entry.location
             editable = False
         entries.append(
             {
                 "kind": "manual",
                 "id": entry.id,
                 "name": name,
+                "custom_name": entry.custom_name,
                 "qty": entry.desired_qty,
                 "order_qty": entry.desired_qty,
                 "supplier": supplier,
@@ -869,7 +965,7 @@ def _shopping_groups(entries: list[dict], supplier: str, location: str) -> list[
     return ordered
 
 
-@router.get("/feeders/shopping-list")
+@router.get("/consumables/shopping-list")
 def shopping_list_page(
     request: Request,
     supplier: str = "",
@@ -919,13 +1015,14 @@ def shopping_list_page(
     )
 
 
-@router.post("/feeders/shopping-list/items")
+@router.post("/consumables/shopping-list/items")
 def shopping_item_add(
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
     feeder_size_id: str = Form(""),
     custom_name: str = Form(""),
     supplier: str = Form(""),
+    location: str = Form(""),
     desired_qty: str = Form("1"),
     notes: str = Form(""),
 ):
@@ -944,50 +1041,70 @@ def shopping_item_add(
             or size.is_archived
             or not can_view(db, user, size.item)
         ):
-            return flash_redirect("/feeders/shopping-list", "That feeder size is not available.")
+            return flash_redirect("/consumables/shopping-list", "That feeder size is not available.")
     if not name and size is None:
-        return flash_redirect("/feeders/shopping-list", "Pick a feeder size or enter an item name.")
+        return flash_redirect("/consumables/shopping-list", "Pick a feeder size or enter an item name.")
     try:
         qty = max(1, int(desired_qty))
     except ValueError:
-        return flash_redirect("/feeders/shopping-list", "Quantity must be a whole number.")
+        return flash_redirect("/consumables/shopping-list", "Quantity must be a whole number.")
     db.add(
         ShoppingListItem(
             owner_id=user.id,
             feeder_size_id=size.id if size is not None else None,
             custom_name=name or None,
             supplier=supplier.strip() or None,
+            location=location.strip() or None,
             desired_qty=qty,
             notes=notes.strip() or None,
         )
     )
     db.commit()
     label = name or f"{size.item.name} — {size.name}"
-    return flash_redirect("/feeders/shopping-list", f"Added {label} to your shopping list.")
+    return flash_redirect("/consumables/shopping-list", f"Added {label} to your shopping list.")
 
 
-@router.post("/feeders/shopping-list/items/{item_id}")
+@router.post("/consumables/shopping-list/items/{item_id}")
 def shopping_item_update(
     item_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
     desired_qty: str = Form("1"),
+    custom_name: str | None = Form(None),
+    supplier: str | None = Form(None),
+    location: str | None = Form(None),
+    notes: str | None = Form(None),
 ):
+    """Update a manual shopping-list entry.
+
+    ``desired_qty`` is always applied (the original quick qty form). The
+    other fields use ``None`` sentinels: the edit form submits them only
+    when the entry is a free-form item (a size-linked entry's name and
+    location are derived from the feeder and hidden), so an absent field
+    means "leave as-is" while an empty string means "clear it".
+    """
     entry = db.get(ShoppingListItem, item_id)
     if entry is None or entry.owner_id != user.id:
-        return flash_redirect("/feeders/shopping-list", "Shopping list item not found.")
+        return flash_redirect("/consumables/shopping-list", "Shopping list item not found.")
     try:
         qty = max(1, int(desired_qty))
     except ValueError:
-        return flash_redirect("/feeders/shopping-list", "Quantity must be a whole number.")
+        return flash_redirect("/consumables/shopping-list", "Quantity must be a whole number.")
     entry.desired_qty = qty
+    if custom_name is not None:
+        entry.custom_name = custom_name.strip() or None
+    if supplier is not None:
+        entry.supplier = supplier.strip() or None
+    if location is not None:
+        entry.location = location.strip() or None
+    if notes is not None:
+        entry.notes = notes.strip() or None
     db.commit()
-    return flash_redirect(
-        "/feeders/shopping-list", f"Updated quantity for {entry.custom_name or entry.feeder_size.name if entry.feeder_size else entry.custom_name}."
-    )
+    label = entry.custom_name or (entry.feeder_size.name if entry.feeder_size else None) or "item"
+    return flash_redirect("/consumables/shopping-list", f"Updated {label}.")
 
 
-@router.post("/feeders/shopping-list/items/{item_id}/toggle")
+@router.post("/consumables/shopping-list/items/{item_id}/toggle")
 def shopping_item_toggle(
     item_id: int,
     db: Session = Depends(get_db),
@@ -995,14 +1112,14 @@ def shopping_item_toggle(
 ):
     entry = db.get(ShoppingListItem, item_id)
     if entry is None or entry.owner_id != user.id:
-        return flash_redirect("/feeders/shopping-list", "Shopping list item not found.")
+        return flash_redirect("/consumables/shopping-list", "Shopping list item not found.")
     entry.purchased = not entry.purchased
     db.commit()
     state = "purchased" if entry.purchased else "back on your list"
-    return flash_redirect("/feeders/shopping-list", f"Marked item as {state}.")
+    return flash_redirect("/consumables/shopping-list", f"Marked item as {state}.")
 
 
-@router.post("/feeders/shopping-list/items/{item_id}/delete")
+@router.post("/consumables/shopping-list/items/{item_id}/delete")
 def shopping_item_delete(
     item_id: int,
     db: Session = Depends(get_db),
@@ -1010,14 +1127,14 @@ def shopping_item_delete(
 ):
     entry = db.get(ShoppingListItem, item_id)
     if entry is None or entry.owner_id != user.id:
-        return flash_redirect("/feeders/shopping-list", "Shopping list item not found.")
+        return flash_redirect("/consumables/shopping-list", "Shopping list item not found.")
     name = entry.custom_name or (entry.feeder_size.name if entry.feeder_size else "item")
     db.delete(entry)
     db.commit()
-    return flash_redirect("/feeders/shopping-list", f"Removed {name} from your shopping list.")
+    return flash_redirect("/consumables/shopping-list", f"Removed {name} from your shopping list.")
 
 
-@router.post("/feeders/shopping-list/items/{item_id}/restock")
+@router.post("/consumables/shopping-list/items/{item_id}/restock")
 def shopping_item_restock(
     item_id: int,
     db: Session = Depends(get_db),
@@ -1031,11 +1148,11 @@ def shopping_item_restock(
     """
     entry = db.get(ShoppingListItem, item_id)
     if entry is None or entry.owner_id != user.id:
-        return flash_redirect("/feeders/shopping-list", "Shopping list item not found.")
+        return flash_redirect("/consumables/shopping-list", "Shopping list item not found.")
     size = _get_size_or_none(db, entry.feeder_size_id)
     if size is None or not can_edit(db, user, size.item):
         return flash_redirect(
-            "/feeders/shopping-list", "That item is no longer linked to an active feeder size."
+            "/consumables/shopping-list", "That item is no longer linked to an active feeder size."
         )
     stock = size.stock
     if stock is None:  # defensive; stock rows are created with each size
@@ -1044,7 +1161,7 @@ def shopping_item_restock(
     try:
         low_stock_alert = _apply_adjustment(db, size, stock, "restock", entry.desired_qty, "", user)
     except ValueError as exc:
-        return flash_redirect("/feeders/shopping-list", str(exc))
+        return flash_redirect("/consumables/shopping-list", str(exc))
     entry.purchased = True
     db.commit()
     # A small restock can leave stock at/below the threshold — push if the
@@ -1053,28 +1170,30 @@ def shopping_item_restock(
         scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
         scheduler._push_web([low_stock_alert])
     return flash_redirect(
-        "/feeders/shopping-list",
+        "/consumables/shopping-list",
         f"{size.item.name} — {size.name}: restocked {entry.desired_qty}, now {stock.quantity} in stock.",
     )
 
 
-@router.post("/feeders/sizes/{size_id}/restock")
+@router.post("/consumables/sizes/{size_id}/restock")
 def feeder_size_restock(
     size_id: int,
+    qty: int | None = Form(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_writer),
 ):
-    """One-click "Mark Restocked" for an auto low-stock entry.
+    """One-click "Mark Restocked" for an auto entry.
 
-    Restocks the size by its order quantity — this user's pinned override,
-    else restock-up-to minus stock, else the low-stock threshold (enough to
-    clear the low-stock state) — gated by ``can_edit`` on the feeder so
-    anyone the feeder is edit-shared with can act, no shopping list row
-    required.
+    Restocks the size by its order quantity — a ``qty`` form field when the
+    caller supplied one (the shopping list sends the displayed bulb-shortfall
+    quantity) — else this user's pinned override, else restock-up-to minus
+    stock, else the low-stock threshold (enough to clear the low-stock state)
+    — gated by ``can_edit`` on the feeder so anyone the feeder is edit-shared
+    with can act, no shopping list row required.
     """
     size = _get_size_or_none(db, size_id)
     if size is None or not can_edit(db, user, size.item):
-        return flash_redirect("/feeders/shopping-list", "Feeder size not found.")
+        return flash_redirect("/consumables/shopping-list", "Feeder size not found.")
     stock = size.stock
     if stock is None:  # defensive; stock rows are created with each size
         stock = FeederStock(feeder_size_id=size.id)
@@ -1085,11 +1204,11 @@ def feeder_size_restock(
             ShoppingQtyOverride.feeder_size_id == size.id,
         )
     )
-    quantity = _order_qty(stock, override)
+    quantity = qty if qty is not None else _order_qty(stock, override)
     try:
         low_stock_alert = _apply_adjustment(db, size, stock, "restock", quantity, "", user)
     except ValueError as exc:
-        return flash_redirect("/feeders/shopping-list", str(exc))
+        return flash_redirect("/consumables/shopping-list", str(exc))
     db.commit()
     # A pinned override smaller than the gap can leave stock at/below the
     # threshold — push if the alert was created or re-opened.
@@ -1097,12 +1216,12 @@ def feeder_size_restock(
         scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
         scheduler._push_web([low_stock_alert])
     return flash_redirect(
-        "/feeders/shopping-list",
+        "/consumables/shopping-list",
         f"{size.item.name} — {size.name}: restocked {quantity}, now {stock.quantity} in stock.",
     )
 
 
-@router.post("/feeders/sizes/{size_id}/order-qty")
+@router.post("/consumables/sizes/{size_id}/order-qty")
 def feeder_size_order_qty(
     size_id: int,
     db: Session = Depends(get_db),
@@ -1117,11 +1236,11 @@ def feeder_size_order_qty(
     """
     size = _get_size_or_none(db, size_id)
     if size is None or not can_edit(db, user, size.item):
-        return flash_redirect("/feeders/shopping-list", "Feeder size not found.")
+        return flash_redirect("/consumables/shopping-list", "Feeder size not found.")
     try:
         quantity = max(1, int(qty))
     except ValueError:
-        return flash_redirect("/feeders/shopping-list", "Order quantity must be a whole number.")
+        return flash_redirect("/consumables/shopping-list", "Order quantity must be a whole number.")
     override = db.scalar(
         select(ShoppingQtyOverride).where(
             ShoppingQtyOverride.user_id == user.id,
@@ -1134,12 +1253,12 @@ def feeder_size_order_qty(
         override.qty = quantity
     db.commit()
     return flash_redirect(
-        "/feeders/shopping-list",
+        "/consumables/shopping-list",
         f"Order quantity for {size.item.name} — {size.name} set to {quantity}.",
     )
 
 
-@router.post("/feeders/sizes/{size_id}/order-qty/reset")
+@router.post("/consumables/sizes/{size_id}/order-qty/reset")
 def feeder_size_order_qty_reset(
     size_id: int,
     db: Session = Depends(get_db),
@@ -1149,7 +1268,7 @@ def feeder_size_order_qty_reset(
     automatic restock-up-to / low-stock-threshold behavior."""
     size = _get_size_or_none(db, size_id)
     if size is None or not can_edit(db, user, size.item):
-        return flash_redirect("/feeders/shopping-list", "Feeder size not found.")
+        return flash_redirect("/consumables/shopping-list", "Feeder size not found.")
     override = db.scalar(
         select(ShoppingQtyOverride).where(
             ShoppingQtyOverride.user_id == user.id,
@@ -1160,11 +1279,11 @@ def feeder_size_order_qty_reset(
         db.delete(override)
         db.commit()
         return flash_redirect(
-            "/feeders/shopping-list",
+            "/consumables/shopping-list",
             f"Order quantity for {size.item.name} — {size.name} reset to automatic.",
         )
     return flash_redirect(
-        "/feeders/shopping-list",
+        "/consumables/shopping-list",
         f"No custom order quantity was set for {size.item.name} — {size.name}.",
     )
 
@@ -1172,7 +1291,7 @@ def feeder_size_order_qty_reset(
 # ---------- Stock adjustments (restock / waste / correction) ----------
 
 
-@router.post("/feeders/sizes/{size_id}/adjust")
+@router.post("/consumables/sizes/{size_id}/adjust")
 def feeder_stock_adjust(
     size_id: int,
     db: Session = Depends(get_db),
@@ -1183,7 +1302,7 @@ def feeder_stock_adjust(
 ):
     size = _get_size_or_none(db, size_id)
     if size is None or not can_edit(db, user, size.item):
-        return flash_redirect("/feeders", "Feeder size not found.")
+        return flash_redirect("/consumables", "Feeder size not found.")
     stock = size.stock
     if stock is None:  # defensive; stock rows are created with each size
         stock = FeederStock(feeder_size_id=size.id)
@@ -1193,11 +1312,11 @@ def feeder_stock_adjust(
     try:
         quantity_int = int(quantity)
     except ValueError:
-        return flash_redirect("/feeders", "Amount must be a whole number.")
+        return flash_redirect("/consumables", "Amount must be a whole number.")
     try:
         low_stock_alert = _apply_adjustment(db, size, stock, kind, quantity_int, note.strip(), user)
     except ValueError as exc:
-        return flash_redirect("/feeders", str(exc))
+        return flash_redirect("/consumables", str(exc))
     db.commit()
     # Push after the commit — _push_ha opens its own session and only logs
     # a warning on failure, so a bad HA state never fails the adjustment.
@@ -1207,16 +1326,23 @@ def feeder_stock_adjust(
         scheduler._push_ha(db.get(HASettings, 1), [low_stock_alert])
         scheduler._push_web([low_stock_alert])
     item, label = size.item, ADJUST_LABELS[kind]
+    # Corrections can go either way — show the sign so the flash reads
+    # "correction -3" vs "correction +3". Restock/discard are always
+    # positive, so abs() is just for display safety there.
+    if kind == "correction":
+        amount_text = f"{quantity_int:+d}"
+    else:
+        amount_text = str(abs(quantity_int))
     return flash_redirect(
-        "/feeders",
-        f"{item.name} — {size.name}: {label} {abs(quantity_int)}, now {stock.quantity} in stock.",
+        "/consumables",
+        f"{item.name} — {size.name}: {label} {amount_text}, now {stock.quantity} in stock.",
     )
 
 
 # ---------- Sharing ----------
 
 
-@router.post("/feeders/{item_id}/share")
+@router.post("/consumables/{item_id}/share")
 def feeder_share(
     item_id: int,
     db: Session = Depends(get_db),
@@ -1230,14 +1356,14 @@ def feeder_share(
         permission = "view"
     item = db.get(FeederItem, item_id)
     if item is None or not can_view(db, user, item):
-        return flash_redirect("/feeders", "Feeder not found.")
+        return flash_redirect("/consumables", "Feeder not found.")
     if not can_edit(db, user, item) or not can_manage(user):
-        return flash_redirect("/feeders", "Only the owner or an admin can manage shares.")
+        return flash_redirect("/consumables", "Only the owner or an admin can manage shares.")
     target = db.get(User, user_id)
     if target is None:
-        return flash_redirect("/feeders", "Unknown user.")
+        return flash_redirect("/consumables", "Unknown user.")
     if target.id == item.owner_id:
-        return flash_redirect(f"/feeders", f"{target.display_name} already owns this feeder.")
+        return flash_redirect(f"/consumables", f"{target.display_name} already owns this feeder.")
     existing = db.scalar(
         select(ResourceShare).where(
             ResourceShare.resource_type == "feeder",
@@ -1259,10 +1385,10 @@ def feeder_share(
         )
         message = f"Shared with {target.display_name} ({permission})."
     db.commit()
-    return flash_redirect("/feeders", message)
+    return flash_redirect("/consumables", message)
 
 
-@router.post("/feeders/{item_id}/unshare")
+@router.post("/consumables/{item_id}/unshare")
 def feeder_unshare(
     item_id: int,
     db: Session = Depends(get_db),
@@ -1273,9 +1399,9 @@ def feeder_unshare(
         return _login_redirect()
     item = db.get(FeederItem, item_id)
     if item is None or not can_view(db, user, item):
-        return flash_redirect("/feeders", "Feeder not found.")
+        return flash_redirect("/consumables", "Feeder not found.")
     if not can_edit(db, user, item) or not can_manage(user):
-        return flash_redirect("/feeders", "Only the owner or an admin can manage shares.")
+        return flash_redirect("/consumables", "Only the owner or an admin can manage shares.")
     share = db.scalar(
         select(ResourceShare).where(
             ResourceShare.resource_type == "feeder",
@@ -1289,10 +1415,10 @@ def feeder_unshare(
         message = "Share removed."
     else:
         message = "No share to remove."
-    return flash_redirect("/feeders", message)
+    return flash_redirect("/consumables", message)
 
 
-@router.post("/feeders/{item_id}/transfer")
+@router.post("/consumables/{item_id}/transfer")
 def feeder_transfer(
     item_id: int,
     db: Session = Depends(get_db),
@@ -1308,13 +1434,13 @@ def feeder_transfer(
     """
     item = db.get(FeederItem, item_id)
     if item is None or not (item.owner_id == user.id or user.role == "admin"):
-        return flash_redirect("/feeders", "Feeder not found.")
+        return flash_redirect("/consumables", "Feeder not found.")
     target = db.get(User, target_user_id)
     if target is None or target.role not in ("keeper", "admin"):
-        return flash_redirect("/feeders", "Transfer needs a keeper or admin.")
+        return flash_redirect("/consumables", "Transfer needs a keeper or admin.")
     target_name = target.display_name or target.email
     if target.id == item.owner_id:
-        return flash_redirect("/feeders", f"{target_name} already owns this feeder.")
+        return flash_redirect("/consumables", f"{target_name} already owns this feeder.")
     db.execute(
         delete(ResourceShare).where(
             ResourceShare.resource_type == "feeder",
@@ -1324,4 +1450,4 @@ def feeder_transfer(
     )
     item.owner_id = target.id
     db.commit()
-    return flash_redirect("/feeders", f"Transferred {item.name} to {target_name}.")
+    return flash_redirect("/consumables", f"Transferred {item.name} to {target_name}.")

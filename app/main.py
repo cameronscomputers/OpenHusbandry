@@ -29,6 +29,7 @@ from .database import SessionLocal, engine, get_db
 from .models import (
     Alert,
     Base,
+    BulbChange,
     Enclosure,
     Event,
     FeederItem,
@@ -45,6 +46,7 @@ from .models import (
 from .scoping import can_edit, schedule_visible_ids, visible_ids
 from .timeutil import format_local_date, local_today, local_tz, utc_to_local_date
 from . import scheduler
+from .routers import activity as activity_router
 from .routers import alerts as alerts_router
 from .routers import auth as auth_router
 from .routers import backup as backup_router
@@ -73,7 +75,7 @@ Base.metadata.create_all(engine)  # safety net; alembic upgrade head runs at boo
 # app/jinja.py, where the fmt_date / fmt_datetime filters are registered.
 # Per-module instances would each have their own Environment and the filters
 # would be missing — base.html uses them, which would 500 every page.
-from .jinja import templates  # noqa: E402
+from .jinja import _parse_stored, templates  # noqa: E402
 
 
 def _load_ha_status():
@@ -149,6 +151,7 @@ app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 app.mount("/photos", StaticFiles(directory=settings.photos_dir), name="photos")
+app.include_router(activity_router.router)
 app.include_router(auth_router.router)
 app.include_router(backup_router.router)
 app.include_router(bulk_router.router)
@@ -165,6 +168,25 @@ app.include_router(schedules_router.router)
 app.include_router(system_router.router)
 app.include_router(updates_router.router)
 app.include_router(alerts_router.router)
+
+
+# Legacy pre-rebrand URLs: /feeders/* → /consumables/* and /bulk/* →
+# /quick-actions/*. Kept so old bookmarks and links keep working; 302 (not
+# 301) so a cached redirect never outlives a future rename, query string
+# preserved. GET only — old form posts aren't bookmarkable.
+@app.get("/feeders", include_in_schema=False)
+@app.get("/feeders/{rest:path}", include_in_schema=False)
+@app.get("/bulk", include_in_schema=False)
+@app.get("/bulk/{rest:path}", include_in_schema=False)
+def legacy_rebrand_redirect(request: Request, rest: str = "") -> RedirectResponse:
+    path = request.url.path
+    if path.startswith("/feeders"):
+        target = "/consumables" + path[len("/feeders"):]
+    else:
+        target = "/quick-actions" + path[len("/bulk"):]
+    if request.url.query:
+        target = f"{target}?{request.url.query}"
+    return RedirectResponse(target, status_code=302)
 
 
 @app.get("/sw.js", include_in_schema=False)
@@ -201,6 +223,7 @@ KIND_LABELS = {
     "supplement": "Supplement",
     "weighing": "Weighing",
     "water_change": "Water change",
+    "bulb_replacement": "Bulb replacement",
     "custom": "Task",
 }
 
@@ -295,21 +318,6 @@ def home(
         reptile_count_query = reptile_count_query.where(Reptile.id.in_(reptile_ids or [-1]))
     reptile_count = db.scalar(reptile_count_query)
 
-    # Schedule-backed alerts only: snooze advances the due date, so it is only
-    # offered while the schedule is still active (same rule as the alerts
-    # page — paused schedules just resolve).
-    alert_schedules: dict = {}
-    schedule_alert_ids = {
-        a.reference_id for a in open_alerts if a.reference_type == "schedule"
-    }
-    if schedule_alert_ids:
-        for s in db.scalars(
-            select(Schedule).where(
-                Schedule.id.in_(schedule_alert_ids), Schedule.is_active.is_(True)
-            )
-        ):
-            alert_schedules[s.id] = s
-
     # Which open alerts resolve via restock: low-stock alerts whose size still
     # exists and the user can edit (same rule as the alerts page) — their
     # "Resolve" button links to the restock screen.
@@ -391,11 +399,13 @@ def home(
         .join(FeederStock, FeederStock.feeder_size_id == FeederSize.id)
         .where(
             # Strictly below the threshold, and only when one is set
-            # (low_stock_at = 0 disables alerting for the size).
+            # (low_stock_at = 0 disables alerting for the size). Buy-as-needed
+            # sizes (restock off) never show here, matching the alert engine.
             FeederStock.quantity < FeederStock.low_stock_at,
             FeederStock.low_stock_at > 0,
             FeederItem.is_archived.is_(False),
             FeederItem.track_inventory.is_(True),
+            FeederSize.restock.is_(True),
             FeederSize.is_archived.is_(False),
         )
         .order_by(FeederItem.name, FeederSize.name)
@@ -404,11 +414,20 @@ def home(
         low_stock_query = low_stock_query.where(FeederItem.id.in_(feeder_ids or [-1]))
     low_stock = db.execute(low_stock_query).all()
 
+    # Recent activity: feedings, care events and manual bulb changes from the
+    # last 7 days, merged into ONE list sorted by effective date. Each source
+    # is fetched separately (different shapes/scopes), then sorted together —
+    # previously the template rendered feedings and events as two lists, so a
+    # 5-day-old event appeared above a newer feeding. Bulk-page events store
+    # date-only ``occurred_at`` (local midnight via ``_parse_stored``);
+    # feedings and bulb changes store full UTC instants.
+    activity_cutoff = (end_of_today - timedelta(days=7)).strftime("%Y-%m-%d")
+
     feeding_query = (
         select(Feeding)
-        .where(Feeding.fed_at >= (end_of_today - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S"))
+        .where(Feeding.fed_at >= activity_cutoff)
         .order_by(Feeding.fed_at.desc())
-        .limit(8)
+        .limit(12)
     )
     if reptile_ids is not None:
         feeding_query = feeding_query.where(Feeding.reptile_id.in_(reptile_ids or [-1]))
@@ -420,14 +439,46 @@ def home(
     event_query = (
         select(Event)
         .where(Event.event_type.in_(event_types))
+        .where(Event.occurred_at >= activity_cutoff)
         .order_by(Event.occurred_at.desc())
-        .limit(8)
+        .limit(12)
     )
     if reptile_ids is not None:
         event_query = event_query.where(Event.reptile_id.in_(reptile_ids or [-1]))
     events = db.scalars(event_query).all()
     for e in events:
         e.reptile_name = reptile_names.get(e.reptile_id, "Unknown reptile")
+
+    bulb_query = (
+        select(BulbChange)
+        .where(BulbChange.occurred_at >= activity_cutoff)
+        .order_by(BulbChange.occurred_at.desc())
+        .limit(12)
+    )
+    if enclosure_ids is not None:
+        bulb_query = bulb_query.where(BulbChange.enclosure_id.in_(enclosure_ids or [-1]))
+    bulb_changes = db.scalars(bulb_query).all()
+    enclosure_names = {
+        enc.id: enc.name
+        for enc in db.scalars(select(Enclosure).where(Enclosure.id.in_([bc.enclosure_id for bc in bulb_changes] or [-1])))
+    }
+    size_labels: dict[int, str] = {}
+    for bc in bulb_changes:
+        if bc.bulb_size_id and bc.bulb_size_id not in size_labels:
+            size = db.get(FeederSize, bc.bulb_size_id)
+            size_labels[bc.bulb_size_id] = f"{size.item.name} — {size.name}" if size and size.item else ""
+
+    def _activity_key(row, attr: str) -> datetime:
+        # Feedings store ``fed_at``; events and bulb changes store ``occurred_at``.
+        return _parse_stored(getattr(row, attr)) or datetime.min.replace(tzinfo=timezone.utc)
+
+    recent_activity = sorted(
+        [{"kind": "feeding", "row": f, "at": _activity_key(f, "fed_at")} for f in feedings]
+        + [{"kind": "event", "row": e, "at": _activity_key(e, "occurred_at")} for e in events]
+        + [{"kind": "bulb", "row": bc, "at": _activity_key(bc, "occurred_at")} for bc in bulb_changes],
+        key=lambda entry: entry["at"],
+        reverse=True,
+    )[:12]
 
     response = templates.TemplateResponse(
         request,
@@ -438,7 +489,6 @@ def home(
             "flash": get_flash(request),
             "open_alerts": open_alerts,
             "open_alerts_total": len(open_alerts_all),
-            "alert_schedules": alert_schedules,
             "can_restock": can_restock,
             "reptile_count": reptile_count or 0,
             "kind_labels": KIND_LABELS,
@@ -446,11 +496,12 @@ def home(
             "due_schedules": due_schedules,
             "quick_log_prefills": quick_log_prefills,
             "quick_log_statuses": schedules_router.QUICK_LOG_STATUSES,
-            "size_options": schedules_router._size_options(db, user, all_keepers),
+            "size_options": schedules_router._size_options(db, user, all_keepers, exclude_category="Bulb"),
             "enclosure_cards": enclosure_cards,
             "low_stock": low_stock,
-            "feedings": feedings,
-            "events": events,
+            "recent_activity": recent_activity,
+            "enclosure_names": enclosure_names,
+            "size_labels": size_labels,
             "today": format_local_date(today),
         },
     )

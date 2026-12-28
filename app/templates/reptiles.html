@@ -74,13 +74,13 @@
         <img src="/photos/{{ reptile.photo_path }}" alt="{{ reptile.name }}" class="h-44 w-full object-cover transition group-hover:opacity-90">
       </button>
       {% else %}
-      <a href="/reptiles/{{ reptile.id }}" class="block">
+      <a href="/reptiles/{{ reptile.id }}{% if list_query %}?from={{ list_query | urlencode }}{% endif %}" class="block">
         <div class="flex h-44 w-full items-center justify-center bg-stone-100 dark:bg-stone-800 text-4xl text-stone-400 dark:text-stone-500">🦎</div>
       </a>
       {% endif %}
       <div class="p-4">
         <div class="flex items-center justify-between gap-2">
-          <a href="/reptiles/{{ reptile.id }}" class="text-base font-semibold text-stone-900 dark:text-stone-100 hover:text-scale-700 dark:hover:text-scale-300">{{ reptile.name }}</a>
+          <a href="/reptiles/{{ reptile.id }}{% if list_query %}?from={{ list_query | urlencode }}{% endif %}" class="text-base font-semibold text-stone-900 dark:text-stone-100 hover:text-scale-700 dark:hover:text-scale-300">{{ reptile.name }}</a>
           {% if reptile.status == 'sold' %}
           <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">sold</span>
           {% elif reptile.status == 'deceased' %}

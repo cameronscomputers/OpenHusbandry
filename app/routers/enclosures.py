@@ -22,17 +22,36 @@ from ..database import get_db
 from ..models import (
     HACache,
     HAHistory,
+    BulbChange,
     Enclosure,
+    EnclosureLamp,
+    FeederSize,
     ResourceShare,
     Reptile,
+    Schedule,
     User,
     UserNotificationPref,
 )
-from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped_filter, share_targets
-from ..timeutil import local_today, local_tz
+from ..scoping import (
+    can_edit,
+    can_manage,
+    can_view,
+    owner_display_name,
+    scoped_edit_filter,
+    scoped_filter,
+    share_targets,
+)
+from ..services.bulbs import (
+    bulb_change_deducted,
+    delete_bulb_change,
+    edit_bulb_change,
+    record_bulb_change,
+)
+from ..timeutil import is_future_date, local_today, local_tz, utc_to_local_date
 
 from ..jinja import templates  # shared env — see app/jinja.py
-from .schedules import purge_schedules_for
+from .reptiles import SEXES
+from .schedules import _size_options, purge_schedules_for
 
 router = APIRouter()
 
@@ -250,16 +269,41 @@ def enclosure_list(
 @router.get("/enclosures/new")
 def enclosure_new(
     request: Request,
+    all_keepers: bool = Depends(get_all_keepers),
     user: User | None = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     if user is None:
         return _login_redirect()
     if user.role == "viewer":
         return flash_redirect("/enclosures", VIEWER_READONLY)
+    # Active reptiles the user may edit — candidates for housing in the new
+    # enclosure. Includes reptiles already in another enclosure (moving them
+    # is allowed); the template shows their current home as a hint.
+    candidates: list[Reptile] = []
+    enclosure_names: dict[int, str] = {}
+    scope = scoped_edit_filter(Reptile, user, db, "reptile", all_keepers)
+    stmt = select(Reptile).where(Reptile.status == "active")
+    if scope is not None:
+        stmt = stmt.where(scope)
+    candidates = list(db.scalars(stmt.order_by(Reptile.name)).all())
+    housed_ids = {r.enclosure_id for r in candidates if r.enclosure_id is not None}
+    if housed_ids:
+        enclosure_names = {
+            e.id: e.name
+            for e in db.scalars(select(Enclosure).where(Enclosure.id.in_(housed_ids))).all()
+        }
     return _render(
         request,
         "enclosure_form.html",
-        {"user": user, "settings": get_settings(), "enclosure": None, "error": None},
+        {
+            "user": user,
+            "settings": get_settings(),
+            "enclosure": None,
+            "error": None,
+            "reptile_candidates": candidates,
+            "enclosure_names": enclosure_names,
+        },
     )
 
 
@@ -270,6 +314,10 @@ def enclosure_create(
     name: str = Form(""),
     location: str = Form(""),
     notes: str = Form(""),
+    reptile_name: str = Form(""),
+    reptile_species: str = Form(""),
+    reptile_sex: str = Form("unknown"),
+    existing_reptile_id: str = Form(""),
 ):
     if user is None:
         return _login_redirect()
@@ -278,6 +326,49 @@ def enclosure_create(
     name = name.strip()
     if not name:
         return flash_redirect("/enclosures/new", "Enclosure name is required.")
+    # Optional first reptile — either a new one (same minimum as
+    # /reptiles/new: name + species) or an existing one moved in here.
+    reptile_name = reptile_name.strip()
+    reptile_species = reptile_species.strip()
+    existing_reptile_id = existing_reptile_id.strip()
+    if bool(reptile_name) and existing_reptile_id:
+        return flash_redirect(
+            "/enclosures/new",
+            "Pick either a new reptile or an existing one — not both.",
+        )
+    if bool(reptile_name) != bool(reptile_species):
+        return flash_redirect(
+            "/enclosures/new",
+            "Reptile name and species are both required (or leave both blank).",
+        )
+    existing_reptile = None
+    if existing_reptile_id:
+        try:
+            rid = int(existing_reptile_id)
+        except ValueError:
+            rid = -1
+        existing_reptile = db.get(Reptile, rid)
+        if existing_reptile is None or not can_edit(db, user, existing_reptile):
+            return flash_redirect("/enclosures/new", "Reptile not found.")
+        if existing_reptile.status != "active":
+            return flash_redirect(
+                "/enclosures/new",
+                f"{existing_reptile.name} is marked {existing_reptile.status} — "
+                "only active reptiles can be housed.",
+            )
+    if reptile_name:
+        # Per-owner unique names — check before creating anything so a clash
+        # doesn't leave a half-built enclosure behind.
+        if db.scalars(
+            select(Reptile).where(Reptile.owner_id == user.id, Reptile.name == reptile_name)
+        ).first() is not None:
+            return flash_redirect(
+                "/enclosures/new",
+                f"A reptile named {reptile_name} already exists — pick another "
+                "name or leave the reptile fields blank.",
+            )
+        if reptile_sex not in SEXES:
+            reptile_sex = "unknown"
     enclosure = Enclosure(
         name=name,
         location=location.strip() or None,
@@ -290,6 +381,47 @@ def enclosure_create(
     except IntegrityError:
         db.rollback()
         return flash_redirect("/enclosures", "An enclosure with that name already exists.")
+    if existing_reptile is not None:
+        # Move the existing reptile into the new enclosure. Whatever it was
+        # housed in before (if anything) is vacated — schedules and shares
+        # on the reptile itself travel with it.
+        moved_from = existing_reptile.enclosure_id
+        existing_reptile.enclosure_id = enclosure.id
+        db.commit()
+        if moved_from is not None:
+            return flash_redirect(
+                f"/enclosures/{enclosure.id}",
+                f"Created enclosure {enclosure.name} and moved {existing_reptile.name} "
+                "into it from their previous enclosure.",
+            )
+        return flash_redirect(
+            f"/enclosures/{enclosure.id}",
+            f"Created enclosure {enclosure.name} and added {existing_reptile.name}.",
+        )
+    if reptile_name:
+        reptile = Reptile(
+            name=reptile_name,
+            species=reptile_species,
+            sex=reptile_sex,
+            enclosure_id=enclosure.id,
+            owner_id=user.id,
+        )
+        db.add(reptile)
+        try:
+            db.commit()
+        except IntegrityError:
+            # Race against the per-owner name check above — the enclosure
+            # still exists, so just report the reptile wasn't added.
+            db.rollback()
+            return flash_redirect(
+                f"/enclosures/{enclosure.id}",
+                f"Created enclosure {enclosure.name}, but a reptile named "
+                f"{reptile_name} already exists — add it from the reptiles page.",
+            )
+        return flash_redirect(
+            f"/enclosures/{enclosure.id}",
+            f"Created enclosure {enclosure.name} and added {reptile_name}.",
+        )
     return flash_redirect(f"/enclosures/{enclosure.id}", f"Created enclosure {enclosure.name}.")
 
 
@@ -299,6 +431,7 @@ def enclosure_detail(
     enclosure_id: int,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
+    all_keepers: bool = Depends(get_all_keepers),
 ):
     if user is None:
         return _login_redirect()
@@ -322,6 +455,82 @@ def enclosure_detail(
         if can_transfer_enclosure
         else []
     )
+    # Bulb-replacement schedules targeting this enclosure, with the resolved
+    # bulb and whether the cycle is due/overdue (viewer-local day). A schedule
+    # on a visible enclosure is always visible here (schedule scoping keys off
+    # the linked target), so no extra visibility filter is needed.
+    today = local_today()
+    bulb_rows = []
+    for s in db.scalars(
+        select(Schedule)
+        .where(
+            Schedule.target_type == "enclosure",
+            Schedule.target_id == enclosure.id,
+            Schedule.kind == "bulb_replacement",
+        )
+        .order_by(Schedule.name)
+    ).all():
+        size = db.get(FeederSize, s.feeder_size_id) if s.feeder_size_id else None
+        bulb_label = None
+        if size is not None and size.item is not None and not size.is_archived and not size.item.is_archived:
+            bulb_label = f"{size.item.name} — {size.name}"
+        # Mirrors the deduct condition in schedules.schedule_done: a tracked,
+        # non-archived item with a size attached has live stock to deduct.
+        bulb_deductable = (
+            size is not None
+            and size.item is not None
+            and size.item.track_inventory
+            and not size.item.is_archived
+        )
+        due_local = utc_to_local_date(s.next_due_at)
+        bulb_rows.append(
+            {
+                "schedule": s,
+                "bulb_label": bulb_label,
+                "bulb_deductable": bulb_deductable,
+                "due_local": due_local,
+                "due": due_local <= today,
+                "overdue": due_local < today,
+            }
+        )
+    # Lamp config for this enclosure (name + optional linked bulb size) and
+    # the size choices for the log-change form / lamp editor.
+    lamps = sorted(enclosure.lamps, key=lambda l: l.name.lower())
+    lamp_rows = []
+    for lamp in lamps:
+        size = db.get(FeederSize, lamp.bulb_size_id) if lamp.bulb_size_id else None
+        size_label = None
+        if size is not None and size.item is not None and not size.is_archived and not size.item.is_archived:
+            size_label = f"{size.item.name} — {size.name}"
+        lamp_rows.append({"lamp": lamp, "size_label": size_label})
+    can_edit_enclosure = can_edit(db, user, enclosure)
+    # Bulb-change forms offer only sizes from the "Bulb" consumable category
+    # (case-insensitive — legacy rows may be lowercase); prey sizes belong to
+    # the feeding forms instead.
+    bulb_size_choices = _size_options(db, user, all_keepers, category="Bulb") if can_edit_enclosure else []
+    # Recent manual bulb changes (newest first), with the edit-form prefill:
+    # the stored date as a local day, and whether the record actually took
+    # bulbs off the ledger (drives the "Adjust Inventory" checkbox state).
+    bulb_change_rows = []
+    for bc in db.scalars(
+        select(BulbChange)
+        .where(BulbChange.enclosure_id == enclosure.id)
+        .order_by(BulbChange.occurred_at.desc(), BulbChange.id.desc())
+        .limit(10)
+    ).all():
+        size = db.get(FeederSize, bc.bulb_size_id) if bc.bulb_size_id else None
+        size_label = None
+        if size is not None and size.item is not None:
+            size_label = f"{size.item.name} — {size.name}"
+        bulb_change_rows.append(
+            {
+                "change": bc,
+                "size_label": size_label,
+                "user_name": bc.user.display_name if bc.user is not None else None,
+                "date_local": utc_to_local_date(bc.occurred_at),
+                "deducted": bulb_change_deducted(db, bc),
+            }
+        )
     return _render(
         request,
         "enclosure_detail.html",
@@ -330,7 +539,12 @@ def enclosure_detail(
             "settings": get_settings(),
             "enclosure": enclosure,
             "reptiles": reptiles,
-            "today": local_today(),
+            "today": today,
+            "bulb_rows": bulb_rows,
+            "lamp_rows": lamp_rows,
+            "bulb_size_choices": bulb_size_choices,
+            "can_edit_enclosure": can_edit_enclosure,
+            "bulb_change_rows": bulb_change_rows,
             "tiles": tiles,
             "unit_for": {t["entity_id"]: t["value"] for t in tiles.get(enclosure.id, [])},
             "sparklines": _ha_sparklines(db, enclosure),
@@ -341,6 +555,190 @@ def enclosure_detail(
             **_share_context(db, user, enclosure),
         },
     )
+
+
+@router.post("/enclosures/{enclosure_id}/lamps")
+def lamp_add(
+    enclosure_id: int,
+    name: str = Form(""),
+    bulb_size_id: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    """Add a lamp to the enclosure's config (name + optional bulb size)."""
+    if user is None:
+        return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect(f"/enclosures/{enclosure_id}", VIEWER_READONLY)
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not can_edit(db, user, enclosure):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    name = name.strip()
+    if not name:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Lamp name is required.")
+    size_id = int(bulb_size_id) if bulb_size_id.strip().isdigit() else None
+    if size_id is not None:
+        size = db.get(FeederSize, size_id)
+        if size is None or size.is_archived or size.item is None or size.item.is_archived:
+            return flash_redirect(f"/enclosures/{enclosure_id}", "Unknown bulb size.")
+    existing = db.scalar(
+        select(EnclosureLamp).where(
+            EnclosureLamp.enclosure_id == enclosure_id, EnclosureLamp.name == name
+        )
+    )
+    if existing is not None:
+        existing.bulb_size_id = size_id
+        db.commit()
+        return flash_redirect(
+            f"/enclosures/{enclosure_id}", f"Lamp {name} updated."
+        )
+    db.add(EnclosureLamp(enclosure_id=enclosure_id, name=name, bulb_size_id=size_id))
+    db.commit()
+    return flash_redirect(f"/enclosures/{enclosure_id}", f"Lamp {name} added.")
+
+
+@router.post("/enclosures/{enclosure_id}/lamps/{lamp_id}/delete")
+def lamp_delete(
+    enclosure_id: int,
+    lamp_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    if user is None:
+        return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect(f"/enclosures/{enclosure_id}", VIEWER_READONLY)
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not can_edit(db, user, enclosure):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    lamp = db.get(EnclosureLamp, lamp_id)
+    if lamp is None or lamp.enclosure_id != enclosure_id:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Lamp not found.")
+    db.delete(lamp)
+    db.commit()
+    return flash_redirect(f"/enclosures/{enclosure_id}", f"Removed lamp {lamp.name}.")
+
+
+@router.post("/enclosures/{enclosure_id}/bulb-change")
+def enclosure_bulb_change(
+    enclosure_id: int,
+    bulb_size_id: str = Form(""),
+    occurred_at: str = Form(""),
+    notes: str = Form(""),
+    quantity: str = Form("1"),
+    deduct_stock: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    """Log a manual bulb change from the enclosure page. The bulb size is
+    required; stock deduction is opt-in via the checkbox (default ON in the
+    form); ``quantity`` is the number of bulbs replaced (blank/invalid falls
+    back to 1)."""
+    if user is None:
+        return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect(f"/enclosures/{enclosure_id}", VIEWER_READONLY)
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not can_edit(db, user, enclosure):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    occurred_at = occurred_at.strip()
+    if occurred_at and is_future_date(occurred_at):
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Date can't be in the future.")
+    # The bulb size is required: reject empty/unresolvable rows before writing.
+    size = db.get(FeederSize, int(bulb_size_id)) if bulb_size_id.strip().isdigit() else None
+    if size is None:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Choose a bulb size.")
+    if size.is_archived or size.item is None or size.item.is_archived:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Unknown bulb size.")
+    try:
+        qty = max(1, int(quantity.strip() or 1))
+    except ValueError:
+        qty = 1
+    ok, message = record_bulb_change(
+        db,
+        enclosure=enclosure,
+        bulb_size=size,
+        user=user,
+        date_str=occurred_at,
+        notes=notes,
+        quantity=qty,
+        deduct=deduct_stock.strip() not in ("", "0", "false", "off"),
+    )
+    return flash_redirect(f"/enclosures/{enclosure_id}", message)
+
+
+@router.post("/enclosures/{enclosure_id}/bulb-change/{change_id}/edit")
+def enclosure_bulb_change_edit(
+    enclosure_id: int,
+    change_id: int,
+    bulb_size_id: str = Form(""),
+    occurred_at: str = Form(""),
+    notes: str = Form(""),
+    quantity: str = Form("1"),
+    deduct_stock: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    """Update a logged bulb change from the enclosure page. The bulb size is
+    required; stock is adjusted by the difference between the old and new
+    deduction (see ``edit_bulb_change``); an out-of-stock edit is rejected
+    without changes."""
+    if user is None:
+        return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect(f"/enclosures/{enclosure_id}", VIEWER_READONLY)
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not can_edit(db, user, enclosure):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    change = db.get(BulbChange, change_id)
+    if change is None or change.enclosure_id != enclosure_id:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Bulb change not found.")
+    occurred_at = occurred_at.strip()
+    if occurred_at and is_future_date(occurred_at):
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Date can't be in the future.")
+    # The bulb size is required: reject empty/unresolvable rows before writing.
+    size = db.get(FeederSize, int(bulb_size_id)) if bulb_size_id.strip().isdigit() else None
+    if size is None:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Choose a bulb size.")
+    if size.is_archived or size.item is None or size.item.is_archived:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Unknown bulb size.")
+    try:
+        qty = max(1, int(quantity.strip() or 1))
+    except ValueError:
+        qty = 1
+    ok, message = edit_bulb_change(
+        db,
+        change=change,
+        bulb_size=size,
+        user=user,
+        date_str=occurred_at,
+        notes=notes,
+        quantity=qty,
+        deduct=deduct_stock.strip() not in ("", "0", "false", "off"),
+    )
+    return flash_redirect(f"/enclosures/{enclosure_id}", message)
+
+
+@router.post("/enclosures/{enclosure_id}/bulb-change/{change_id}/delete")
+def enclosure_bulb_change_delete(
+    enclosure_id: int,
+    change_id: int,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_current_user),
+):
+    """Delete a logged bulb change and return any deducted bulbs to stock."""
+    if user is None:
+        return _login_redirect()
+    if user.role == "viewer":
+        return flash_redirect(f"/enclosures/{enclosure_id}", VIEWER_READONLY)
+    enclosure = db.get(Enclosure, enclosure_id)
+    if enclosure is None or not can_edit(db, user, enclosure):
+        return flash_redirect("/enclosures", "Enclosure not found.")
+    change = db.get(BulbChange, change_id)
+    if change is None or change.enclosure_id != enclosure_id:
+        return flash_redirect(f"/enclosures/{enclosure_id}", "Bulb change not found.")
+    message = delete_bulb_change(db, change, user)
+    return flash_redirect(f"/enclosures/{enclosure_id}", message)
 
 
 @router.get("/enclosures/{enclosure_id}/edit")

@@ -15,12 +15,10 @@
           {% for t in tasks %}{{ task_labels[t] }}{{ ", " if not loop.last }}{% endfor %}
         </dd>
       </div>
-      {% if occurred_at %}
       <div>
-        <dt class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Event date</dt>
-        <dd class="text-stone-700 dark:text-stone-300">{{ occurred_at }}</dd>
+        <dt class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Date</dt>
+        <dd class="text-stone-700 dark:text-stone-300">{{ occurred_at if occurred_at else "today" }}</dd>
       </div>
-      {% endif %}
       {% if notes %}
       <div class="sm:col-span-2">
         <dt class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Notes</dt>
@@ -30,9 +28,9 @@
     </dl>
   </div>
 
-  <form method="post" action="/bulk" class="space-y-6"
+  <form method="post" action="/quick-actions" class="space-y-6"
         onsubmit="return window.bulkSubmitGuard ? window.bulkSubmitGuard(event) : true;">
-    {# Carry everything back to /bulk: tasks, selected reptiles, dates, notes. #}
+    {# Carry everything back to /quick-actions: tasks, selected reptiles, date, notes. #}
     {% for t in tasks %}
     <input type="hidden" name="tasks" value="{{ t }}">
     {% endfor %}
@@ -154,7 +152,7 @@
     </div>
 
     <div class="flex items-center justify-end gap-3">
-      <a href="/bulk" class="btn-secondary">Back</a>
+      <a href="/quick-actions" class="btn-secondary">Back</a>
       <button type="submit" id="bulk-apply" class="btn-primary">Apply now</button>
     </div>
   </form>

@@ -4,7 +4,7 @@
 <div class="mx-auto max-w-xl space-y-6">
   <div class="flex items-baseline justify-between">
     <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Restock stock</h1>
-    <a href="/alerts" class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Back to alerts</a>
+    <a href="{{ return_to or '/alerts' }}" class="text-sm font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{% if return_to == '/' %}Back to dashboard{% else %}Back to alerts{% endif %}</a>
   </div>
 
   <div class="card space-y-3 p-5">
@@ -19,6 +19,7 @@
 
     <form method="post" action="/alerts/{{ alert.id }}/restock"
           class="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <input type="hidden" name="return_to" value="{{ return_to or '/alerts' }}">
       <div class="flex-1">
         <label for="restock-qty" class="label">How many are being added?</label>
         <input type="number" id="restock-qty" name="quantity" class="input w-full"
@@ -34,6 +35,7 @@
     </form>
 
     <form method="post" action="/alerts/{{ alert.id }}/resolve" class="pt-2">
+      <input type="hidden" name="return_to" value="{{ return_to or '/alerts' }}">
       <button type="submit" class="text-sm font-medium text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100">
         Resolve without restocking
       </button>

@@ -14,7 +14,7 @@ import json
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -47,6 +47,7 @@ from .schedules import close_due_feeding_schedules
 from ..timeutil import (
     is_future_local,
     local_now_input,
+    local_today,
     parse_local_datetime,
     utc_to_local_input,
 )
@@ -89,8 +90,11 @@ def _low_stock_alert(
     check would — and returns it when a row was created or re-opened, so the
     caller can push the HA notification. Returns None when an identical
     alert is already open, and when the size is not low (stock at or above
-    the threshold, or no threshold set — 0 disables alerting).
+    the threshold, or no threshold set — 0 disables alerting). Buy-as-needed
+    sizes (``restock`` off) never alert.
     """
+    if not size.restock:
+        return None
     if stock.low_stock_at <= 0 or stock.quantity >= stock.low_stock_at:
         return None
     key = f"low_stock:feeder_size:{size.id}"
@@ -124,10 +128,17 @@ def _reptile_options(
 
 
 def _size_options(
-    db: Session, user: User | None = None, all_keepers: bool = False
+    db: Session,
+    user: User | None = None,
+    all_keepers: bool = False,
+    category: str | None = None,
+    exclude_category: str | None = None,
 ) -> list[tuple[int, str]]:
     """Sizes of active feeders the user owns or has an ``edit`` share on
-    (``user=None`` = unscoped)."""
+    (``user=None`` = unscoped). ``category`` restricts the list to sizes whose
+    feeder item belongs to that category; ``exclude_category`` drops one
+    (e.g. ``"Bulb"`` for feeding forms). Both match case-insensitively —
+    legacy rows may be lowercase."""
     query = (
         select(FeederSize)
         .join(FeederItem, FeederSize.feeder_item_id == FeederItem.id)
@@ -138,6 +149,10 @@ def _size_options(
         )
         .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
     )
+    if category is not None:
+        query = query.where(func.lower(FeederItem.category) == category.lower())
+    if exclude_category is not None:
+        query = query.where(func.lower(FeederItem.category) != exclude_category.lower())
     if user is not None:
         feeder_scope = scoped_edit_filter(FeederItem, user, db, "feeder", all_keepers)
         if feeder_scope is not None:
@@ -155,18 +170,11 @@ def _last_feeding(db: Session, reptile_id: int) -> Feeding | None:
     )
 
 
-def _prefill_form(
-    request: Request,
-    db: Session,
-    user: User,
-    reptile_id: int | None,
-    error: str | None = None,
-    all_keepers: bool = False,
-):
-    """Build the feeding form context, prefilling from the reptile's last feeding."""
-    # Sizes whose feeder doesn't track stock (consumables) — the form hides the
-    # deduct-from-stock checkbox for these (the server refuses to deduct anyway).
-    untracked_ids = [
+def _untracked_size_ids(db: Session) -> list[int]:
+    """IDs of sizes whose feeder doesn't track stock (consumables) — forms
+    hide the deduct-from-stock checkbox for these (the server refuses to
+    deduct anyway)."""
+    return [
         s.id
         for s in db.scalars(
             select(FeederSize)
@@ -179,12 +187,26 @@ def _prefill_form(
             )
         )
     ]
+
+
+def _prefill_form(
+    request: Request,
+    db: Session,
+    user: User,
+    reptile_id: int | None,
+    error: str | None = None,
+    all_keepers: bool = False,
+):
+    """Build the feeding form context, prefilling from the reptile's last feeding."""
+    untracked_ids = _untracked_size_ids(db)
     context = {
         "user": user,
         "settings": get_settings(),
         "reptile_id": reptile_id,
         "reptiles": _reptile_options(db, user, all_keepers),
-        "sizes": _size_options(db, user, all_keepers),
+        # Feeding forms offer prey/diet sizes only — bulbs belong to the
+        # enclosure's bulb-change forms, never to a reptile's diet.
+        "sizes": _size_options(db, user, all_keepers, exclude_category="Bulb"),
         "untracked_size_ids_json": json.dumps(untracked_ids),
         "accepted_options": ACCEPTED_OPTIONS,
         "feed_types": FEED_TYPES,
@@ -282,16 +304,25 @@ def feeding_create(
     if count_int <= 0:
         return flash_redirect("/feedings/new", "Count must be at least 1.")
 
-    # Optional date/time for when the feeding happened; defaults to now.
-    # Stored as a UTC timestamp like every other record.
+    # Optional date for when the feeding happened; defaults to now. Date-only
+    # values (the /activity form) follow the bulk convention: today means "at
+    # the current time", an earlier date means that day's local midnight.
+    # Datetime values (the /feedings/new form) are stored as-is. All stored
+    # as a UTC timestamp like every other record.
     fed_at_utc = utcnow()
-    if fed_at.strip():
+    fed_at_raw = fed_at.strip()
+    if fed_at_raw:
         parsed = parse_local_datetime(fed_at)
         if parsed is None:
             return flash_redirect("/feedings/new", "Feeding date/time is not in a valid format.")
         if is_future_local(parsed):
             return flash_redirect("/feedings/new", "Feeding date/time can't be in the future.")
-        fed_at_utc = parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if len(fed_at_raw) == 10 and fed_at_raw == local_today():
+            # Date-only "today" (e.g. the untouched /activity form): log at
+            # the current time rather than local midnight.
+            fed_at_utc = utcnow()
+        else:
+            fed_at_utc = parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     size: FeederSize | None = None
     size_id = int(feeder_size_id) if feeder_size_id.strip() else None
@@ -432,6 +463,9 @@ def _render_edit(
                 FeederItem.is_active.is_(True),
                 FeederItem.is_archived.is_(False),
                 FeederSize.is_archived.is_(False),
+                # Bulbs are never a valid feeding size (same scoping as the
+                # create form's list).
+                func.lower(FeederItem.category) != "bulb",
             )
             .order_by(FeederItem.name, FeederSize.sort_order, FeederSize.name)
         )

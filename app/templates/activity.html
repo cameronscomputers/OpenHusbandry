@@ -1,0 +1,245 @@
+{% extends "base.html" %}
+{% block title %}Log activity · {{ settings.app_name }}{% endblock %}
+{% block content %}
+{# JSON payloads go through window.* (script tag), not inline in x-data:
+   Jinja's tojson escapes <, >, & and ' but not ", so inline JSON would
+   terminate the double-quoted attribute and break Alpine. Same pattern as
+   bulk.html. #}
+<script>
+  window.activityPrefill = {{ prefill_by_reptile | tojson }};
+  window.activityDefaults = {{ default_by_reptile | tojson }};
+  window.activityUntracked = {{ untracked_size_ids | tojson }};
+  window.activityLamps = {{ lamps_by_enclosure | tojson }};
+</script>
+{# One page, two target types: the dropdown picks Reptile or Enclosure, and
+   the matching activity form shows. Feeding posts to /feedings; bulb change
+   posts to /enclosures/{id}/bulb-change — same endpoints as the dedicated
+   forms, so all validation/stock logic stays in one place. Future enclosure
+   activities slot in below the bulb card. #}
+<div class="mx-auto max-w-xl space-y-6"
+     x-data="{
+       targetType: 'reptile',
+       // --- feeding (reptile target) ---
+       reptileId: '',
+       sizeId: '',
+       count: 1,
+       accepted: 'accepted',
+       feedType: 'frozen_thawed',
+       assisted: false,
+       prefill: window.activityPrefill,
+       defaults: window.activityDefaults,
+       untracked: window.activityUntracked,
+       // Last feeding wins; else the profile default; else clean form.
+       onReptileChange() {
+         const p = this.prefill[this.reptileId];
+         const d = this.defaults[this.reptileId];
+         if (p) {
+           this.sizeId = p.size_id ? String(p.size_id) : '';
+           this.count = p.count;
+           this.accepted = p.accepted;
+           this.feedType = p.feed_type || 'frozen_thawed';
+           this.assisted = p.assisted;
+         } else if (d) {
+           this.sizeId = d.size_id ? String(d.size_id) : '';
+           this.count = d.qty || 1;
+           this.accepted = 'accepted';
+           this.feedType = 'frozen_thawed';
+           this.assisted = false;
+         } else {
+           this.sizeId = '';
+           this.count = 1;
+           this.accepted = 'accepted';
+           this.feedType = 'frozen_thawed';
+           this.assisted = false;
+         }
+       },
+       // --- bulb change (enclosure target) ---
+       enclosureId: '',
+       bulbSizeId: '',
+       bulbQty: 1,
+       lamps: window.activityLamps,
+       // Prefill the bulb size from the enclosure's first configured lamp.
+       onEnclosureChange() {
+         const list = this.lamps[this.enclosureId];
+         this.bulbSizeId = (list && list.length) ? String(list[0].size_id) : '';
+       },
+     }">
+  <div>
+    <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Log activity</h1>
+    <p class="mt-0.5 text-sm text-stone-500 dark:text-stone-400">Pick what you're caring for, then log it.</p>
+  </div>
+
+  <div>
+    <label for="activity-target" class="label">Target</label>
+    <select id="activity-target" x-model="targetType" class="input sm:max-w-xs">
+      <option value="reptile">Reptile</option>
+      <option value="enclosure">Enclosure</option>
+    </select>
+  </div>
+
+  {% if user.role == 'viewer' %}
+  <div class="card p-8 text-center">
+    <p class="text-sm text-stone-500 dark:text-stone-400">You have read-only access — activity logging is disabled for viewers.</p>
+  </div>
+  {% else %}
+
+  {# ---------- Reptile: feeding ---------- #}
+  <div x-show="targetType === 'reptile'" x-cloak>
+    {% if not reptiles or not sizes %}
+    <div class="card p-8 text-center">
+      <p class="text-sm text-stone-500 dark:text-stone-400">
+        {% if not reptiles %}No active reptiles yet. Add a reptile before logging feedings.{% else %}No feeder sizes yet. Add consumables and sizes first.{% endif %}
+      </p>
+    </div>
+    {% else %}
+    <form method="post" action="/feedings" class="card space-y-5 p-5">
+      <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Log a feeding</h2>
+      <div>
+        <label for="feeding-reptile" class="label">Reptile</label>
+        <select id="feeding-reptile" name="reptile_id" class="input" required x-model="reptileId" @change="onReptileChange()">
+          <option value="" disabled>Choose a reptile…</option>
+          {% for rid, rname in reptiles %}
+          <option value="{{ rid }}">{{ rname }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div>
+        <label for="feeding-size" class="label">Feeder</label>
+        <select id="feeding-size" name="feeder_size_id" class="input" required x-model="sizeId">
+          <option value="" disabled>Choose a feeder size…</option>
+          {% for sid, slabel in sizes %}
+          <option value="{{ sid }}">{{ slabel }}</option>
+          {% endfor %}
+        </select>
+        <label class="mt-2 flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+          <input type="checkbox" name="save_default" value="on">
+          Use this as the default feeder for the selected reptile
+        </label>
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Prefilled from the last feeding, or the profile default. Checking this updates the profile default to what you log.</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div>
+          <label for="feeding-count" class="label">Count</label>
+          <input type="number" id="feeding-count" name="count" class="input" min="1" step="1" x-model="count" required>
+        </div>
+        <div>
+          <label for="feeding-accepted" class="label">Response</label>
+          <select id="feeding-accepted" name="accepted" class="input" x-model="accepted">
+            {% for opt in accepted_options %}
+            <option value="{{ opt }}">{{ opt | capitalize }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-span-2">
+          <label for="feeding-type" class="label">Feed type</label>
+          <select id="feeding-type" name="feed_type" class="input" x-model="feedType">
+            {% for ft in feed_types %}
+            <option value="{{ ft }}">{{ ft | replace('_', ' ') | title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-5">
+        <label class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+          <input type="hidden" name="assisted" value="off">
+          <input type="checkbox" name="assisted" value="on" x-model="assisted">
+          Assisted feed
+        </label>
+        <label class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300"
+               x-show="sizeId && !untracked.includes(Number(sizeId))" x-cloak>
+          <input type="hidden" name="deduct_stock" value="off">
+          <input type="checkbox" name="deduct_stock" value="on" checked>
+          Deduct from feeder stock
+        </label>
+        <span class="text-sm text-stone-400 dark:text-stone-500"
+              x-show="sizeId && untracked.includes(Number(sizeId))" x-cloak>
+          Untracked consumable — no stock to deduct.
+        </span>
+      </div>
+
+      <div>
+        <label for="feeding-fedat" class="label">Date (optional)</label>
+        <input type="date" id="feeding-fedat" name="fed_at" class="input" value="{{ today }}" max="{{ today }}">
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Defaults to today (logged at the current time) — pick an earlier date to backdate a feeding logged late.</p>
+      </div>
+
+      <div>
+        <label for="feeding-notes" class="label">Notes</label>
+        <textarea id="feeding-notes" name="notes" class="input" rows="2" placeholder="optional"></textarea>
+      </div>
+
+      <div class="flex justify-end gap-3">
+        <a href="/" class="btn-secondary">Cancel</a>
+        <button type="submit" class="btn-primary">Save feeding</button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+
+  {# ---------- Enclosure: bulb change (more enclosure activities slot in here) ---------- #}
+  <div x-show="targetType === 'enclosure'" x-cloak>
+    {% if not enclosures %}
+    <div class="card p-8 text-center">
+      <p class="text-sm text-stone-500 dark:text-stone-400">No enclosures yet. Add an enclosure before logging bulb changes.</p>
+    </div>
+    {% else %}
+    <form method="post" :action="'/enclosures/' + enclosureId + '/bulb-change'" class="card space-y-5 p-5"
+          x-on:submit="if (!enclosureId) { $el.querySelector('[data-bulb-hint]').classList.remove('hidden'); return false; } return true;">
+      <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Log a bulb change</h2>
+      <div>
+        <label for="bulb-enclosure" class="label">Enclosure</label>
+        <select id="bulb-enclosure" class="input" required x-model="enclosureId" @change="onEnclosureChange()">
+          <option value="" disabled>Choose an enclosure…</option>
+          {% for eid, ename in enclosures %}
+          <option value="{{ eid }}">{{ ename }}</option>
+          {% endfor %}
+        </select>
+        <p class="mt-2 hidden text-xs text-amber-600 dark:text-amber-400" data-bulb-hint>Choose an enclosure first.</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label for="bulb-size" class="label">Bulb size</label>
+          <select id="bulb-size" name="bulb_size_id" class="input" x-model="bulbSizeId" required>
+            <option value="" disabled>Choose a bulb size…</option>
+            {% for sid, slabel in bulb_sizes %}
+            <option value="{{ sid }}">{{ slabel }}</option>
+            {% endfor %}
+          </select>
+          <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Prefilled from the enclosure's first configured lamp.</p>
+        </div>
+        <div>
+          <label for="bulb-qty" class="label">Bulbs used</label>
+          <input type="number" id="bulb-qty" name="quantity" class="input" min="1" step="1" x-model="bulbQty">
+        </div>
+      </div>
+
+      <div>
+        <label for="bulb-date" class="label">Date</label>
+        <input type="date" id="bulb-date" name="occurred_at" class="input" value="{{ today }}" max="{{ today }}">
+      </div>
+
+      <div>
+        <label for="bulb-notes" class="label">Notes</label>
+        <input type="text" id="bulb-notes" name="notes" class="input" placeholder="optional">
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <label class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">
+          <input type="checkbox" name="deduct_stock" value="on" checked>
+          Adjust Inventory
+        </label>
+        <div class="flex gap-3">
+          <a href="/" class="btn-secondary">Cancel</a>
+          <button type="submit" class="btn-primary">Save bulb change</button>
+        </div>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

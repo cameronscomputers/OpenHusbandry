@@ -154,9 +154,10 @@ def _overdue_schedules(db: Session) -> list[Schedule]:
 
 def _low_stock(db: Session) -> list[FeederStock]:
     """Low-stock rows for tracked feeders only — archived feeders and sizes
-    are out of rotation, untracked consumables have no stock to track, and a
-    threshold of 0 disables alerting. The comparison is strict: stock exactly
-    at the threshold is not low."""
+    are out of rotation, untracked consumables have no stock to track,
+    buy-as-needed sizes (``restock`` off) never alert, and a threshold of 0
+    disables alerting. The comparison is strict: stock exactly at the
+    threshold is not low."""
     return list(
         db.scalars(
             select(FeederStock)
@@ -167,6 +168,7 @@ def _low_stock(db: Session) -> list[FeederStock]:
                 FeederStock.low_stock_at > 0,
                 FeederItem.is_archived.is_(False),
                 FeederItem.track_inventory.is_(True),
+                FeederSize.restock.is_(True),
                 FeederSize.is_archived.is_(False),
             )
         ).all()
@@ -329,7 +331,7 @@ def _alert_url(db: Session, alert: Alert) -> str:
             return f"/enclosures/{mapping.enclosure_id}"
         return "/"
     if alert.reference_type == "feeder_size":
-        return "/feeders"
+        return "/consumables"
     return "/"
 
 

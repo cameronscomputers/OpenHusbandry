@@ -11,8 +11,8 @@
     </div>
     {% if user.role != 'viewer' %}
     <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
-      <a href="/bulk" class="btn-secondary">Quick actions</a>
-      <a href="/feedings/new" class="btn-secondary">Log feeding</a>
+      <a href="/quick-actions" class="btn-secondary">Quick actions</a>
+      <a href="/activity" class="btn-secondary">Log activity</a>
       <a href="/reptiles/new" class="btn-primary">Add reptile</a>
     </div>
     {% endif %}
@@ -42,31 +42,26 @@
             {% else %}
             <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">{{ a.kind | replace('_', ' ') }}</span>
             {% endif %}
-            {% if a.silenced %}
-            <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">silenced</span>
-            {% endif %}
             <span class="text-sm text-stone-700 dark:text-stone-300">{{ a.message }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <span class="text-xs text-stone-400 dark:text-stone-500">since {{ a.created_at | fmt_datetime }}</span>
             {% if user.role != 'viewer' %}
-            {% if a.reference_type == 'schedule' and a.reference_id in alert_schedules %}
-            <form method="post" action="/alerts/{{ a.id }}/snooze">
-              <button type="submit" class="btn-secondary !px-3 !py-1 text-xs">Snooze</button>
-            </form>
-            {% endif %}
+            {# return_to keeps the user on the dashboard after acting. #}
             {% if a.kind == 'low_stock' and can_restock.get(a.id) %}
-            <a href="/alerts/{{ a.id }}/restock" class="btn-primary !px-3 !py-1 text-xs">Resolve</a>
+            <a href="/alerts/{{ a.id }}/restock?return_to=/" class="btn-primary !px-3 !py-1 text-xs">Resolve</a>
             {% else %}
             <form method="post" action="/alerts/{{ a.id }}/resolve">
+              <input type="hidden" name="return_to" value="/">
               <button type="submit" class="btn-primary !px-3 !py-1 text-xs">Resolve</button>
             </form>
             {% endif %}
-            <form method="post" action="/alerts/{{ a.id }}/silence">
-              <input type="hidden" name="enabled" value="{{ '1' if not a.silenced else '0' }}">
-              <button type="submit" class="btn-secondary !px-3 !py-1 text-xs">
-                {% if a.silenced %}Unsilence{% else %}Silence{% endif %}
-              </button>
+            {# Dismiss: acknowledge + hide. Alerts backed by an active schedule
+               also get their due date pushed one period (snooze-style); the
+               route picks the behaviour server-side. #}
+            <form method="post" action="/alerts/{{ a.id }}/dismiss">
+              <input type="hidden" name="return_to" value="/">
+              <button type="submit" class="btn-secondary !px-3 !py-1 text-xs">Dismiss</button>
             </form>
             {% endif %}
           </div>
@@ -112,14 +107,18 @@
         {% if s.kind == 'weighing' %}
         <form method="post" action="/schedules/{{ s.id }}/done-weighing"
               class="flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+          <input type="hidden" name="back" value="dashboard">
           <input type="number" name="grams" class="input w-24" min="0" step="any" required
                  placeholder="grams" aria-label="Weight in grams for {{ s.name }}">
           <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
         </form>
-        {% elif s.kind == 'feeding' and quick_log_prefills.get(s.id) %}
+        {% elif s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id) %}
         {% set prefill = quick_log_prefills[s.id] %}
-        <form method="post" action="/schedules/{{ s.id }}/done-feeding"
+        {# data-quick-log: the "Skipped" result unchecks/disables the deduct
+           checkbox (see the change handler in base.html). #}
+        <form method="post" action="/schedules/{{ s.id }}/done-feeding" data-quick-log
               class="flex w-full flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+          <input type="hidden" name="back" value="dashboard">
           <select name="feeder_size_id" class="input max-w-52 min-w-40 flex-1 sm:flex-initial" aria-label="Feeder size for {{ s.name }}">
             {% for size_id, size_label in size_options %}
             <option value="{{ size_id }}" {% if size_id == prefill.size_id %}selected{% endif %}>{{ size_label }}</option>
@@ -138,12 +137,44 @@
                    class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
             Deduct stock
           </label>
+          <input type="text" name="note" maxlength="500"
+                 class="input min-w-40 flex-1 sm:flex-initial"
+                 placeholder="Notes" aria-label="Notes for {{ s.name }}">
           <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
+        </form>
+        {% elif s.kind == 'bulb_replacement' %}
+        <form method="post" action="/schedules/{{ s.id }}/done"
+              class="flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+          <input type="hidden" name="back" value="dashboard">
+          {% if s.feeder_size and s.feeder_size.item.track_inventory and not s.feeder_size.item.is_archived %}
+          <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
+            <input type="checkbox" name="deduct_stock" value="on" checked
+                   class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
+            Deduct stock
+          </label>
+          {% endif %}
+          <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Mark done</button>
         </form>
         {% else %}
         <form method="post" action="/schedules/{{ s.id }}/done" class="shrink-0">
+          <input type="hidden" name="back" value="dashboard">
           <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Mark done</button>
         </form>
+        {% endif %}
+        {# Feeding schedules log a skip through the quick-log form's
+           "Skipped" result instead — every other kind keeps this
+           disclosure (enclosure feedings have no quick-log form either). #}
+        {% if not (s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id)) %}
+        <details class="shrink-0">
+          <summary class="btn-secondary !px-3 !py-1.5 text-xs cursor-pointer list-none [&::-webkit-details-marker]:hidden">Skip…</summary>
+          <form method="post" action="/schedules/{{ s.id }}/skip"
+                class="mt-2 flex w-full flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+            <input type="hidden" name="back" value="dashboard">
+            <input type="text" name="note" maxlength="500" class="input min-w-40 flex-1 sm:flex-initial"
+                   placeholder="Notes" aria-label="Notes for {{ s.name }}">
+            <button type="submit" class="btn-secondary !px-3 !py-1.5 text-xs shrink-0">Skip cycle</button>
+          </form>
+        </details>
         {% endif %}
         {% endif %}
       </li>
@@ -216,8 +247,8 @@
   <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
     <section class="card p-4">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Feeder stock</h2>
-        <a href="/feeders" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Manage</a>
+        <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Consumable stock</h2>
+        <a href="/consumables" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">Manage</a>
       </div>
       {% if low_stock %}
       <ul class="mt-3 space-y-2">
@@ -231,36 +262,38 @@
         {% endfor %}
       </ul>
       {% else %}
-      <p class="mt-3 text-sm text-stone-500 dark:text-stone-400">All feeder stock is above its low-stock threshold.</p>
+      <p class="mt-3 text-sm text-stone-500 dark:text-stone-400">All consumable stock is above its low-stock threshold.</p>
       {% endif %}
     </section>
 
     <section class="card p-4">
       <h2 class="text-sm font-semibold text-stone-700 dark:text-stone-300">Recent activity</h2>
-      {% if feedings or events %}
+      {% if recent_activity %}
       <ul class="mt-3 space-y-2">
-        {% for f in feedings %}
+        {% for entry in recent_activity %}
         <li class="flex items-baseline justify-between gap-2 text-sm">
+          {% set row = entry.row %}
+          {% set ts = row.fed_at if entry.kind == 'feeding' else row.occurred_at %}
           <span class="min-w-0 truncate text-stone-700 dark:text-stone-300">
-            Fed <a href="/reptiles/{{ f.reptile_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ f.reptile_name }}</a>
-            {{ f.count }} × {{ f.feeder_size.item.name if f.feeder_size else 'food' }}
-            {% if f.accepted == 'refused' %}· refused{% endif %}
+            {% if entry.kind == 'feeding' %}
+            Fed <a href="/reptiles/{{ row.reptile_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ row.reptile_name }}</a>
+            {{ row.count }} × {{ row.feeder_size.item.name if row.feeder_size else 'food' }}
+            {% if row.accepted == 'refused' %}· refused{% endif %}
+            {% elif entry.kind == 'event' %}
+            {{ event_labels[row.event_type] }} —
+            <a href="/reptiles/{{ row.reptile_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ row.reptile_name }}</a>
+            {% else %}
+            Bulb change —
+            <a href="/enclosures/{{ row.enclosure_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ enclosure_names.get(row.enclosure_id, 'Enclosure') }}</a>
+            {% if row.bulb_size_id and size_labels.get(row.bulb_size_id) %}<span class="text-stone-500 dark:text-stone-400">({{ size_labels[row.bulb_size_id] }})</span>{% endif %}
+            {% endif %}
           </span>
-          <span class="shrink-0 text-xs text-stone-400 dark:text-stone-500">{{ f.fed_at | fmt_datetime }}</span>
-        </li>
-        {% endfor %}
-        {% for e in events %}
-        <li class="flex items-baseline justify-between gap-2 text-sm">
-          <span class="min-w-0 truncate text-stone-700 dark:text-stone-300">
-            {{ event_labels[e.event_type] }} —
-            <a href="/reptiles/{{ e.reptile_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ e.reptile_name }}</a>
-          </span>
-          <span class="shrink-0 text-xs text-stone-400 dark:text-stone-500">{{ e.occurred_at | fmt_datetime }}</span>
+          <span class="shrink-0 text-xs text-stone-400 dark:text-stone-500">{{ ts | fmt_datetime }}</span>
         </li>
         {% endfor %}
       </ul>
       {% else %}
-      <p class="mt-3 text-sm text-stone-500 dark:text-stone-400">No feedings or care events logged in the last 7 days.</p>
+      <p class="mt-3 text-sm text-stone-500 dark:text-stone-400">No feedings, care events or bulb changes in the last 7 days.</p>
       {% endif %}
     </section>
   </div>

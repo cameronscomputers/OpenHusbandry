@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Review bulb change · {{ settings.app_name }}{% endblock %}
+{% block content %}
+<script>
+  window.bulkBulbStock = {{ stock_map | tojson }};
+</script>
+<div class="mx-auto w-full max-w-3xl space-y-6">
+  <div>
+    <p class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Quick actions</p>
+    <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Review before logging</h1>
+  </div>
+
+  <div class="card p-5">
+    <dl class="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+      <div>
+        <dt class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Task</dt>
+        <dd class="font-medium text-stone-900 dark:text-stone-100">Bulb change</dd>
+      </div>
+      <div>
+        <dt class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Event date</dt>
+        <dd class="text-stone-700 dark:text-stone-300">{{ occurred_at or today }}</dd>
+      </div>
+      {% if notes %}
+      <div class="sm:col-span-2">
+        <dt class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Notes</dt>
+        <dd class="text-stone-700 dark:text-stone-300">{{ notes }}</dd>
+      </div>
+      {% endif %}
+    </dl>
+  </div>
+
+  <form method="post" action="/quick-actions/bulb" class="space-y-6">
+    {# Carry the selection and shared fields back to /quick-actions/bulb; the per-row
+       inputs below override the shared prefill per enclosure. #}
+    {% for e in enclosures %}
+    <input type="hidden" name="enclosure_ids" value="{{ e.id }}">
+    {% endfor %}
+    <input type="hidden" name="occurred_at" value="{{ occurred_at }}">
+    <input type="hidden" name="notes" value="{{ notes }}">
+    <input type="hidden" name="bulb_size_id" value="{{ prefill_size_id or '' }}">
+    <input type="hidden" name="quantity" value="{{ prefill_qty }}">
+    {% if prefill_deduct %}
+    <input type="hidden" name="deduct_stock" value="on">
+    {% endif %}
+
+    <div class="card p-5">
+      <p class="text-sm font-medium text-stone-700 dark:text-stone-300">Bulb change plan</p>
+      <p class="mb-3 text-xs text-stone-400 dark:text-stone-500">
+        Prefilled from the quick actions page — change the bulb type, quantity, or
+        deduction per enclosure below before applying.
+      </p>
+      <ul class="divide-y divide-stone-100 dark:divide-stone-800">
+        {% for e in enclosures %}
+        <li class="flex flex-wrap items-center gap-2 py-2.5"
+            x-data="{
+              size: '{{ prefill_size_id or '' }}',
+              qty: {{ prefill_qty }},
+              stock: {{ stock_map.get(prefill_size_id, 0) }},
+              deduct: {{ 'true' if prefill_deduct else 'false' }},
+              refresh() {
+                this.stock = this.size === '' ? 0 : (window.bulkBulbStock[this.size] ?? 0);
+              }
+            }">
+          <span class="w-28 shrink-0 text-sm font-medium text-stone-900 dark:text-stone-100">{{ e.name }}</span>
+          <select name="bulb_size_{{ e.id }}" x-model="size" @change="refresh()" class="input max-w-56" required
+                  aria-label="Bulb size for {{ e.name }}">
+            <option value="" disabled>Choose a bulb size…</option>
+            {% for sid, slabel in bulb_sizes %}
+            <option value="{{ sid }}" {% if prefill_size_id == sid %}selected{% endif %}>{{ slabel }}</option>
+            {% endfor %}
+          </select>
+          <input type="number" name="bulb_qty_{{ e.id }}" x-model="qty" class="input w-20" min="1" step="1"
+                 value="{{ prefill_qty }}" aria-label="Quantity for {{ e.name }}">
+          <span class="text-xs text-stone-400 dark:text-stone-500" x-text="stock + ' in stock'"></span>
+          <span class="badge bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 ring-1 ring-amber-200 dark:ring-amber-900"
+                x-show="size && deduct && stock < (parseInt(qty) || 1)">Not enough stock</span>
+          <label class="ml-auto flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
+            <input type="checkbox" name="deduct_{{ e.id }}" value="on" x-model="deduct"
+                   class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
+            Adjust Inventory
+          </label>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <div class="flex items-center justify-end gap-3">
+      <a href="/quick-actions" class="btn-secondary">Back</a>
+      <button type="submit" class="btn-primary">Apply now</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

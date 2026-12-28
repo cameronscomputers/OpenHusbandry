@@ -53,7 +53,9 @@ def _parse_default_feeder(
     size_raw = (size_raw or "").strip()
     qty_raw = (qty_raw or "").strip()
     size_id = int(size_raw) if size_raw.isdigit() else None
-    if size_id is not None and size_id not in {sid for sid, _ in _size_options(db, user)}:
+    if size_id is not None and size_id not in {
+        sid for sid, _ in _size_options(db, user, exclude_category="Bulb")
+    }:
         return "Default feeder size not found."
     if not qty_raw:
         return (size_id, None)
@@ -255,6 +257,13 @@ def reptile_list(
         row[0]
         for row in db.execute(species_query.order_by(Reptile.species).distinct())
     ]
+    # Remember the filtered list URL so the detail page's "All reptiles" back
+    # link can return here with the filters (and scroll) intact. Only set when
+    # a filter is actually active, to keep card URLs clean otherwise. Stored as
+    # a full relative path so the detail route can validate it as-is (must
+    # start with /reptiles, never //).
+    has_filters = bool(q or species or location or include_inactive or ownership != "all")
+    list_query = f"/reptiles?{request.url.query}" if has_filters and request.url.query else ""
     return _render(
         request,
         "reptiles.html",
@@ -269,6 +278,7 @@ def reptile_list(
             "include_inactive": include_inactive,
             "all_species": all_species,
             "ownership": ownership,
+            "list_query": list_query,
         },
     )
 
@@ -296,7 +306,7 @@ def reptile_new(
             "settings": get_settings(),
             "reptile": None,
             "enclosures": enclosures,
-            "sizes": _size_options(db, user),
+            "sizes": _size_options(db, user, exclude_category="Bulb"),
             "error": None,
         },
     )
@@ -374,12 +384,20 @@ def reptile_detail(
     reptile_id: int,
     db: Session = Depends(get_db),
     user: User | None = Depends(get_current_user),
+    from_query: str = "",
 ):
     if user is None:
         return _login_redirect()
     reptile = db.get(Reptile, reptile_id)
     if reptile is None or not can_view(db, user, reptile):
         return flash_redirect("/reptiles", "Reptile not found.")
+    # "All reptiles" back link: when we arrived from a filtered list (the card
+    # link carries its query in ?from=), return there instead of the bare list
+    # so filters survive. Only accept a relative /reptiles URL — never an
+    # absolute or protocol-relative one (open-redirect guard).
+    back_url = None
+    if from_query.startswith("/reptiles") and not from_query.startswith("//"):
+        back_url = from_query
     # Per-row change vs the previous chronological entry (the stats card above
     # covers change since the first entry).
     weights = sorted(reptile.weights, key=lambda w: w.weighed_at)
@@ -415,6 +433,7 @@ def reptile_detail(
             "weight_deltas": weight_deltas,
             "transfer_users": transfer_users,
             "can_transfer": bool(transfer_users),
+            "back_url": back_url,
             # Lifecycle controls (archive toggle, mark sold/deceased, delete)
             # are owner-or-admin only; shared-access keepers cannot use them.
             "can_lifecycle": user.role == "admin" or reptile.owner_id == user.id,
@@ -454,7 +473,7 @@ def reptile_edit(
             "settings": get_settings(),
             "reptile": reptile,
             "enclosures": enclosures,
-            "sizes": _size_options(db, user),
+            "sizes": _size_options(db, user, exclude_category="Bulb"),
             "error": None,
             "can_edit_reptile": can_edit(db, user, reptile),
             **_share_context(db, user, reptile),

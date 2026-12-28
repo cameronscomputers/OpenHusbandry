@@ -11,10 +11,18 @@ one or more tasks, review the plan, and apply it in one go:
 - Feeding → one ``feedings`` row per reptile, with the plan resolved on the
   review page (last feeder size/count, falling back to the profile default)
   and editable per reptile there — including an "update default" checkbox
-  that writes the chosen size/count back to the reptile's profile. Stock is
-  deducted in the same transaction (same helpers as the single feeding form).
+  that writes the chosen size/count back to the reptile's profile. The
+  single Date on the bulk page drives both the events and the feedings
+  (blank or today = feedings log at the current time) and is carried
+  through the review. Stock is deducted in the same
+  transaction (same helpers as the single feeding form).
   Reptiles that can't be fed (no feeder resolved, or out of stock) are
   skipped and listed in the result message rather than aborting the batch.
+
+The enclosures tab (``/quick-actions/bulb/review`` → ``/quick-actions/bulb``) mirrors this for
+bulb changes: the bulk page picks the ticked enclosures, and the review page
+lets the keeper set the bulb size ("type"), quantity, and stock deduction per
+enclosure before applying.
 """
 from datetime import timezone
 
@@ -27,7 +35,7 @@ from ..auth import FLASH_COOKIE, flash_redirect, get_all_keepers, get_flash, req
 from .. import scheduler
 from ..config import get_settings
 from ..database import get_db
-from ..scoping import scoped_edit_filter
+from ..scoping import can_edit, scoped_edit_filter
 from ..models import (
     Alert,
     Enclosure,
@@ -41,9 +49,12 @@ from ..models import (
     User,
     utcnow,
 )
+from ..services.bulbs import record_bulb_change
 from ..timeutil import (
     is_future_date,
+    is_future_local,
     local_today,
+    parse_local_datetime,
 )
 from .feedings import (
     _last_feeding,
@@ -113,7 +124,7 @@ def _parse_form_tasks(form) -> list[str]:
     return _parse_tasks([form.get("task", "")])
 
 
-@router.get("/bulk")
+@router.get("/quick-actions")
 def bulk_page(
     request: Request,
     db: Session = Depends(get_db),
@@ -147,6 +158,15 @@ def bulk_page(
     # Free-text locations across the visible reptiles (same source as the
     # reptiles list filter); blanks drop out.
     locations = sorted({row["location"] for row in reptile_rows if row["location"]})
+    # Enclosures the user may edit — drives the enclosures tab's selection
+    # card (bulb changes apply to every ticked enclosure). Bulb size,
+    # quantity and stock deduction are chosen per enclosure on the review
+    # page, so this page needs no size list.
+    enc_query = select(Enclosure).order_by(Enclosure.name)
+    enc_scope = scoped_edit_filter(Enclosure, user, db, "enclosure", all_keepers)
+    if enc_scope is not None:
+        enc_query = enc_query.where(enc_scope)
+    bulb_enclosures = [{"id": e.id, "name": e.name} for e in db.scalars(enc_query).all()]
     context = {
         "user": user,
         "settings": get_settings(),
@@ -156,11 +176,12 @@ def bulk_page(
         "locations": locations,
         "event_tasks": EVENT_TASKS,
         "today": local_today(),
+        "bulb_enclosures": bulb_enclosures,
     }
     return _render(request, "bulk.html", context)
 
 
-@router.post("/bulk/review")
+@router.post("/quick-actions/review")
 def bulk_review(
     request: Request,
     db: Session = Depends(get_db),
@@ -177,27 +198,37 @@ def bulk_review(
     For feedings this resolves each reptile's plan — its last feeder size
     and count, falling back to the profile default — and renders editable
     inputs so the keeper can change size/qty per row or tick "update
-    default". Every value is carried back to ``/bulk`` on confirm.
+    default". Every value is carried back to ``/quick-actions`` on confirm, including
+    the single Date (blank or today = feedings log at the current time).
     """
     tasks = _parse_tasks(tasks or [task])
     if not tasks:
-        return flash_redirect("/bulk", "Pick at least one task.")
+        return flash_redirect("/quick-actions", "Pick at least one task.")
     reptiles = _active_selection(db, _selected_ids(reptile_ids))
     if not reptiles:
-        return flash_redirect("/bulk", "Select at least one reptile.")
+        return flash_redirect("/quick-actions", "Select at least one reptile.")
 
+    # One date drives both the events (date-only ``occurred_at``) and the
+    # feedings (blank or today = log at the current time; an earlier date
+    # logs at that day's local midnight). Required for event tasks; an
+    # event-only post with no date is rejected below.
     occurred_at = occurred_at.strip()
-    if "feeding" not in tasks:
-        if not occurred_at:
-            return flash_redirect("/bulk", "Pick a date.")
-        if is_future_date(occurred_at):
-            return flash_redirect("/bulk", "Date can't be in the future.")
+    if not occurred_at and "feeding" not in tasks:
+        return flash_redirect("/quick-actions", "Pick a date.")
+    if occurred_at:
+        parsed = parse_local_datetime(occurred_at)
+        if parsed is None:
+            return flash_redirect("/quick-actions", "Date is not in a valid format.")
+        if is_future_local(parsed):
+            return flash_redirect("/quick-actions", "Date can't be in the future.")
 
     feeding_rows = None
     sizes = None
     stock_map = None
     if "feeding" in tasks:
-        sizes = _size_options(db, user, all_keepers)
+        # Feeding batches offer prey/diet sizes only — bulbs are logged
+        # through the enclosure's bulb-change form, never a feeding.
+        sizes = _size_options(db, user, all_keepers, exclude_category="Bulb")
         feeding_rows = _feeding_plan_rows(db, reptiles)
         # Live stock per size for the review page's JS: every selectable
         # size plus any resolved size that isn't selectable (archived /
@@ -287,7 +318,7 @@ def _feeding_plan_rows(db: Session, reptiles: list[Reptile]) -> list[dict]:
     return rows
 
 
-@router.post("/bulk")
+@router.post("/quick-actions")
 async def bulk_apply(
     request: Request,
     db: Session = Depends(get_db),
@@ -299,11 +330,11 @@ async def bulk_apply(
     form = await request.form()
     tasks = _parse_form_tasks(form)
     if not tasks:
-        return flash_redirect("/bulk", "Pick at least one task.")
+        return flash_redirect("/quick-actions", "Pick at least one task.")
 
     reptiles = _active_selection(db, _selected_ids(reptile_ids))
     if not reptiles:
-        return flash_redirect("/bulk", "Select at least one reptile.")
+        return flash_redirect("/quick-actions", "Select at least one reptile.")
 
     if "feeding" in tasks:
         # Hard requirement, matching the review page's disabled Apply button:
@@ -315,17 +346,34 @@ async def bulk_apply(
         ]
         if unnamed:
             return flash_redirect(
-                "/bulk",
+                "/quick-actions",
                 "Choose a feeder for every reptile before applying: "
                 + ", ".join(unnamed) + ".",
             )
 
     notes = form.get("notes", "").strip() or None
     occurred_at = form.get("occurred_at", "").strip()
+    # One date for the whole batch: events store it as-is (date-only),
+    # feedings log at the current time when blank or today, or at that
+    # day's local midnight when earlier (same convention as bulb-change
+    # occurred_at). Re-validated here so a hand-crafted post can't bypass
+    # the review page's checks.
+    if occurred_at:
+        parsed = parse_local_datetime(occurred_at)
+        if parsed is None:
+            return flash_redirect("/quick-actions", "Date is not in a valid format.")
+        if is_future_local(parsed):
+            return flash_redirect("/quick-actions", "Date can't be in the future.")
     messages = []
     if "feeding" in tasks:
+        fed_at_utc = utcnow()
+        if occurred_at and parse_local_datetime(occurred_at).strftime("%Y-%m-%d") != local_today():
+            # Backdated: that day at local midnight, not "now".
+            fed_at_utc = parse_local_datetime(occurred_at).astimezone(timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
         message = _apply_feeding(
-            db, user, reptiles, notes, form
+            db, user, reptiles, notes, form, fed_at_utc
         )
         messages.append(message)
     for task in tasks:
@@ -333,7 +381,7 @@ async def bulk_apply(
             continue
         message = _apply_event_task(db, user, reptiles, task, occurred_at, notes)
         messages.append(message)
-    return flash_redirect("/bulk", " ".join(messages))
+    return flash_redirect("/quick-actions", " ".join(messages))
 
 
 def _apply_event_task(
@@ -411,6 +459,7 @@ def _apply_feeding(
     reptiles: list[Reptile],
     notes: str | None,
     form,
+    fed_at_utc: str,
 ) -> str:
     """Feeding → one feedings row per reptile, deducting stock as we go.
 
@@ -418,11 +467,9 @@ def _apply_feeding(
     review page prefilled from last feeding / profile default). A ticked
     ``set_default`` also writes the size/count to the reptile's profile; a
     ticked ``skip_deduct`` logs the feeding without touching stock.
+    ``fed_at_utc`` is the batch's feeding timestamp (already validated in
+    the route — the optional bulk-page date, defaulting to now).
     """
-    # Feedings are logged at the current time (the bulk page has no
-    # backdating); stored as a UTC timestamp like every other record.
-    fed_at_utc = utcnow()
-
     per_reptile = _per_reptile_form(form)
     fed: list[str] = []
     skipped: list[str] = []
@@ -474,7 +521,9 @@ def _apply_feeding(
         db.flush()  # get feeding.id for the ledger link, still uncommitted
         if stock is not None:
             stock.quantity -= n
-            stock.updated_at = fed_at_utc
+            # The deduction happens now, even for a backdated feeding —
+            # same convention as the single feeding form.
+            stock.updated_at = utcnow()
             db.add(
                 StockMovement(
                     feeder_size_id=size.id,
@@ -510,3 +559,254 @@ def _apply_feeding(
     if skipped:
         message += " Skipped: " + "; ".join(skipped) + "."
     return message
+
+
+def _parse_enclosure_ids(raw_ids: list[str]) -> list[int]:
+    """Repeated ``enclosure_ids`` form values (Alpine checkbox array binding)
+    parsed into ints — blanks and non-numerics drop out, duplicates collapse,
+    selection order preserved."""
+    ids: list[int] = []
+    for raw in raw_ids:
+        raw = raw.strip()
+        if raw.isdigit() and int(raw) not in ids:
+            ids.append(int(raw))
+    return ids
+
+
+def _editable_enclosures(db: Session, user: User, ids: list[int]) -> list[Enclosure] | None:
+    """The selected enclosures that exist and the user may edit, in selection
+    order; ``None`` when any id is missing or not editable."""
+    enclosures: list[Enclosure] = []
+    for eid in ids:
+        enclosure = db.get(Enclosure, eid)
+        if enclosure is None or not can_edit(db, user, enclosure):
+            return None
+        enclosures.append(enclosure)
+    return enclosures
+
+
+def _per_enclosure_form(form, ids: list[int]) -> dict[int, tuple[str, str, bool]]:
+    """Per-enclosure bulb inputs from the review page: ``bulb_size_<id>``,
+    ``bulb_qty_<id>``, ``deduct_<id>`` (named per enclosure, like
+    ``_per_reptile_form``, so rows can't desync). ``form`` is a Starlette
+    ``FormData``.
+
+    Returns ``{enclosure_id: (size_raw, qty_raw, deduct)}`` with raw strings.
+    A missing per-row field falls back to the shared form value (the review
+    page always sends every row, so this mainly covers hand-crafted posts).
+    Browsers only submit ticked checkboxes, so a ``deduct_<id>`` field's
+    presence means deduction is on for that row.
+    """
+    shared_size = form.get("bulb_size_id", "")
+    shared_qty = form.get("quantity", "1")
+    shared_deduct = form.get("deduct_stock", "on").strip() not in ("", "0", "false", "off")
+
+    # Collect raw values per enclosure first — a field-order-independent
+    # merge, so out-of-order submissions can't clobber each other.
+    collected: dict[int, dict[str, str]] = {}
+    deduct_seen: set[int] = set()
+    for key, value in form.multi_items():
+        for prefix, field in (
+            ("bulb_size_", "size"),
+            ("bulb_qty_", "qty"),
+            ("deduct_", "deduct"),
+        ):
+            if key.startswith(prefix):
+                eid = key[len(prefix):]
+                if eid.isdigit():
+                    collected.setdefault(int(eid), {})[field] = value
+                    if field == "deduct":
+                        deduct_seen.add(int(eid))
+
+    out: dict[int, tuple[str, str, bool]] = {}
+    for eid in ids:
+        row = collected.get(eid, {})
+        if eid in deduct_seen:
+            deduct = True
+        elif eid in collected:
+            deduct = False  # row has per-row inputs but its checkbox was unticked
+        else:
+            deduct = shared_deduct
+        out[eid] = (row.get("size", shared_size), row.get("qty", shared_qty), deduct)
+    return out
+
+
+@router.post("/quick-actions/bulb/review")
+def bulk_bulb_review(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    all_keepers: bool = Depends(get_all_keepers),
+    enclosure_ids: list[str] = Form([]),
+    bulb_size_id: str = Form(""),
+    quantity: str = Form("1"),
+    occurred_at: str = Form(""),
+    notes: str = Form(""),
+    deduct_stock: str = Form("on"),
+):
+    """Step 2 of the enclosures-side quick action: confirm (and fine-tune)
+    the bulb-change plan before applying — the mirror of ``/quick-actions/review``
+    for reptiles.
+
+    The bulk page only picks the enclosures; the review page lets the keeper
+    set the bulb size ("type"), quantity, and deduction per enclosure, then
+    applies the whole batch in one POST to ``/quick-actions/bulb``. The shared
+    ``bulb_size_id`` / ``quantity`` / ``deduct_stock`` fields are no longer
+    sent by the bulk page — they remain as defaults (size unset, qty 1,
+    deduction on) for hand-crafted posts.
+    """
+    ids = _parse_enclosure_ids(enclosure_ids)
+    if not ids:
+        return flash_redirect("/quick-actions", "Pick at least one enclosure.")
+    enclosures = _editable_enclosures(db, user, ids)
+    if enclosures is None:
+        return flash_redirect("/quick-actions", "Enclosure not found.")
+
+    occurred_at = occurred_at.strip()
+    if is_future_date(occurred_at):
+        return flash_redirect("/quick-actions", "Date can't be in the future.")
+
+    # Validate the shared prefill size so a stale or hand-crafted post can't
+    # silently blank every row on the review page.
+    prefill_size_id: int | None = None
+    if bulb_size_id.strip().isdigit():
+        size = db.get(FeederSize, int(bulb_size_id))
+        if size is not None:
+            prefill_size_id = size.id
+    try:
+        prefill_qty = max(1, int(quantity.strip()))
+    except ValueError:
+        prefill_qty = 1
+    prefill_deduct = deduct_stock.strip() not in ("", "0", "false", "off")
+
+    bulb_size_list = _size_options(db, user, all_keepers, category="Bulb")
+    # Live stock per bulb size for the review page's JS: every selectable size
+    # plus the prefill when it isn't among them (archived / shared read), so
+    # changing a row's size updates its stock hint.
+    wanted = {sid for sid, _ in bulb_size_list}
+    if prefill_size_id is not None:
+        wanted.add(prefill_size_id)
+    stock_map = (
+        {
+            s.feeder_size_id: s.quantity
+            for s in db.scalars(
+                select(FeederStock).where(FeederStock.feeder_size_id.in_(wanted))
+            ).all()
+        }
+        if wanted
+        else {}
+    )
+
+    context = {
+        "user": user,
+        "settings": get_settings(),
+        "enclosures": enclosures,
+        "bulb_sizes": bulb_size_list,
+        "prefill_size_id": prefill_size_id,
+        "prefill_qty": prefill_qty,
+        "prefill_deduct": prefill_deduct,
+        "stock_map": stock_map,
+        "occurred_at": occurred_at,
+        "notes": notes.strip(),
+        "today": local_today(),
+    }
+    return _render(request, "bulk_enclosure_review.html", context)
+
+
+@router.post("/quick-actions/bulb")
+async def bulk_bulb_change(
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    enclosure_ids: list[str] = Form([]),
+    bulb_size_id: str = Form(""),
+    quantity: str = Form("1"),
+    occurred_at: str = Form(""),
+    notes: str = Form(""),
+    deduct_stock: str = Form("on"),
+):
+    """Apply the bulb-change batch — one ``BulbChange`` row per enclosure,
+    same validation and bookkeeping as the enclosure page's "Log a bulb
+    change" form (``record_bulb_change``).
+
+    Normally posted from the review page, which sends per-enclosure inputs
+    (``bulb_size_<id>`` / ``bulb_qty_<id>`` / ``deduct_<id>``) so each
+    enclosure can carry a different bulb size ("type"), quantity, and
+    deduction. The shared ``bulb_size_id`` / ``quantity`` / ``deduct_stock``
+    fields remain the fallback for rows without per-row inputs.
+    """
+    # Async route so the dynamic per-enclosure keys can be read from the raw
+    # form; the static fields come via Form() above.
+    form = await request.form()
+    ids = _parse_enclosure_ids(form.getlist("enclosure_ids"))
+    if not ids:
+        return flash_redirect("/quick-actions", "Pick at least one enclosure.")
+
+    enclosures = _editable_enclosures(db, user, ids)
+    if enclosures is None:
+        return flash_redirect("/quick-actions", "Enclosure not found.")
+
+    occurred_at = form.get("occurred_at", "").strip()
+    if is_future_date(occurred_at):
+        return flash_redirect("/quick-actions", "Date can't be in the future.")
+    notes = form.get("notes", "").strip()
+
+    # Resolve every row first (size, quantity, deduction) so a bad post is
+    # rejected before anything is written. The bulb size is required on every
+    # row — no "log without a size" fallback.
+    per_enclosure = _per_enclosure_form(form, ids)
+    rows: list[tuple[Enclosure, FeederSize, int, bool]] = []
+    for enclosure in enclosures:
+        size_raw, qty_raw, deduct = per_enclosure.get(enclosure.id, ("", "1", True))
+        size = db.get(FeederSize, int(size_raw)) if size_raw.strip().isdigit() else None
+        if size is None:
+            return flash_redirect("/quick-actions", "Choose a bulb size for every enclosure.")
+        try:
+            qty = max(1, int(qty_raw.strip() or 1))
+        except ValueError:
+            return flash_redirect("/quick-actions", "Quantity must be a whole number.")
+        rows.append((enclosure, size, qty, deduct))
+
+    # Stock lives per size, not per enclosure, and rows may now carry
+    # different sizes — so check the total needed per size up front. Checking
+    # before writing keeps a short-stocked batch from half-committing: the
+    # service rolls back and reports per call, which would leave earlier
+    # enclosures already written.
+    needed: dict[int, int] = {}
+    for _enclosure, size, qty, deduct in rows:
+        if deduct:
+            item = size.item
+            if item.track_inventory and not item.is_archived:
+                needed[size.id] = needed.get(size.id, 0) + qty
+    for size_id, need in needed.items():
+        size = db.get(FeederSize, size_id)
+        item = size.item
+        on_hand = size.stock.quantity if size.stock is not None else 0
+        if on_hand < need:
+            return flash_redirect(
+                "/quick-actions",
+                f"Not enough stock for {item.name} — {size.name} "
+                f"({on_hand} on hand, {need} needed); restock first.",
+            )
+
+    logged = []
+    for enclosure, size, qty, deduct in rows:
+        ok, message = record_bulb_change(
+            db,
+            enclosure=enclosure,
+            bulb_size=size,
+            user=user,
+            date_str=occurred_at,
+            notes=notes,
+            quantity=qty,
+            deduct=deduct,
+        )
+        if not ok:
+            return flash_redirect("/quick-actions", message)
+        logged.append(enclosure.name)
+
+    if len(logged) == 1:
+        return flash_redirect("/quick-actions", f"Bulb change logged for {logged[0]}.")
+    return flash_redirect(
+        "/quick-actions", f"Bulb change logged for {len(logged)} enclosures: " + ", ".join(logged) + "."
+    )

@@ -37,9 +37,6 @@
               {% else %}
               <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">{{ a.kind | replace('_', ' ') }}</span>
               {% endif %}
-              {% if a.silenced %}
-              <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">silenced</span>
-              {% endif %}
               <span class="text-xs text-stone-400 dark:text-stone-500">since {{ a.created_at | fmt_datetime }}</span>
             </div>
             <p class="text-sm text-stone-700 dark:text-stone-300">{{ a.message }}</p>
@@ -52,11 +49,6 @@
           </div>
           {% if user.role != 'viewer' %}
           <div class="flex shrink-0 flex-wrap items-center gap-3">
-            {% if schedules.get(a.reference_id) %}
-            <form method="post" action="/alerts/{{ a.id }}/snooze">
-              <button type="submit" class="btn-secondary">Snooze</button>
-            </form>
-            {% endif %}
             {% if can_restock.get(a.id) %}
             <a href="/alerts/{{ a.id }}/restock" class="btn-primary">Resolve</a>
             {% else %}
@@ -64,11 +56,11 @@
               <button type="submit" class="btn-primary">Resolve</button>
             </form>
             {% endif %}
-            <form method="post" action="/alerts/{{ a.id }}/silence">
-              <input type="hidden" name="enabled" value="{{ '1' if not a.silenced else '0' }}">
-              <button type="submit" class="btn-secondary">
-                {% if a.silenced %}Unsilence{% else %}Silence{% endif %}
-              </button>
+            {# Dismiss: acknowledge + hide. Alerts backed by an active schedule
+               also get their due date pushed one period (snooze-style); the
+               route picks the behaviour server-side. #}
+            <form method="post" action="/alerts/{{ a.id }}/dismiss">
+              <button type="submit" class="btn-secondary">Dismiss</button>
             </form>
           </div>
           {% endif %}

@@ -6,10 +6,13 @@
 </script>
 <div class="space-y-6" x-data="{
   reptiles: window.bulkReptiles,
+  mode: '{{ 'enclosures' if not reptiles else 'reptiles' }}',
   enclosure: 'all',
   location: 'all',
   species: 'all',
   tasks: [],
+  selected: [],
+  selectedEnclosures: [],
   hasTask(name) { return this.tasks.includes(name); },
   hasEventTask() { return this.tasks.some(t => t !== 'feeding'); },
   visible(r) {
@@ -24,17 +27,21 @@
     const okSpecies = this.species === 'all' || r.species === this.species;
     return okEnclosure && okLocation && okSpecies;
   },
-  selectedCount() {
-    return document.querySelectorAll('input.reptile-check:checked').length;
-  },
   selectAllVisible() {
-    for (const r of this.reptiles) {
-      const cb = document.getElementById('bulk-chk-' + r.id);
-      if (cb && this.visible(r)) cb.checked = true;
-    }
+    this.selected = this.reptiles.filter(r => this.visible(r)).map(r => String(r.id));
   },
   clearSelection() {
-    document.querySelectorAll('input.reptile-check:checked').forEach(cb => cb.checked = false);
+    this.selected = [];
+    this.selectedEnclosures = [];
+  },
+  allEnclosuresSelected() {
+    return this.selectedEnclosures.length > 0 &&
+      this.selectedEnclosures.length === document.querySelectorAll('[name=enclosure_ids]').length;
+  },
+  toggleAllEnclosures() {
+    this.selectedEnclosures = this.allEnclosuresSelected()
+      ? []
+      : Array.from(document.querySelectorAll('[name=enclosure_ids]')).map(c => c.value);
   }
 }">
   <div>
@@ -42,15 +49,26 @@
     <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">Apply tasks to many reptiles</h1>
   </div>
 
-  {% if not reptiles %}
+  {% if not reptiles and not bulb_enclosures %}
   <div class="card p-8 text-center">
     <p class="text-sm text-stone-500 dark:text-stone-400">No active reptiles yet. Add a reptile before using quick actions.</p>
   </div>
   {% else %}
-  <form method="post" action="/bulk/review" class="space-y-6"
+  <div class="flex gap-2" role="tablist" aria-label="Quick action target">
+    <button type="button" role="tab" :aria-selected="mode === 'reptiles'"
+            class="rounded-lg border px-4 py-2 text-sm font-medium transition"
+            :class="mode === 'reptiles' ? 'border-scale-300 dark:border-scale-700 bg-scale-50 dark:bg-scale-950 text-scale-900 dark:text-scale-200' : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300'"
+            x-on:click="mode = 'reptiles'">Reptiles</button>
+    <button type="button" role="tab" :aria-selected="mode === 'enclosures'"
+            class="rounded-lg border px-4 py-2 text-sm font-medium transition"
+            :class="mode === 'enclosures' ? 'border-scale-300 dark:border-scale-700 bg-scale-50 dark:bg-scale-950 text-scale-900 dark:text-scale-200' : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300'"
+            x-on:click="mode = 'enclosures'">Enclosures</button>
+  </div>
+  {% if reptiles %}
+  <form method="post" action="/quick-actions/review" class="space-y-6"
         x-on:submit="if (tasks.length === 0) { $el.querySelector('[name=tasks]').setCustomValidity('Pick at least one task.'); $el.reportValidity(); return false; } return true;"
         x-init="$watch('tasks', () => $el.querySelector('[name=tasks]').setCustomValidity(''))">
-    <div class="card p-5">
+    <div class="card p-5" x-show="mode === 'reptiles'">
       <div class="mb-3 flex flex-wrap items-center gap-3">
         <span class="text-sm font-medium text-stone-700 dark:text-stone-300">Reptiles</span>
         <select class="input w-auto" x-model="enclosure">
@@ -83,8 +101,9 @@
         {% for reptile in reptiles %}
         <li x-show="visible(window.bulkReptiles[{{ loop.index0 }}])">
           <label class="flex cursor-pointer items-center gap-3 py-2">
-            <input type="checkbox" class="reptile-check h-4 w-4 rounded border-stone-300 dark:border-stone-600"
-                   id="bulk-chk-{{ reptile.id }}" name="reptile_ids" value="{{ reptile.id }}">
+            <input type="checkbox" class="h-4 w-4 rounded border-stone-300 dark:border-stone-600"
+                   id="bulk-chk-{{ reptile.id }}" name="reptile_ids" value="{{ reptile.id }}"
+                   x-model="selected">
             <span class="text-sm font-medium text-stone-900 dark:text-stone-100">{{ reptile.name }}</span>
             <span class="text-xs text-stone-500 dark:text-stone-400">{{ reptile.species }}</span>
             <span class="badge ml-auto bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
@@ -96,7 +115,7 @@
       </ul>
     </div>
 
-    <div class="card space-y-5 p-5">
+    <div class="card space-y-5 p-5" x-show="mode === 'reptiles'">
       <div>
         <span class="label">Tasks</span>
         <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -112,14 +131,11 @@
         <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Tick one or more — feedings get their own step on the review page.</p>
       </div>
 
-      <p class="text-xs text-stone-400 dark:text-stone-500" x-show="hasTask('feeding')">
-        Feedings are always logged at the current time.
-      </p>
-
-      <div x-show="hasEventTask()">
+      <div>
         <label for="bulk-date" class="label">Date</label>
         <input type="date" id="bulk-date" name="occurred_at" class="input" value="{{ today }}" max="{{ today }}"
                x-bind:required="hasEventTask()">
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Defaults to today — feedings are logged at the current time; pick an earlier date to backdate a feeding or event.</p>
       </div>
 
       <div>
@@ -128,7 +144,7 @@
       </div>
 
       <div class="flex items-center justify-between gap-3">
-        <p class="text-xs text-stone-500 dark:text-stone-400"><span x-text="selectedCount()">0</span> reptile(s) selected</p>
+        <p class="text-xs text-stone-500 dark:text-stone-400"><span x-text="selected.length">0</span> reptile(s) selected</p>
         <div class="flex gap-3">
           <a href="/" class="btn-secondary">Cancel</a>
           <button type="submit" class="btn-primary" :disabled="tasks.length === 0">Review…</button>
@@ -136,6 +152,75 @@
       </div>
     </div>
   </form>
+  {% endif %}
+
+  {% if bulb_enclosures %}
+  <form method="post" action="/quick-actions/bulb/review" class="space-y-6" x-show="mode === 'enclosures'"
+        x-on:submit="if (tasks.length === 0 || selectedEnclosures.length === 0) { $el.querySelector('[data-bulb-hint]').classList.remove('hidden'); $el.querySelector('[data-bulb-hint]').scrollIntoView({block: 'center'}); return false; } return true;">
+    <div class="card p-5">
+      <div class="mb-3 flex flex-wrap items-center gap-3">
+        <span class="text-sm font-medium text-stone-700 dark:text-stone-300">Enclosures</span>
+        <div class="ml-auto flex gap-2">
+          <button type="button" class="btn-secondary" x-on:click="toggleAllEnclosures()"
+                  x-text="allEnclosuresSelected() ? 'Clear' : 'Select all'"></button>
+        </div>
+      </div>
+
+      <ul class="divide-y divide-stone-100 dark:divide-stone-800">
+        {% for e in bulb_enclosures %}
+        <li>
+          <label class="flex cursor-pointer items-center gap-3 py-2">
+            <input type="checkbox" class="h-4 w-4 rounded border-stone-300 dark:border-stone-600"
+                   id="bulk-bulb-chk-{{ e.id }}" name="enclosure_ids" value="{{ e.id }}"
+                   x-model="selectedEnclosures">
+            <span class="text-sm font-medium text-stone-900 dark:text-stone-100">{{ e.name }}</span>
+          </label>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <div class="card space-y-5 p-5">
+      <div>
+        <span class="label">Tasks</span>
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition"
+                 :class="hasTask('bulb_change') ? 'border-scale-300 dark:border-scale-700 bg-scale-50 dark:bg-scale-950 text-scale-900 dark:text-scale-200' : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-300'">
+            <input type="checkbox" name="tasks" value="bulb_change" x-model="tasks"
+                   class="h-4 w-4 rounded border-stone-300 dark:border-stone-600 text-scale-600">
+            Bulb change
+          </label>
+        </div>
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">
+          Pick the bulb size, quantity and stock deduction per enclosure on the review page.
+        </p>
+      </div>
+
+      <div>
+        <label for="bulk-bulb-date" class="label">Date</label>
+        <input type="date" id="bulk-bulb-date" name="occurred_at" class="input"
+               value="{{ today }}" max="{{ today }}">
+      </div>
+
+      <div>
+        <label for="bulk-bulb-notes" class="label">Notes</label>
+        <textarea id="bulk-bulb-notes" name="notes" class="input" rows="2" placeholder="optional"></textarea>
+      </div>
+
+      <div class="flex items-center justify-between gap-3">
+        <p class="text-xs text-stone-500 dark:text-stone-400"><span x-text="selectedEnclosures.length">0</span> enclosure(s) selected</p>
+        <div class="flex gap-3">
+          <a href="/" class="btn-secondary">Cancel</a>
+          <button type="submit" class="btn-primary">Review…</button>
+        </div>
+      </div>
+    </div>
+
+    <p class="hidden text-xs text-amber-600 dark:text-amber-400" data-bulb-hint>
+      Tick the bulb change task and at least one enclosure.
+    </p>
+  </form>
+  {% endif %}
   {% endif %}
 </div>
 {% endblock %}

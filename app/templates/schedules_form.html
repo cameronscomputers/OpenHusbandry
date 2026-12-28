@@ -2,6 +2,15 @@
 {% block title %}{{ form_title }} · {{ settings.app_name }}{% endblock %}
 {% block content %}
 {% set sel_days = schedule.days_of_week.split(',') | map('int') | list if schedule and schedule.days_of_week else [] %}
+{# JSON payloads go through window.* (script tag), not inline in x-data:
+   Jinja's tojson escapes <, >, & and ' but not ", so inline JSON would
+   terminate the double-quoted attribute and break Alpine. Same pattern as
+   bulk.html. #}
+<script>
+  window.scheduleFeedSizes = {{ sizes | tojson }};
+  window.scheduleBulbSizes = {{ bulb_sizes | tojson }};
+  window.scheduleKinds = {{ kinds | tojson }};
+</script>
 <div class="mx-auto w-full max-w-md space-y-6">
   <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">{{ form_title }}</h1>
 
@@ -15,6 +24,43 @@
           x-data="{
             targetType: '{{ schedule.target_type if schedule else 'reptile' }}',
             kind: '{{ schedule.kind if schedule else 'feeding' }}',
+            // Size choices are category-scoped per kind: bulb replacement
+            // offers sizes from the Bulb category, every other kind offers
+            // the feeder/diet sizes. Both lists are [id, label] pairs.
+            // (No double quotes in here — this whole block lives inside a
+            // double-quoted HTML attribute.)
+            feedSizes: window.scheduleFeedSizes,
+            bulbSizes: window.scheduleBulbSizes,
+            // All care kinds as [value, label] pairs — the kind select shows
+            // only the ones valid for the current target type: enclosures
+            // offer bulb replacement only; reptiles offer every other kind
+            // (they track the reptile's care).
+            kindsAll: window.scheduleKinds,
+            kindOptions() {
+              const list = this.kindsAll.filter((k) =>
+                this.targetType === 'enclosure' ? k[0] === 'bulb_replacement' : k[0] !== 'bulb_replacement'
+              );
+              // A legacy schedule whose kind doesn't match its target keeps
+              // its current kind selectable, so opening it doesn't silently
+              // reclassify the schedule (the backend rejects a mismatched
+              // save with a clear message instead).
+              if (this.kind && !list.some((k) => k[0] === this.kind)) {
+                const match = this.kindsAll.find((k) => k[0] === this.kind);
+                return list.concat([[this.kind, match ? match[1] : this.kind]]);
+              }
+              return list;
+            },
+            sizeId: '{{ schedule.feeder_size_id if schedule and schedule.feeder_size_id else '' }}',
+            sizeChoices() {
+              return this.kind === 'bulb_replacement' ? this.bulbSizes : this.feedSizes;
+            },
+            // Changing the kind must not carry a size over from the other
+            // category — drop it unless the new list still offers it.
+            onKindChange() {
+              if (this.sizeId && !this.sizeChoices().some((s) => String(s[0]) === String(this.sizeId))) {
+                this.sizeId = '';
+              }
+            },
             period: {{ schedule.period if schedule else 1 }},
             unit: '{{ schedule.unit if schedule else 'day' }}',
             date: '{% if schedule %}{{ due_date if not has_runs else schedule.anchor_date }}{% else %}{{ today }}{% endif %}',
@@ -144,7 +190,8 @@
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label for="target-type" class="label">Target type</label>
-          <select id="target-type" x-model="targetType" class="input">
+          <select id="target-type" x-model="targetType" class="input"
+                  @change="if (targetType === 'enclosure') { kind = 'bulb_replacement'; } else if (kind === 'bulb_replacement') { kind = 'feeding'; } onKindChange();">
             <option value="reptile">Reptile</option>
             <option value="enclosure">Enclosure</option>
           </select>
@@ -179,10 +226,11 @@
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label for="kind" class="label">Type of care</label>
-          <select id="kind" name="kind" x-model="kind" class="input">
-            {% for value, label in kinds %}
-            <option value="{{ value }}" {% if schedule %}{% if value == schedule.kind %}selected{% endif %}{% else %}{% if value == 'feeding' %}selected{% endif %}{% endif %}>{{ label }}</option>
-            {% endfor %}
+          <select id="kind" name="kind" x-model="kind" class="input"
+                  @change="if (kind === 'bulb_replacement') { targetType = 'enclosure'; } else if (targetType === 'enclosure') { targetType = 'reptile'; } onKindChange();">
+            <template x-for="k in kindOptions()" :key="k[0]">
+              <option :value="k[0]" x-text="k[1]"></option>
+            </template>
           </select>
         </div>
 
@@ -259,13 +307,27 @@
       </div>
 
       <div>
-        <label for="feeder-size" class="label">Feeder size <span class="font-normal text-stone-400 dark:text-stone-500">(optional, used for feeding schedules)</span></label>
-        <select id="feeder-size" name="feeder_size_id" class="input">
-          <option value="" {% if not schedule or not schedule.feeder_size_id %}selected{% endif %}>— none —</option>
-          {% for id, label in sizes %}
-          <option value="{{ id }}" {% if schedule and schedule.feeder_size_id == id %}selected{% endif %}>{{ label }}</option>
-          {% endfor %}
+        <label for="feeder-size" class="label">
+          <span x-show="kind === 'bulb_replacement'" x-cloak>Bulb size</span>
+          <span x-show="kind !== 'bulb_replacement'">Feeder size</span>
+          <span class="font-normal text-stone-400 dark:text-stone-500">(optional)</span>
+        </label>
+        <select id="feeder-size" name="feeder_size_id" class="input" x-model="sizeId">
+          <option value="">— none —</option>
+          <template x-for="s in sizeChoices()" :key="s[0]">
+            <option :value="s[0]" x-text="s[1]"></option>
+          </template>
         </select>
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500" x-show="kind === 'bulb_replacement'" x-cloak>Which bulb this enclosure uses. When a cycle comes due, that bulb goes on the shopping list — unless there's enough in stock already.</p>
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500" x-show="kind !== 'bulb_replacement'">Used for feeding schedules.</p>
+      </div>
+
+      <div x-show="kind !== 'bulb_replacement'">
+        <label for="default-qty" class="label">Default feeder quantity <span class="font-normal text-stone-400 dark:text-stone-500">(optional, feeding schedules)</span></label>
+        <input type="number" id="default-qty" name="default_feeder_qty" class="input" min="1" step="1"
+               value="{{ schedule.default_feeder_qty if schedule and schedule.default_feeder_qty else '' }}"
+               placeholder="Uses the animal's default" autocomplete="off">
+        <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Prefills the quick-log feeding form. Leave empty to fall back to the animal's default quantity.</p>
       </div>
 
       <label class="flex items-center gap-2 text-sm text-stone-700 dark:text-stone-300">

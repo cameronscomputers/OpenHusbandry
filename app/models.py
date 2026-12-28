@@ -97,6 +97,12 @@ class Enclosure(Base):
     ha_mappings: Mapped[list["HAEntityMapping"]] = relationship(
         back_populates="enclosure", cascade="all, delete-orphan"
     )
+    lamps: Mapped[list["EnclosureLamp"]] = relationship(
+        back_populates="enclosure", cascade="all, delete-orphan"
+    )
+    bulb_changes: Mapped[list["BulbChange"]] = relationship(
+        back_populates="enclosure", cascade="all, delete-orphan"
+    )
 
 
 class Reptile(Base):
@@ -185,6 +191,13 @@ class FeederItem(Base):
     track_inventory: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("1"), nullable=False
     )
+    # Buy-as-needed: when off, the item keeps its sizes and on-hand display,
+    # but has no low-stock threshold/reorder quantity — no automatic cart
+    # suggestions and no low-stock alerts. Bulb-cycle due dates still add it
+    # to the cart (the bulb schedule knows what's needed).
+    restock: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("1"), nullable=False
+    )
     created_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
     )
@@ -206,6 +219,13 @@ class FeederSize(Base):
     sort_order: Mapped[int] = mapped_column(INTEGER, default=0, server_default=text("0"))
     supplier: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_restocked_at: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Per-size buy-as-needed flag: when off, this size has no low-stock
+    # alerts and no shopping-list suggestions (the item's other sizes are
+    # unaffected). Moved down from the item level — each size can be tracked
+    # differently.
+    restock: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("1"), nullable=False
+    )
     is_archived: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("0"), nullable=False
     )
@@ -310,7 +330,9 @@ class StockMovement(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("reason IN ('restock','feeding','waste','correction')"),
+        CheckConstraint(
+            "reason IN ('restock','feeding','waste','correction','replacement')"
+        ),
         Index(
             "idx_stock_movements_size_time",
             column("feeder_size_id"),
@@ -419,6 +441,9 @@ class Schedule(Base):
     feeder_size_id: Mapped[int | None] = mapped_column(
         INTEGER, ForeignKey("feeder_sizes.id", ondelete="SET NULL"), nullable=True
     )
+    # Default prey count for the quick-log feeding form; NULL falls back to
+    # the existing behavior (last logged quantity, or 1).
+    default_feeder_qty: Mapped[int | None] = mapped_column(INTEGER, nullable=True)
     # Comma-separated ISO weekday numbers (0=Mon..6=Sun) the cycle may land
     # on; NULL/empty means every day. Due dates roll forward to the next
     # allowed weekday instead of falling on a weekend.
@@ -431,7 +456,8 @@ class Schedule(Base):
     __table_args__ = (
         CheckConstraint("target_type IN ('reptile','enclosure')"),
         CheckConstraint(
-            "kind IN ('feeding','cleaning','supplement','weighing','custom','water_change')"
+            "kind IN ('feeding','cleaning','supplement','weighing','custom','water_change',"
+            "'bulb_replacement')"
         ),
         CheckConstraint("unit IN ('day','week','month')"),
         Index(
@@ -461,6 +487,10 @@ class ScheduleRun(Base):
     event_id: Mapped[int | None] = mapped_column(
         INTEGER, ForeignKey("events.id", ondelete="SET NULL"), nullable=True
     )
+    # A skipped cycle still closes the due date (and resolves the overdue
+    # alert) but writes no Feeding/Event record — ``note`` may explain why.
+    skipped: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(
         Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
     )
@@ -470,6 +500,75 @@ class ScheduleRun(Base):
     schedule: Mapped["Schedule"] = relationship(back_populates="runs")
     feeding: Mapped["Feeding | None"] = relationship(back_populates="schedule_runs")
     event: Mapped["Event | None"] = relationship(back_populates="schedule_runs")
+
+
+class EnclosureLamp(Base):
+    """A lamp in an enclosure, optionally linked to the bulb size it takes.
+
+    Configuration only — the schedule-driven replacement tracking lives on
+    the ``bulb_replacement`` schedule. Used to prefill the quick-actions
+    bulb-change card (enclosure → lamp → bulb size)."""
+
+    __tablename__ = "enclosure_lamps"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    enclosure_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("enclosures.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(Text)
+    bulb_size_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    __table_args__ = (UniqueConstraint("enclosure_id", "name"),)
+
+    enclosure: Mapped["Enclosure"] = relationship(back_populates="lamps")
+    bulb_size: Mapped["FeederSize | None"] = relationship()
+
+
+class BulbChange(Base):
+    """A logged bulb change (manual, from the enclosure page or quick
+    actions). ``occurred_at`` is a full UTC instant — the selected local
+    date stored as local midnight — so it sorts chronologically in the
+    recent-activity feed. Stock deduction happens at insert time."""
+
+    __tablename__ = "bulb_changes"
+
+    id: Mapped[int] = mapped_column(INTEGER, primary_key=True)
+    enclosure_id: Mapped[int] = mapped_column(
+        INTEGER, ForeignKey("enclosures.id", ondelete="CASCADE")
+    )
+    bulb_size_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("feeder_sizes.id", ondelete="SET NULL"), nullable=True
+    )
+    # How many bulbs were replaced (default 1). Used for the stock deduction
+    # at insert time — qty bulbs come off the size's on-hand stock.
+    quantity: Mapped[int] = mapped_column(
+        INTEGER, default=1, server_default=text("1"), nullable=False
+    )
+    occurred_at: Mapped[str] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(
+        INTEGER, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[str] = mapped_column(
+        Text, default=utcnow, server_default=UTC_NOW, insert_default=UTC_NOW
+    )
+
+    enclosure: Mapped["Enclosure"] = relationship(back_populates="bulb_changes")
+    bulb_size: Mapped["FeederSize | None"] = relationship()
+    user: Mapped["User | None"] = relationship()
+
+    __table_args__ = (
+        Index(
+            "idx_bulb_changes_enclosure",
+            "enclosure_id",
+            column("occurred_at").desc(),
+        ),
+    )
 
 
 class HASettings(Base):
@@ -649,6 +748,7 @@ class ShoppingListItem(Base):
     )
     custom_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     supplier: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)
     desired_qty: Mapped[int] = mapped_column(INTEGER, default=1, server_default=text("1"))
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     purchased: Mapped[bool] = mapped_column(
