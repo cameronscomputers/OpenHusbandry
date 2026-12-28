@@ -49,12 +49,25 @@
     {% for s in schedules %}
     {% set ctx = share_contexts.get(s.id, {}) %}
     {% set can_manage = ctx.get('can_manage_shares') %}
-    <div class="card flex h-full flex-col p-4" x-data="{ shareOpen: {{ 'true' if ctx.get('shares') else 'false' }} }">
-      <div class="flex flex-wrap items-start justify-between gap-2">
+    {# Card mirrors the dashboard's "Due today & overdue" hierarchy: the
+       animal/enclosure is the bold primary heading, cadence + task type is
+       the muted secondary line, overdue cards get the amber left accent
+       (transparent on the rest so content stays aligned). The sharing panel
+       starts collapsed (shareOpen: false) so shared and unshared cards keep
+       the same compact height in the 2-column grid; the footer's Share /
+       Shared button toggles it. #}
+    <div class="card flex h-full flex-col p-4{% if s.overdue %} border-l-4 border-amber-500/80{% else %} border-l-4 border-transparent{% endif %}"
+         x-data="{ shareOpen: false }">
+      <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div class="min-w-0 space-y-1">
           <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-base font-medium text-stone-900 dark:text-stone-100">{{ s.name }}</h3>
-            <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ kind_labels[s.kind] }}</span>
+            <h3 class="text-base font-semibold text-stone-900 dark:text-stone-100">
+              {% if s.target_type == 'reptile' %}
+              <a href="/reptiles/{{ s.target_id }}" class="hover:text-scale-900 dark:hover:text-scale-200 hover:underline">{{ reptile_names.get(s.target_id, 'Unknown reptile') }}</a>
+              {% else %}
+              <a href="/enclosures/{{ s.target_id }}" class="hover:text-scale-900 dark:hover:text-scale-200 hover:underline">{{ enclosure_names.get(s.target_id, 'Unknown enclosure') }}</a>
+              {% endif %}
+            </h3>
             {% if not s.is_active %}
             <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">paused</span>
             {% endif %}
@@ -62,15 +75,15 @@
             <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">shared</span>
             {% endif %}
           </div>
-          <p class="text-sm text-stone-500 dark:text-stone-400">
-            {% if s.unit == 'month' and s.period == 12 %}Every year{% else %}Every
-            {% if s.period == 1 %}{{ s.unit }}{% else %}{{ s.period }} {{ s.unit }}s{% endif %}{% endif %} ·
-            {% if s.target_type == 'reptile' %}
-            <a href="/reptiles/{{ s.target_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ reptile_names.get(s.target_id, 'Unknown reptile') }}</a>
-            {% else %}
-            <a href="/enclosures/{{ s.target_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ enclosure_names.get(s.target_id, 'Unknown enclosure') }}</a>
-            {% endif %}
-            {% if s.days_label %} · <span class="font-medium text-stone-600 dark:text-stone-300">{{ s.days_label }}</span>{% endif %}
+          {# Cadence + task type, same wording as the dashboard: "Weekly
+             feeding", "Yearly bulb replacement", "Every 2 months · cleaning",
+             with the weekday selection appended. The cadence is NOT repeated
+             in the metadata line below, and the feeder name is not repeated
+             either — the quick-log dropdown already shows it. #}
+          <p class="text-xs text-stone-500 dark:text-stone-400">
+            {% set unit_adj = {'day': 'Daily', 'week': 'Weekly', 'month': 'Monthly'} %}
+            {% if s.period == 1 %}{{ unit_adj[s.unit] }} {{ kind_labels[s.kind] | lower }}{% elif s.unit == 'month' and s.period == 12 %}Yearly · {{ kind_labels[s.kind] | lower }}{% else %}Every {{ s.period }} {{ s.unit }}s · {{ kind_labels[s.kind] | lower }}{% endif %}
+            {% if s.days_label %} · {{ s.days_label }}{% endif %}
           </p>
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
             {% if s.is_active %}
@@ -82,9 +95,6 @@
             {% endif %}
             {% else %}
             <span class="text-stone-400 dark:text-stone-500">Paused — next due {{ s.next_due_at | fmt_date }}</span>
-            {% endif %}
-            {% if s.feeder_size %}
-            <span class="text-stone-500 dark:text-stone-400">{{ s.feeder_size.item.name }} — {{ s.feeder_size.name }}</span>
             {% endif %}
           </div>
           {% if last_runs.get(s.id) %}
@@ -98,77 +108,90 @@
           {% endif %}
         </div>
         {% if user.role != 'viewer' and s.is_active %}
+          {# Compact flat form (dashboard style): controls on one wrapping
+             row, flush-left with the card's padding — no inset ring box.
+             data-quick-log: the "Skipped" result toggles the deduct checkbox
+             and the Log button style (see the change handler in base.html).
+             The note starts collapsed behind the "+ Note" toggle. #}
           {% if s.kind == 'weighing' %}
-          <form method="post" action="/schedules/{{ s.id }}/done-weighing"
-                class="flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
-            <input type="number" name="grams" class="input w-24" min="0" step="any" required
-                   placeholder="grams" aria-label="Weight in grams">
-            <input type="text" name="notes" class="input w-28" placeholder="notes" aria-label="Notes">
-            <button type="submit" class="btn-primary">Log</button>
-          </form>
+          {# Weighing stays a grouped inline row: grams + Log together. #}
+          <div class="flex shrink-0 flex-wrap items-center gap-2">
+            <form method="post" action="/schedules/{{ s.id }}/done-weighing" class="contents">
+              <input type="number" name="grams" class="input w-24" min="0" step="any" required
+                     placeholder="grams" aria-label="Weight in grams">
+              <input type="text" name="notes" class="input w-28" placeholder="notes" aria-label="Notes">
+              <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
+            </form>
+          </div>
           {% elif s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id) %}
           {% set prefill = quick_log_prefills[s.id] %}
-          {# data-quick-log: the "Skipped" result toggles the deduct checkbox
-             and reveals the reason note (see the change handler in base.html). #}
           <form method="post" action="/schedules/{{ s.id }}/done-feeding" data-quick-log
-                class="flex w-full flex-col gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+                class="flex w-full flex-wrap items-center gap-2">
             <input type="hidden" name="back" value="schedules">
-            <div class="flex flex-wrap items-center gap-2">
-              <select name="feeder_size_id" class="input max-w-52 min-w-40 flex-1" aria-label="Feeder size for {{ s.name }}">
-                {% for size_id, size_label in size_options %}
-                <option value="{{ size_id }}" {% if size_id == prefill.size_id %}selected{% endif %}>{{ size_label }}</option>
-                {% endfor %}
-              </select>
-              <input type="number" name="count" class="input w-16 shrink-0" min="1" step="1"
-                     value="{{ prefill.count }}" aria-label="Quantity for {{ s.name }}">
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <select name="accepted" class="input w-32" aria-label="Feeding result for {{ s.name }}">
-                {% for status in quick_log_statuses %}
-                <option value="{{ status }}" {% if status == prefill.accepted %}selected{% endif %}>{{ status | title }}</option>
-                {% endfor %}
-              </select>
-              <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
-                <input type="checkbox" name="deduct_stock" value="on"
-                       {% if prefill.deduct %}checked{% endif %}
-                       class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
-                Deduct stock
-              </label>
-              <button type="submit" class="btn-primary">Log</button>
-            </div>
-            <input type="text" name="note" maxlength="500"
-                   class="input" placeholder="Notes" aria-label="Notes for {{ s.name }}">
-          </form>
-          {% elif s.kind == 'bulb_replacement' %}
-          <form method="post" action="/schedules/{{ s.id }}/done"
-                class="flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
-            {% if s.feeder_size and s.feeder_size.item.track_inventory and not s.feeder_size.item.is_archived %}
+            <select name="feeder_size_id" class="input flex-1 min-w-[180px]" aria-label="Feeder size for {{ s.name }}">
+              {% for size_id, size_label in size_options %}
+              <option value="{{ size_id }}" {% if size_id == prefill.size_id %}selected{% endif %}>{{ size_label }}</option>
+              {% endfor %}
+            </select>
+            <input type="number" name="count" class="input w-16 shrink-0" min="1" step="1"
+                   value="{{ prefill.count }}" aria-label="Quantity for {{ s.name }}">
+            <select name="accepted" class="input w-32" aria-label="Feeding result for {{ s.name }}">
+              {% for status in quick_log_statuses %}
+              <option value="{{ status }}" {% if status == prefill.accepted %}selected{% endif %}>{{ status | title }}</option>
+              {% endfor %}
+            </select>
             <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
-              <input type="checkbox" name="deduct_stock" value="on" checked
+              <input type="checkbox" name="deduct_stock" value="on"
+                     {% if prefill.deduct %}checked{% endif %}
                      class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
               Deduct stock
             </label>
-            {% endif %}
-            <button type="submit" class="btn-primary">Mark done</button>
+            <span class="flex items-center gap-3">
+              <button type="button" data-note-toggle aria-expanded="false"
+                      class="rounded text-xs font-medium text-scale-700 hover:text-scale-900 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1 dark:text-scale-300 dark:hover:text-scale-200">+ Note</button>
+              <button type="submit" data-log-btn class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
+            </span>
+            {# Collapsed by default via the Tailwind `hidden` class (not the
+               `hidden` attribute — .input's display:block would override
+               it); once revealed the note spans the form's full width below
+               the controls. The JS toggle in base.html matches. #}
+            <input type="text" name="note" maxlength="500"
+                   class="input hidden mt-1 w-full focus:outline-none focus:border-zinc-500"
+                   placeholder="Notes" aria-label="Notes for {{ s.name }}">
           </form>
           {% else %}
-          <form method="post" action="/schedules/{{ s.id }}/done">
-            <button type="submit" class="btn-primary">Mark done</button>
-          </form>
-          {% endif %}
-          {# Feeding schedules log a skip through the quick-log form's
-             "Skipped" result instead — every other kind keeps this
-             disclosure (enclosure feedings have no quick-log form either). #}
-          {% if not (s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id)) %}
-          <details class="shrink-0">
-            <summary class="btn-secondary text-xs cursor-pointer list-none [&::-webkit-details-marker]:hidden">Skip…</summary>
-            <form method="post" action="/schedules/{{ s.id }}/skip"
-                  class="mt-2 flex w-full flex-col gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
-              <input type="hidden" name="back" value="schedules">
-              <input type="text" name="note" maxlength="500" class="input" placeholder="Notes" aria-label="Notes for {{ s.name }}">
-              <button type="submit" class="btn-secondary text-xs">Skip cycle</button>
+          {# Non-feeding tasks (cleaning, supplement, water change, bulb
+             replacement, custom): one grouped row instead of splitting the
+             controls apart — "Deduct stock" (bulb schedules with a tracked
+             size only), the primary "Mark done", then the skip disclosure,
+             all adjacent. The skip form sits outside the done form (forms
+             can't nest); the done form uses display:contents so its controls
+             join the outer flex row. The skip form expands inline below. #}
+          <div class="flex shrink-0 flex-wrap items-center gap-2">
+            <form method="post" action="/schedules/{{ s.id }}/done" class="contents">
+              {% if s.kind == 'bulb_replacement' and s.feeder_size and s.feeder_size.item.track_inventory and not s.feeder_size.item.is_archived %}
+              <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
+                <input type="checkbox" name="deduct_stock" value="on" checked
+                       class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
+                Deduct stock
+              </label>
+              {% endif %}
+              <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Mark done</button>
             </form>
-          </details>
+            {# Feeding schedules log a skip through the quick-log form's
+               "Skipped" result instead — every other kind keeps this
+               disclosure (enclosure feedings have no quick-log form
+               either). #}
+            <details class="shrink-0">
+              <summary class="btn-secondary !px-3 !py-1.5 text-xs cursor-pointer list-none [&::-webkit-details-marker]:hidden">Skip…</summary>
+              <form method="post" action="/schedules/{{ s.id }}/skip"
+                    class="mt-2 flex w-full flex-col gap-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200 dark:bg-stone-800/50 dark:ring-stone-800">
+                <input type="hidden" name="back" value="schedules">
+                <input type="text" name="note" maxlength="500" class="input" placeholder="Notes" aria-label="Notes for {{ s.name }}">
+                <button type="submit" class="btn-secondary !px-3 !py-1.5 text-xs self-start">Skip cycle</button>
+              </form>
+            </details>
+          </div>
           {% endif %}
         {% endif %}
       </div>
