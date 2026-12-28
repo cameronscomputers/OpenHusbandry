@@ -1,6 +1,8 @@
-{% macro share_controls(shares, other_users, can_manage_shares, owner_name, share_action, unshare_action) %}
+{% macro share_controls(shares, other_users, can_manage_shares, owner_name, share_action, unshare_action, heading=true) %}
 <section class="space-y-3">
+  {% if heading %}
   <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Sharing</h2>
+  {% endif %}
   <p class="text-sm text-stone-600 dark:text-stone-300">
     Owner: <span class="font-medium text-stone-900 dark:text-stone-100">{{ owner_name or 'Unassigned' }}</span>
   </p>

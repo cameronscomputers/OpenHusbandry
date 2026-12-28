@@ -236,3 +236,23 @@ def sensor_entities(states: list[dict]) -> list[dict]:
             }
         )
     return out
+
+
+def sensor_sort_key(mapping) -> tuple[int, str]:
+    """Stable display order for an enclosure's sensors.
+
+    Temperature first, then the thermostat (a ``temperature``-kind mapping
+    displayed as "Thermostat" — or a dedicated ``thermostat`` kind), then
+    humidity; anything else sorts last. Ties break alphabetically by
+    entity_id so the order never jitters between renders.
+    """
+    name = (mapping.display_name or "").strip().lower()
+    if mapping.kind == "humidity":
+        rank = 2
+    elif mapping.kind == "thermostat" or name == "thermostat":
+        rank = 1
+    elif mapping.kind == "temperature":
+        rank = 0
+    else:
+        rank = 3
+    return (rank, mapping.entity_id or "")

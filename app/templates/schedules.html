@@ -146,7 +146,10 @@
                      class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
               Deduct stock
             </label>
-            <span class="flex items-center gap-3">
+            {# flex-1 + justify-between: the group soaks up the row's leftover
+               width so "Log" sits flush with the form's right edge (aligned
+               with the "Accepted" dropdown when the row wraps). #}
+            <span class="flex flex-1 items-center justify-between gap-3">
               <button type="button" data-note-toggle aria-expanded="false"
                       class="rounded text-xs font-medium text-scale-700 hover:text-scale-900 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1 dark:text-scale-300 dark:hover:text-scale-200">+ Note</button>
               <button type="submit" data-log-btn class="btn-primary !px-3 !py-1.5 text-xs">Log</button>

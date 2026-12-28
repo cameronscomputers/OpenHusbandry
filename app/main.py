@@ -26,6 +26,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import APP_VERSION, get_settings
 from .database import SessionLocal, engine, get_db
+from .ha import sensor_sort_key
 from .models import (
     Alert,
     Base,
@@ -250,6 +251,9 @@ def _enclosure_readings(db: Session) -> dict:
         .where(HAEntityMapping.is_active.is_(True))
         .order_by(HAEntityMapping.entity_id)
     ).all()
+    # Stable re-sort: per-enclosure display order is Temperature →
+    # Thermostat → Humidity (same key the enclosure tiles use).
+    rows.sort(key=lambda row: sensor_sort_key(row[0]))
     readings: dict = {}
     for mapping, value in rows:
         if value is None:

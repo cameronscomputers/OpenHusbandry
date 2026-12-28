@@ -18,7 +18,7 @@
       </div>
       <div>
         <dt class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Event date</dt>
-        <dd class="text-stone-700 dark:text-stone-300">{{ occurred_at or today }}</dd>
+        <dd class="text-stone-700 dark:text-stone-300">{{ (occurred_at or today) | fmt_date }}</dd>
       </div>
       {% if notes %}
       <div class="sm:col-span-2">
@@ -62,7 +62,7 @@
               }
             }">
           <span class="w-28 shrink-0 text-sm font-medium text-stone-900 dark:text-stone-100">{{ e.name }}</span>
-          <select name="bulb_size_{{ e.id }}" x-model="size" @change="refresh()" class="input max-w-56" required
+          <select name="bulb_size_{{ e.id }}" x-model="size" @change="refresh()" class="input flex-1 min-w-[230px] focus:outline-none" required
                   aria-label="Bulb size for {{ e.name }}">
             <option value="" disabled>Choose a bulb size…</option>
             {% for sid, slabel in bulb_sizes %}

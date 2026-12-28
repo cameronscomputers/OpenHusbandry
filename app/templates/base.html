@@ -314,7 +314,7 @@
           <a href="/reptiles" class="{{ 'nav-link-active' if p.startswith('/reptiles') else 'nav-link' }}">Reptiles</a>
           <a href="/alerts" class="{{ 'nav-link-active' if p.startswith('/alerts') else 'nav-link' }}">Alerts</a>
           <div class="relative" @click.outside="care = false" @keydown.escape="care = false">
-            <button type="button" class="{{ 'nav-link-active' if care_active else 'nav-link' }}" @click="care = !care" :aria-expanded="care">
+            <button type="button" class="{{ 'nav-link-active' if care_active else 'nav-link' }} focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1" @click="care = !care" :aria-expanded="care">
               Care
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="ml-1 inline h-4 w-4" :class="care && 'rotate-180'" aria-hidden="true">
                 <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>
@@ -330,7 +330,7 @@
             </div>
           </div>
           <div class="relative" @click.outside="settings = false" @keydown.escape="settings = false">
-            <button type="button" class="{{ 'nav-link-active' if settings_active else 'nav-link' }}" @click="settings = !settings" :aria-expanded="settings">
+            <button type="button" class="{{ 'nav-link-active' if settings_active else 'nav-link' }} focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1" @click="settings = !settings" :aria-expanded="settings">
               Settings
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="ml-1 inline h-4 w-4" :class="settings && 'rotate-180'" aria-hidden="true">
                 <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/>

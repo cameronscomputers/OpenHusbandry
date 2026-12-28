@@ -39,11 +39,11 @@
               {% endif %}
               <span class="text-xs text-stone-400 dark:text-stone-500">since {{ a.created_at | fmt_datetime }}</span>
             </div>
-            <p class="text-sm text-stone-700 dark:text-stone-300">{{ a.message }}</p>
+            <p class="text-sm text-stone-700 dark:text-stone-300">{{ a.message | fmt_alert_message }}</p>
             {% if schedules.get(a.reference_id) %}
             <p class="text-xs text-stone-400 dark:text-stone-500">
-              Schedule: {{ schedules[a.reference_id].name }} —
-              next due {{ schedules[a.reference_id].next_due_at | fmt_date }}
+              Target: {{ schedules[a.reference_id].target_label }} ·
+              Next due {{ schedules[a.reference_id].next_due_at | fmt_date }}
             </p>
             {% endif %}
           </div>
@@ -80,12 +80,12 @@
   {% if resolved_alerts %}
   <div>
     <h2 class="mb-2 text-sm font-medium text-stone-500 dark:text-stone-400">Recently resolved</h2>
-    <div class="space-y-2">
+    <div class="card divide-y divide-stone-100 dark:divide-stone-800">
       {% for a in resolved_alerts %}
-      <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 px-4 py-3 ring-1 ring-stone-200 dark:ring-stone-800">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
         <div class="min-w-0 text-sm text-stone-500 dark:text-stone-400">
           <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ a.kind | replace('_', ' ') }}</span>
-          {{ a.message }}
+          {{ a.message | fmt_alert_message }}
         </div>
         <span class="shrink-0 text-xs text-stone-400 dark:text-stone-500">resolved {{ a.resolved_at | fmt_datetime }}</span>
       </div>

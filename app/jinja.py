@@ -8,6 +8,7 @@ so filters registered on one instance (``fmt_date`` / ``fmt_datetime`` /
 """
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -116,6 +117,26 @@ def fmt_datetime(value: str | None) -> str:
     return f"{local:%m/%d/%Y} {hour}:{local:%M} {local:%p}"
 
 
+# Scheduler alert text embeds due dates as ``(due YYYY-MM-DD)`` (see
+# scheduler.run_alert_checks); the ``due`` prefix is optional for robustness.
+_DUE_ISO_RE = re.compile(r"\((due\s+)?(\d{4})-(\d{2})-(\d{2})\)")
+
+
+def fmt_alert_message(message: str | None) -> str:
+    """Humanize scheduler-generated alert text for display.
+
+    - ``(due YYYY-MM-DD)`` → ``(due MM/DD/YYYY)`` to match the rest of the UI
+    - legacy ``Every 1 weeks`` schedule names → ``Weekly``
+    """
+    if not message:
+        return ""
+    message = _DUE_ISO_RE.sub(
+        lambda m: f"(due {m.group(3)}/{m.group(4)}/{m.group(2)})", message
+    )
+    return message.replace("Every 1 weeks", "Weekly")
+
+
 templates.env.filters["fmt_date"] = fmt_date
 templates.env.filters["fmt_datetime"] = fmt_datetime
 templates.env.filters["date_input"] = date_input
+templates.env.filters["fmt_alert_message"] = fmt_alert_message

@@ -130,7 +130,11 @@
                first when the row gets tight — the action boxes below stay put. #}
             <div class="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-stone-400 dark:text-stone-500 sm:mt-0">
               {% if entry.supplier %}<span>{{ entry.supplier }}</span>{% endif %}
-              {% if entry.location %}<span>{{ entry.location }}</span>{% endif %}
+              {# Skip the location line when this is a storage-location group
+                 and the entry's location is the group label — the header
+                 already says it. Supplier groups still show it (different
+                 info than the supplier label). #}
+              {% if entry.location and (group.is_supplier or entry.location | trim | lower != group.label | trim | lower) %}<span>{{ entry.location }}</span>{% endif %}
               {% if entry.kind in ('auto', 'bulb') and entry.last_restocked %}<span>Last restocked {{ entry.last_restocked }}</span>{% endif %}
               {% if entry.kind == 'manual' and entry.notes %}<span>{{ entry.notes }}</span>{% endif %}
             </div>

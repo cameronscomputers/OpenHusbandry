@@ -19,6 +19,7 @@ from ..auth import (
 )
 from ..config import get_settings
 from ..database import get_db
+from ..ha import sensor_sort_key
 from ..models import (
     HACache,
     HAHistory,
@@ -126,6 +127,10 @@ def _ha_tiles(db: Session, enclosures: list[Enclosure]) -> dict[int, list[dict]]
     ]
     if not mappings:
         return {}
+    # Stable sort: per-enclosure tile order is Temperature → Thermostat →
+    # Humidity (same key the dashboard readings use), enclosure grouping
+    # preserved because Python's sort is stable.
+    mappings.sort(key=sensor_sort_key)
     cached = {
         row.entity_id: row
         for row in db.scalars(

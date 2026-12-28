@@ -137,7 +137,9 @@
                 {% if f.assisted %}
                 <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">assisted</span>
                 {% endif %}
-                {% if f.notes %}
+                {# Skip blank/placeholder notes (empty, whitespace, or a
+                   literal "None" from older imports/forms). #}
+                {% if f.notes and f.notes | trim and f.notes | trim | lower != 'none' %}
                 <span class="w-full text-xs text-stone-500 dark:text-stone-400">{{ f.notes }}</span>
                 {% endif %}
               </div>
@@ -525,25 +527,42 @@
   </div>
 
   {% if can_lifecycle %}
-  <div class="card p-5">
-    <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Status</h2>
-    {% if reptile.status != 'active' %}
-    <p class="mt-2 text-sm text-stone-600 dark:text-stone-300">
-      <span class="font-medium text-stone-900 dark:text-stone-100">{{ reptile.status | capitalize }}</span>
-      {% if reptile.status_date %} on {{ reptile.status_date | fmt_date }}{% endif %}
-    </p>
-    {% if reptile.status_notes %}
-    <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">{{ reptile.status_notes }}</p>
-    {% endif %}
-    <form method="post" action="/reptiles/{{ reptile.id }}/archive" class="mt-4">
-      <button type="submit" class="btn-secondary">Mark active</button>
-    </form>
-    {% endif %}
+  <div x-data="{ open: false }" class="card overflow-hidden p-0">
+    <button type="button" @click="open = !open" class="flex w-full items-center justify-between px-5 py-4 text-left" aria-expanded="false">
+      <span class="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Status</span>
+      <svg class="h-4 w-4 text-stone-400 dark:text-stone-500 transition-transform" :class="open &amp;&amp; 'rotate-180'" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06z" clip-rule="evenodd" />
+      </svg>
+    </button>
+    <div x-show="open" x-cloak class="border-t border-stone-100 dark:border-stone-800 p-5">
+      {% if reptile.status != 'active' %}
+      <p class="text-sm text-stone-600 dark:text-stone-300">
+        <span class="font-medium text-stone-900 dark:text-stone-100">{{ reptile.status | capitalize }}</span>
+        {% if reptile.status_date %} on {{ reptile.status_date | fmt_date }}{% endif %}
+      </p>
+      {% if reptile.status_notes %}
+      <p class="mt-1 text-sm text-stone-500 dark:text-stone-400">{{ reptile.status_notes }}</p>
+      {% endif %}
+      <form method="post" action="/reptiles/{{ reptile.id }}/archive" class="mt-4">
+        <button type="submit" class="btn-secondary">Mark active</button>
+      </form>
+      {% else %}
+      <p class="text-sm text-stone-500 dark:text-stone-400">Currently active.</p>
+      {% endif %}
+    </div>
   </div>
   {% endif %}
 
-  <div class="card p-5">
-    {{ share_controls(shares, other_users, can_manage_shares, owner_name, '/reptiles/' ~ reptile.id ~ '/share', '/reptiles/' ~ reptile.id ~ '/unshare') }}
+  <div x-data="{ open: false }" class="card overflow-hidden p-0">
+    <button type="button" @click="open = !open" class="flex w-full items-center justify-between px-5 py-4 text-left" aria-expanded="false">
+      <span class="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Sharing</span>
+      <svg class="h-4 w-4 text-stone-400 dark:text-stone-500 transition-transform" :class="open &amp;&amp; 'rotate-180'" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06z" clip-rule="evenodd" />
+      </svg>
+    </button>
+    <div x-show="open" x-cloak class="border-t border-stone-100 dark:border-stone-800 p-5">
+      {{ share_controls(shares, other_users, can_manage_shares, owner_name, '/reptiles/' ~ reptile.id ~ '/share', '/reptiles/' ~ reptile.id ~ '/unshare', heading=false) }}
+    </div>
   </div>
 
   {% if can_lifecycle %}

@@ -17,7 +17,7 @@
       </div>
       <div>
         <dt class="text-xs uppercase tracking-wide text-stone-400 dark:text-stone-500">Date</dt>
-        <dd class="text-stone-700 dark:text-stone-300">{{ occurred_at if occurred_at else "today" }}</dd>
+        <dd class="text-stone-700 dark:text-stone-300">{{ occurred_at | fmt_date or "today" }}</dd>
       </div>
       {% if notes %}
       <div class="sm:col-span-2">
@@ -99,7 +99,7 @@
               }
             }">
           <span class="w-28 shrink-0 text-sm font-medium text-stone-900 dark:text-stone-100">{{ row.name }}</span>
-          <select name="feed_size_{{ rid }}" x-model="size" @change="refresh()" class="input max-w-56" aria-label="Feeder size for {{ row.name }}">
+          <select name="feed_size_{{ rid }}" x-model="size" @change="refresh()" class="input flex-1 min-w-[230px] focus:outline-none" aria-label="Feeder size for {{ row.name }}">
             {# Always-present placeholder. Selecting it (or leaving it on an
                unresolved row) disables skip-deduct and blocks Apply — both
                client-side and on the server. #}

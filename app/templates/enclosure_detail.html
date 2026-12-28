@@ -647,7 +647,7 @@
 
   {% if can_edit_enclosure %}
   <div class="card p-5" x-data="{ open: {{ 'true' if lamp_rows else 'false' }} }">
-    <button type="button" @click="open = !open" class="flex w-full items-center justify-between text-left" :aria-expanded="open">
+    <button type="button" @click="open = !open" class="flex w-full items-center justify-between rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1" :aria-expanded="open">
       <span class="text-sm font-semibold text-stone-700 dark:text-stone-300">Lamps</span>
       <span class="text-xs text-stone-400 dark:text-stone-500" x-text="open ? 'Hide' : 'Configure'"></span>
     </button>

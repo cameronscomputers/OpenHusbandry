@@ -162,13 +162,22 @@ def alerts_page(
         .limit(RECENT_RESOLVED_LIMIT)
     ).all()
     resolved_alerts = [a for a in resolved_rows if _alert_visible(db, user, a, ids)]
-    # Schedule metadata for open alerts (shown as "Schedule: … — next due …").
+    # Schedule metadata for open alerts (shown as "Target: … · Next due …").
     schedule_ids = {
         a.reference_id for a in open_alerts if a.reference_type == "schedule"
     }
     schedules: dict[int, Schedule] = {}
     if schedule_ids:
+        # Template-only flag: the target's display name (all reptiles,
+        # including inactive ones — alerts outlive the target's status).
+        reptile_names = dict(db.execute(select(Reptile.id, Reptile.name)).all())
+        enclosure_names = dict(db.execute(select(Enclosure.id, Enclosure.name)).all())
         for s in db.scalars(select(Schedule).where(Schedule.id.in_(schedule_ids))):
+            s.target_label = (
+                reptile_names.get(s.target_id)
+                if s.target_type == "reptile"
+                else enclosure_names.get(s.target_id)
+            ) or "Unknown target"
             schedules[s.id] = s
     # Which open alerts offer the "restock" resolve: low-stock alerts whose
     # size still exists and the user can edit.

@@ -42,7 +42,7 @@
             {% else %}
             <span class="badge bg-stone-200 dark:bg-stone-700 text-stone-600 dark:text-stone-300">{{ a.kind | replace('_', ' ') }}</span>
             {% endif %}
-            <span class="text-sm text-stone-700 dark:text-stone-300">{{ a.message }}</span>
+            <span class="text-sm text-stone-700 dark:text-stone-300">{{ a.message | fmt_alert_message }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <span class="text-xs text-stone-400 dark:text-stone-500">since {{ a.created_at | fmt_datetime }}</span>
