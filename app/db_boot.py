@@ -40,12 +40,13 @@ def _has_schema_but_no_stamp() -> bool:
 
 
 def _repair_auto_schedule_names() -> None:
-    """One-time data repair: schedules created before the singular fix carry
-    auto-generated names like "Every 1 weeks — feeding" (the generator
-    pluralised even period 1). Rename any row whose name still matches that
-    old pattern to the corrected form ("Every week — feeding"); custom names
-    never match the pattern and are left alone. Overdue-alert messages embed
-    the schedule name, so open alerts get the same substitution."""
+    """One-time data repair: schedules created before the auto-name fixes
+    carry pre-fix auto-generated names — "Every 1 weeks — feeding" (the
+    generator pluralised even period 1) or "Every 12 months — feeding" (now
+    reads "Every year — feeding"). Rename any row whose name still matches
+    the old pattern to the corrected form; custom names never match the
+    pattern and are left alone. Overdue-alert messages embed the schedule
+    name, so open alerts get the same substitution."""
     from sqlalchemy import select
 
     from app.database import SessionLocal
@@ -79,7 +80,7 @@ def _repair_auto_schedule_names() -> None:
             db.commit()
             print(
                 f"db_boot: renamed {renamed} auto-generated schedule name(s) "
-                "(singular fix)",
+                "(singular/yearly fix)",
                 flush=True,
             )
 

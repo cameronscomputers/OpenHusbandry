@@ -63,8 +63,8 @@
             {% endif %}
           </div>
           <p class="text-sm text-stone-500 dark:text-stone-400">
-            Every
-            {% if s.period == 1 %}{{ s.unit }}{% else %}{{ s.period }} {{ s.unit }}s{% endif %} ·
+            {% if s.unit == 'month' and s.period == 12 %}Every year{% else %}Every
+            {% if s.period == 1 %}{{ s.unit }}{% else %}{{ s.period }} {{ s.unit }}s{% endif %}{% endif %} ·
             {% if s.target_type == 'reptile' %}
             <a href="/reptiles/{{ s.target_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ reptile_names.get(s.target_id, 'Unknown reptile') }}</a>
             {% else %}

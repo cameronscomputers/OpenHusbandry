@@ -89,11 +89,15 @@ UNITS = ["day", "week", "month"]
 
 def _auto_schedule_name(period: int, unit: str, kind: str) -> str:
     """Default name for schedules created without one. A 1-period cycle reads
-    "Every week — feeding", never "Every 1 weeks — feeding" (the pre-fix
-    generator pluralised even period 1; db_boot repairs stored rows)."""
+    "Every week — feeding", never "Every 1 weeks — feeding", and a 12-month
+    cycle reads "Every year — feeding", never "Every 12 months — feeding"
+    (the pre-fix generator pluralised even period 1; db_boot repairs stored
+    rows)."""
     label = KIND_LABELS[kind].lower()
     if period == 1:
         return f"Every {unit} — {label}"
+    if unit == "month" and period == 12:
+        return f"Every year — {label}"
     return f"Every {period} {unit}s — {label}"
 
 # Non-feeding kinds log an Event for reptile targets; this is the stored
@@ -1165,11 +1169,17 @@ def schedule_edit(
     anchor_str, due_at = _resolve_form_due(
         anchor_date.strip(), date_mode, period_int, unit, days
     )
-    # Capture the stored name before the edits land: if it's still the
-    # auto-generated one, it gets regenerated below so editing period/unit/
-    # kind doesn't leave a stale title behind. A custom name never matches
-    # the auto pattern, so it's left alone.
-    old_auto_name = _auto_schedule_name(schedule.period, schedule.unit, schedule.kind)
+    # Capture the stored name before the edits land: if it's still an
+    # auto-generated one (either the current pattern or the pre-fix "Every
+    # 1 weeks"/"Every 12 months" ones), it gets regenerated below so editing
+    # period/unit/kind doesn't leave a stale title behind. A custom name
+    # never matches an auto pattern, so it's left alone.
+    old_names = {
+        _auto_schedule_name(schedule.period, schedule.unit, schedule.kind),
+    }
+    if schedule.unit == "month" and schedule.period == 12:
+        old_names.add(f"Every {schedule.period} {schedule.unit}s — "
+                      f"{KIND_LABELS[schedule.kind].lower()}")
     schedule.target_type = target_type
     schedule.target_id = target_id_int
     schedule.kind = kind
@@ -1184,7 +1194,7 @@ def schedule_edit(
     name_str = name.strip()
     if name_str:
         schedule.name = name_str
-    elif schedule.name == old_auto_name:
+    elif schedule.name in old_names:
         schedule.name = _auto_schedule_name(period_int, unit, kind)
     db.commit()
     return flash_redirect("/schedules", f"Schedule updated: {schedule.name}.")

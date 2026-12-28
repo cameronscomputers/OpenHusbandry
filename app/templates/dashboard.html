@@ -100,7 +100,7 @@
               {% endif %}
             </h3>
             <p class="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-              {% if s.period == 1 %}{{ unit_adj[s.unit] }} {{ kind_labels[s.kind] | lower }}{% else %}Every {{ s.period }} {{ s.unit }}s · {{ kind_labels[s.kind] | lower }}{% endif %}
+              {% if s.period == 1 %}{{ unit_adj[s.unit] }} {{ kind_labels[s.kind] | lower }}{% elif s.unit == 'month' and s.period == 12 %}Yearly {{ kind_labels[s.kind] | lower }}{% else %}Every {{ s.period }} {{ s.unit }}s · {{ kind_labels[s.kind] | lower }}{% endif %}
               ·
               {% if s.overdue %}
               <span class="font-medium text-amber-700 dark:text-amber-400">was due {{ s.next_due_at | fmt_date }}</span>
@@ -131,9 +131,9 @@
              (see the change handler in base.html). The note starts collapsed
              behind the "+ Note" toggle. #}
           <form method="post" action="/schedules/{{ s.id }}/done-feeding" data-quick-log
-                class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+                class="flex w-full flex-wrap items-center gap-2">
             <input type="hidden" name="back" value="dashboard">
-            <select name="feeder_size_id" class="input min-w-[230px] max-w-full flex-1 sm:w-auto sm:flex-initial" aria-label="Feeder size for {{ s.name }}">
+            <select name="feeder_size_id" class="input flex-1 min-w-[180px]" aria-label="Feeder size for {{ s.name }}">
               {% for size_id, size_label in size_options %}
               <option value="{{ size_id }}" {% if size_id == prefill.size_id %}selected{% endif %}>{{ size_label }}</option>
               {% endfor %}
@@ -151,15 +151,22 @@
                      class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
               Deduct stock
             </label>
-            <button type="button" data-note-toggle aria-expanded="false"
-                    class="text-xs font-medium text-scale-700 hover:text-scale-900 hover:underline dark:text-scale-300 dark:hover:text-scale-200">+ Note</button>
-            <button type="submit" data-log-btn class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
+            {# gap-3 wraps the toggle with extra breathing room on both
+               sides. Focus styling: the note input's focus:outline-none +
+               the toggle's focus-visible ring replace the browser's default
+               bright focus outline with the app's dark-theme styling (the
+               same inset ring the other .input controls use). #}
+            <span class="flex items-center gap-3">
+              <button type="button" data-note-toggle aria-expanded="false"
+                      class="rounded text-xs font-medium text-scale-700 hover:text-scale-900 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-scale-500 focus-visible:ring-offset-1 dark:text-scale-300 dark:hover:text-scale-200">+ Note</button>
+              <button type="submit" data-log-btn class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
+            </span>
             {# Collapsed by default via the Tailwind `hidden` class (not the
                `hidden` attribute — .input's display:block would override
                it); once revealed the note spans the card's full width
                below the controls. The JS toggle in base.html matches. #}
             <input type="text" name="note" maxlength="500"
-                   class="input hidden mt-1 w-full"
+                   class="input hidden mt-1 w-full focus:outline-none focus:border-zinc-500"
                    placeholder="Notes" aria-label="Notes for {{ s.name }}">
           </form>
           {% else %}
