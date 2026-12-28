@@ -78,105 +78,122 @@
       <a href="/schedules" class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">All schedules</a>
     </div>
     {% if due_schedules %}
+    {# Adjective form for 1-period cycles: "Weekly feeding", not "Every 1
+       weeks" (UNITS in app/routers/schedules.py: day/week/month). #}
+    {% set unit_adj = {'day': 'Daily', 'week': 'Weekly', 'month': 'Monthly'} %}
     <ul class="mt-3 space-y-3">
       {% for s in due_schedules %}
-      <li class="flex flex-wrap items-center justify-between gap-2">
-        <div class="min-w-0 space-y-0.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-sm font-medium text-stone-900 dark:text-stone-100">{{ s.name }}</span>
-            <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ kind_labels[s.kind] }}</span>
-            {% if s.overdue %}
-            <span class="badge bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">Overdue</span>
-            {% endif %}
+      {# Card wrapper: every kind gets the same padding; overdue items get an
+         amber left accent (transparent on the rest so the content stays
+         aligned down the list). #}
+      <li class="rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200 dark:bg-stone-800/50 dark:ring-stone-800{% if s.overdue %} border-l-4 border-amber-500/80{% else %} border-l-4 border-transparent{% endif %}">
+        <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          {# Hierarchy: the animal/enclosure is the primary heading; the
+             frequency + kind is the muted secondary line. A 1-period cycle
+             reads "Weekly feeding", never "Every 1 weeks". #}
+          <div class="min-w-0">
+            <h3 class="truncate text-base font-semibold text-stone-900 dark:text-stone-100">
+              {% if s.target_type == 'reptile' %}
+              <a href="/reptiles/{{ s.target_id }}" class="hover:text-scale-900 dark:hover:text-scale-200 hover:underline">{{ s.target_label }}</a>
+              {% else %}
+              <a href="/enclosures/{{ s.target_id }}" class="hover:text-scale-900 dark:hover:text-scale-200 hover:underline">{{ s.target_label }}</a>
+              {% endif %}
+            </h3>
+            <p class="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+              {% if s.period == 1 %}{{ unit_adj[s.unit] }} {{ kind_labels[s.kind] | lower }}{% else %}Every {{ s.period }} {{ s.unit }}s · {{ kind_labels[s.kind] | lower }}{% endif %}
+              ·
+              {% if s.overdue %}
+              <span class="font-medium text-amber-700 dark:text-amber-400">was due {{ s.next_due_at | fmt_date }}</span>
+              {% else %}
+              due {{ s.next_due_at | fmt_date }}
+              {% endif %}
+              {% if s.overdue %}
+              <span class="badge ml-1 bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200">Overdue</span>
+              {% endif %}
+            </p>
           </div>
-          <p class="text-xs text-stone-500 dark:text-stone-400">
-            {% if s.overdue %}
-            was due {{ s.next_due_at | fmt_date }}
-            {% else %}
-            due {{ s.next_due_at | fmt_date }}
-            {% endif %}
-            ·
-            {% if s.target_type == 'reptile' %}
-            <a href="/reptiles/{{ s.target_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ s.target_label }}</a>
-            {% else %}
-            <a href="/enclosures/{{ s.target_id }}" class="font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200">{{ s.target_label }}</a>
-            {% endif %}
-          </p>
-        </div>
-        {% if user.role != 'viewer' %}
-        {% if s.kind == 'weighing' %}
-        <form method="post" action="/schedules/{{ s.id }}/done-weighing"
-              class="flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
-          <input type="hidden" name="back" value="dashboard">
-          <input type="number" name="grams" class="input w-24" min="0" step="any" required
-                 placeholder="grams" aria-label="Weight in grams for {{ s.name }}">
-          <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
-        </form>
-        {% elif s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id) %}
-        {% set prefill = quick_log_prefills[s.id] %}
-        {# data-quick-log: the "Skipped" result unchecks/disables the deduct
-           checkbox (see the change handler in base.html). #}
-        <form method="post" action="/schedules/{{ s.id }}/done-feeding" data-quick-log
-              class="flex w-full flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
-          <input type="hidden" name="back" value="dashboard">
-          <select name="feeder_size_id" class="input max-w-52 min-w-40 flex-1 sm:flex-initial" aria-label="Feeder size for {{ s.name }}">
-            {% for size_id, size_label in size_options %}
-            <option value="{{ size_id }}" {% if size_id == prefill.size_id %}selected{% endif %}>{{ size_label }}</option>
-            {% endfor %}
-          </select>
-          <input type="number" name="count" class="input w-16 shrink-0" min="1" step="1"
-                 value="{{ prefill.count }}" aria-label="Quantity for {{ s.name }}">
-          <select name="accepted" class="input w-32" aria-label="Feeding result for {{ s.name }}">
-            {% for status in quick_log_statuses %}
-            <option value="{{ status }}" {% if status == prefill.accepted %}selected{% endif %}>{{ status | title }}</option>
-            {% endfor %}
-          </select>
-          <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
-            <input type="checkbox" name="deduct_stock" value="on"
-                   {% if prefill.deduct %}checked{% endif %}
-                   class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
-            Deduct stock
-          </label>
-          <input type="text" name="note" maxlength="500"
-                 class="input min-w-40 flex-1 sm:flex-initial"
-                 placeholder="Notes" aria-label="Notes for {{ s.name }}">
-          <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
-        </form>
-        {% elif s.kind == 'bulb_replacement' %}
-        <form method="post" action="/schedules/{{ s.id }}/done"
-              class="flex shrink-0 flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
-          <input type="hidden" name="back" value="dashboard">
-          {% if s.feeder_size and s.feeder_size.item.track_inventory and not s.feeder_size.item.is_archived %}
-          <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
-            <input type="checkbox" name="deduct_stock" value="on" checked
-                   class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
-            Deduct stock
-          </label>
-          {% endif %}
-          <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Mark done</button>
-        </form>
-        {% else %}
-        <form method="post" action="/schedules/{{ s.id }}/done" class="shrink-0">
-          <input type="hidden" name="back" value="dashboard">
-          <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Mark done</button>
-        </form>
-        {% endif %}
-        {# Feeding schedules log a skip through the quick-log form's
-           "Skipped" result instead — every other kind keeps this
-           disclosure (enclosure feedings have no quick-log form either). #}
-        {% if not (s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id)) %}
-        <details class="shrink-0">
-          <summary class="btn-secondary !px-3 !py-1.5 text-xs cursor-pointer list-none [&::-webkit-details-marker]:hidden">Skip…</summary>
-          <form method="post" action="/schedules/{{ s.id }}/skip"
-                class="mt-2 flex w-full flex-wrap items-center gap-2 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-2 ring-1 ring-stone-200 dark:ring-stone-800">
+          {% if user.role != 'viewer' %}
+          {# Actions group right so the primary buttons align along the
+             card's right edge across every kind; flex-wrap keeps them
+             usable on phones. #}
+          {% if s.kind == 'weighing' %}
+          <form method="post" action="/schedules/{{ s.id }}/done-weighing"
+                class="flex shrink-0 flex-wrap items-center justify-end gap-2">
             <input type="hidden" name="back" value="dashboard">
-            <input type="text" name="note" maxlength="500" class="input min-w-40 flex-1 sm:flex-initial"
-                   placeholder="Notes" aria-label="Notes for {{ s.name }}">
-            <button type="submit" class="btn-secondary !px-3 !py-1.5 text-xs shrink-0">Skip cycle</button>
+            <input type="number" name="grams" class="input w-24" min="0" step="any" required
+                   placeholder="grams" aria-label="Weight in grams for {{ s.name }}">
+            <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
           </form>
-        </details>
-        {% endif %}
-        {% endif %}
+          {% elif s.kind == 'feeding' and s.target_type == 'reptile' and quick_log_prefills.get(s.id) %}
+          {% set prefill = quick_log_prefills[s.id] %}
+          {# data-quick-log: the "Skipped" result unchecks/disables the deduct
+             checkbox and swaps the Log button to the neutral secondary style
+             (see the change handler in base.html). The note starts collapsed
+             behind the "+ Note" toggle. #}
+          <form method="post" action="/schedules/{{ s.id }}/done-feeding" data-quick-log
+                class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+            <input type="hidden" name="back" value="dashboard">
+            <select name="feeder_size_id" class="input min-w-[230px] max-w-full flex-1 sm:w-auto sm:flex-initial" aria-label="Feeder size for {{ s.name }}">
+              {% for size_id, size_label in size_options %}
+              <option value="{{ size_id }}" {% if size_id == prefill.size_id %}selected{% endif %}>{{ size_label }}</option>
+              {% endfor %}
+            </select>
+            <input type="number" name="count" class="input w-16 shrink-0" min="1" step="1"
+                   value="{{ prefill.count }}" aria-label="Quantity for {{ s.name }}">
+            <select name="accepted" class="input w-32" aria-label="Feeding result for {{ s.name }}">
+              {% for status in quick_log_statuses %}
+              <option value="{{ status }}" {% if status == prefill.accepted %}selected{% endif %}>{{ status | title }}</option>
+              {% endfor %}
+            </select>
+            <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
+              <input type="checkbox" name="deduct_stock" value="on"
+                     {% if prefill.deduct %}checked{% endif %}
+                     class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
+              Deduct stock
+            </label>
+            <button type="button" data-note-toggle aria-expanded="false"
+                    class="text-xs font-medium text-scale-700 hover:text-scale-900 hover:underline dark:text-scale-300 dark:hover:text-scale-200">+ Note</button>
+            <button type="submit" data-log-btn class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
+            {# Collapsed by default: once revealed the note spans the full
+               card width below the controls. #}
+            <input type="text" name="note" maxlength="500" hidden
+                   class="input mt-1 w-full"
+                   placeholder="Notes" aria-label="Notes for {{ s.name }}">
+          </form>
+          {% else %}
+          {# Non-feeding tasks (cleaning, supplement, water change, bulb
+             replacement, custom): one right-aligned row — "Deduct stock"
+             (bulb schedules with a tracked size only), the skip disclosure,
+             then the primary "Mark done" on the right edge. The skip form
+             sits outside the done form (forms can't nest); the done form
+             uses display:contents so its button joins the outer flex row. #}
+          {# relative: anchors the skip dropdown to this row's right edge. #}
+          <div class="relative flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <form method="post" action="/schedules/{{ s.id }}/done" class="contents">
+              <input type="hidden" name="back" value="dashboard">
+              {% if s.kind == 'bulb_replacement' and s.feeder_size and s.feeder_size.item.track_inventory and not s.feeder_size.item.is_archived %}
+              <label class="flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300">
+                <input type="checkbox" name="deduct_stock" value="on" checked
+                       class="h-3.5 w-3.5 rounded border-stone-300 dark:border-stone-600 text-scale-600">
+                Deduct stock
+              </label>
+              {% endif %}
+              <button type="submit" class="btn-primary !px-3 !py-1.5 text-xs">Mark done</button>
+            </form>
+            <details class="shrink-0">
+              <summary class="btn-secondary !px-3 !py-1.5 text-xs cursor-pointer list-none [&::-webkit-details-marker]:hidden">Skip…</summary>
+              <form method="post" action="/schedules/{{ s.id }}/skip"
+                    class="absolute right-0 z-10 mt-2 flex w-72 flex-wrap items-center gap-2 rounded-lg bg-white p-2 shadow-lg ring-1 ring-stone-200 dark:bg-stone-800 dark:ring-stone-700">
+                <input type="hidden" name="back" value="dashboard">
+                <input type="text" name="note" maxlength="500" class="input min-w-0 flex-1"
+                       placeholder="Notes" aria-label="Notes for {{ s.name }}">
+                <button type="submit" class="btn-secondary !px-3 !py-1.5 text-xs shrink-0">Skip cycle</button>
+              </form>
+            </details>
+          </div>
+          {% endif %}
+          {% endif %}
+        </div>
       </li>
       {% endfor %}
     </ul>

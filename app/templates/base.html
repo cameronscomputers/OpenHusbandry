@@ -202,16 +202,22 @@
       // result closes the cycle without a feeding record, so stock
       // deduction is pointless — uncheck and disable the checkbox (a
       // disabled checkbox isn't submitted, so nothing can slip through).
-      // Switching back restores the checkbox. The notes field is always
-      // visible, so nothing else needs to toggle.
+      // Switching back restores the checkbox. The Log button also flips to
+      // the neutral secondary style while a skip is selected (a skipped
+      // cycle isn't a "success" action) and back to primary otherwise.
       document.addEventListener('change', function (event) {
         var select = event.target;
         if (!select.matches || select.name !== 'accepted') return;
         var form = select.closest('form[data-quick-log]');
         if (!form) return;
+        var skipped = select.value === 'skipped';
+        var logBtn = form.querySelector('[data-log-btn]');
+        if (logBtn) {
+          logBtn.classList.toggle('btn-primary', !skipped);
+          logBtn.classList.toggle('btn-secondary', skipped);
+        }
         var checkbox = form.querySelector('input[name="deduct_stock"]');
         if (!checkbox) return;
-        var skipped = select.value === 'skipped';
         if (skipped) {
           if (checkbox.dataset.wasChecked === undefined) {
             checkbox.dataset.wasChecked = checkbox.checked ? '1' : '0';
@@ -223,6 +229,26 @@
           checkbox.checked = checkbox.dataset.wasChecked === '1';
           delete checkbox.dataset.wasChecked;
         }
+      });
+
+      // "+ Note" toggles (data-note-toggle): reveal the form's hidden note
+      // input (it spans the full card width below the control row) and flip
+      // the label between "+ Note" and "− Note" so the control reads as a
+      // toggle in both states.
+      document.addEventListener('click', function (event) {
+        var target = event.target;
+        if (!target.closest) return;
+        var btn = target.closest('[data-note-toggle]');
+        if (!btn) return;
+        var form = btn.closest('form');
+        if (!form) return;
+        var note = form.querySelector('input[name="note"]');
+        if (!note) return;
+        var opening = note.hidden;
+        note.hidden = !opening;
+        btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+        btn.textContent = opening ? '\u2212 Note' : '+ Note';
+        if (opening) note.focus();
       });
     })();
   </script>
