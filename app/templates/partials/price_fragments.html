@@ -1,0 +1,48 @@
+{# Response fragments for POST /consumables/sizes/{id}/price (inline price
+   edit). HTMX swaps the main content (the first block) into the submitting
+   form's message slot, and applies every hx-swap-oob block to whichever
+   matching ids exist on the current page — so one response keeps the
+   consumables page badges, the shopping-list line costs, and the cart
+   summary in sync. Ids absent from the page are ignored by HTMX. #}
+
+{# --- Main swap: confirmation in the form's message slot --- #}
+<div id="price-msg-{{ size.id }}"
+     class="text-xs font-medium text-scale-700 dark:text-scale-300"
+     x-data="{ shown: true }"
+     x-show="shown"
+     x-init="setTimeout(() => shown = false, 4000)"
+     x-transition:leave="transition ease-in duration-300"
+     x-transition:leave-end="opacity-0"
+     x-transition:enter="transition ease-out duration-200"
+     x-transition:enter-start="opacity-0"
+     x-transition:enter-end="opacity-100"
+     role="status">{{ saved_message }}</div>
+
+{# --- Unit-price badge on the consumables page (one per size) --- #}
+<span id="unit-price-{{ size.id }}" hx-swap-oob="true"
+      class="badge {{ 'bg-scale-100 dark:bg-scale-900 text-scale-700 dark:text-scale-300' if size.unit_price is not none else 'bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400' }}">
+  {%- if size.unit_price is not none -%}
+  {{ size.unit_price | money }} / unit
+  {%- else -%}
+  no price
+  {%- endif -%}
+</span>
+
+{# --- Per-line estimated cost on the shopping list (one per entry that
+       references this size; purchased manual rows keep their id so the
+       line simply drops out of the totals via the cart fragment) --- #}
+{% for entry in entries %}
+<span id="line-cost-{{ entry.kind }}-{{ entry.id }}" hx-swap-oob="true"
+      class="shrink-0 text-xs tabular-nums {{ 'text-stone-400 dark:text-stone-500' if entry.unit_price is none or (entry.kind == 'manual' and entry.purchased) else 'text-stone-600 dark:text-stone-300' }}">
+  {%- if entry.unit_price is none -%}
+  no price
+  {%- else -%}
+  {# Parens are required: Jinja binds `| money` tighter than `*`, so the
+     product must be grouped before the filter is applied. #}
+  ≈ {{ (entry.unit_price * (entry.order_qty or 0)) | money }}
+  {%- endif -%}
+</span>
+{% endfor %}
+
+{# --- Cart summary card on the shopping list --- #}
+{% include "partials/cart_summary.html" ignore missing %}

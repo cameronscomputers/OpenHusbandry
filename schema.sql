@@ -66,6 +66,9 @@ CREATE TABLE feeder_sizes (
     feeder_item_id INTEGER NOT NULL REFERENCES feeder_items(id) ON DELETE CASCADE,
     name           TEXT NOT NULL,                -- "Pinky", "Medium Rat"
     sort_order     INTEGER NOT NULL DEFAULT 0,
+    pack_size      INTEGER,                     -- units per pack (NULL = not pack-priced)
+    pack_cost      REAL,                        -- pack price in dollars (NULL = unknown)
+    unit_cost      REAL,                        -- direct per-unit price in dollars (NULL = unknown)
     UNIQUE (feeder_item_id, name)
 );
 

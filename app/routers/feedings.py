@@ -42,6 +42,7 @@ from ..models import (
     utcnow,
 )
 from ..scoping import can_edit, scoped_edit_filter
+from ..services.schedules import sync_default_feeder
 from .feeders import _size_label
 from .schedules import close_due_feeding_schedules
 from ..timeutil import (
@@ -339,10 +340,12 @@ def feeding_create(
 
     # "Use as default" checkbox: keep the profile's default feeder in sync
     # with what was just logged (size + count) so the next form prefill
-    # matches reality.
+    # matches reality. The reptile's active feeding schedules mirror the
+    # profile default too (staged; committed with the feeding below).
     if save_default and size is not None:
         reptile.default_feeder_size_id = size.id
         reptile.default_feeder_qty = count_int
+        sync_default_feeder(db, reptile)
 
     # Explicit value always wins; field absent → default for this combination
     # (deduct for anything accepted and for frozen-thawed refusals — the prey

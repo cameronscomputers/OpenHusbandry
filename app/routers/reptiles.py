@@ -31,6 +31,7 @@ from ..scoping import can_edit, can_manage, can_view, owner_display_name, scoped
 from ..timeutil import local_today
 
 from ..jinja import templates  # shared env — see app/jinja.py
+from ..services.schedules import sync_default_feeder
 from .schedules import _size_options, purge_schedules_for
 
 router = APIRouter()
@@ -568,6 +569,9 @@ def reptile_update(
     reptile.notes = notes.strip() or None
     reptile.default_feeder_size_id = default_size
     reptile.default_feeder_qty = default_qty
+    # Keep the reptile's active feeding schedules in step with the new
+    # profile default (staged; committed with the rest below).
+    sync_default_feeder(db, reptile)
     try:
         db.commit()
     except IntegrityError:

@@ -734,38 +734,55 @@ def schedule_list(
 
 
 def _target_options(db: Session, user: User, all_keepers: bool = False):
-    """Selectable targets for the create/edit forms.
+    """Selectable targets for the create/edit forms, plus the reptile rows.
 
     Only the target's owner (or an admin) may manage a schedule's
     definition, so keepers only see targets they own; admins see everything
-    scoped to them."""
+    scoped to them. The reptile rows back the ``reptile_defaults`` prefill
+    map (see ``_reptile_default_map``); the (id, name) lists drive the
+    selects."""
     if user.role == "admin":
         reptile_scope = scoped_filter(Reptile, user, db, "reptile", all_keepers)
         query = select(Reptile).where(Reptile.status == "active").order_by(Reptile.name)
         if reptile_scope is not None:
             query = query.where(reptile_scope)
-        reptiles = [(r.id, r.name) for r in db.scalars(query).all()]
+        reptile_rows = list(db.scalars(query).all())
+        reptiles = [(r.id, r.name) for r in reptile_rows]
         enclosure_scope = scoped_filter(Enclosure, user, db, "enclosure", all_keepers)
         query = select(Enclosure).order_by(Enclosure.name)
         if enclosure_scope is not None:
             query = query.where(enclosure_scope)
         enclosures = [(e.id, e.name) for e in db.scalars(query).all()]
-        return reptiles, enclosures
-    reptiles = [
-        (r.id, r.name)
-        for r in db.scalars(
+        return reptiles, enclosures, reptile_rows
+    reptile_rows = list(
+        db.scalars(
             select(Reptile)
             .where(Reptile.status == "active", Reptile.owner_id == user.id)
             .order_by(Reptile.name)
         ).all()
-    ]
+    )
+    reptiles = [(r.id, r.name) for r in reptile_rows]
     enclosures = [
         (e.id, e.name)
         for e in db.scalars(
             select(Enclosure).where(Enclosure.owner_id == user.id).order_by(Enclosure.name)
         ).all()
     ]
-    return reptiles, enclosures
+    return reptiles, enclosures, reptile_rows
+
+
+def _reptile_default_map(reptile_rows: list[Reptile]) -> dict[int, dict]:
+    """``{reptile_id: {feeder_size_id, default_feeder_qty}}`` for the form's
+    reptile-default prefill. The schedule form injects this as JSON and seeds
+    the feeder size / quantity fields from it on create (the same defaults
+    ``sync_default_feeder`` mirrors onto feeding schedules)."""
+    return {
+        r.id: {
+            "feeder_size_id": r.default_feeder_size_id,
+            "default_feeder_qty": r.default_feeder_qty,
+        }
+        for r in reptile_rows
+    }
 
 
 def _size_options(
@@ -868,7 +885,7 @@ def schedule_new(
 ):
     if user is None:
         return _login_redirect()
-    reptiles, enclosures = _target_options(db, user, all_keepers)
+    reptiles, enclosures, reptile_rows = _target_options(db, user, all_keepers)
     return _render(
         request,
         "schedules_form.html",
@@ -879,6 +896,9 @@ def schedule_new(
             "units": UNITS,
             "reptiles": reptiles,
             "enclosures": enclosures,
+            # Feeder size / qty prefills keyed by reptile id — the form seeds
+            # the feeding fields from these when a reptile is picked.
+            "reptile_defaults": _reptile_default_map(reptile_rows),
             # Two category-scoped lists: feeding-style schedules pick from
             # prey/diet sizes, bulb replacement from "Bulb"-category sizes.
             # The form swaps between them as the kind changes.
@@ -917,7 +937,7 @@ def schedule_edit_form(
     target = _target_resource(db, schedule)
     if target is None:
         return flash_redirect("/schedules", "Schedule not found.")
-    reptiles, enclosures = _target_options(db, user, all_keepers)
+    reptiles, enclosures, reptile_rows = _target_options(db, user, all_keepers)
     sizes = _size_options(db, user, all_keepers, exclude_category="Bulb")
     bulb_sizes = _size_options(db, user, all_keepers, category="Bulb")
     # Has this schedule ever completed a cycle? A never-run schedule's date
@@ -956,6 +976,9 @@ def schedule_edit_form(
             "units": UNITS,
             "reptiles": reptiles,
             "enclosures": enclosures,
+            # Same prefill map as the create form — on edit the form only
+            # fills fields the schedule leaves empty (see schedules_form.html).
+            "reptile_defaults": _reptile_default_map(reptile_rows),
             "sizes": sizes,
             "bulb_sizes": bulb_sizes,
             "today": local_today(),

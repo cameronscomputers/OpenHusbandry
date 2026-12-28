@@ -1,0 +1,43 @@
+{# Estimated cart cost for the shopping list. Rendered inline on the page
+   and re-sent as an out-of-place fragment (id="cart-total") after every
+   inline price save, so the numbers update wherever they're shown. #}
+<div id="cart-total" hx-swap-oob="true" class="card p-4">
+  <h2 class="text-xs font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">Estimated cart cost</h2>
+  {% if cart.count == 0 %}
+  <p class="mt-2 text-sm text-stone-500 dark:text-stone-400">Nothing to buy — no estimate needed.</p>
+  {% else %}
+  <dl class="mt-3 space-y-1.5 text-sm">
+    {% for loc in cart.locations %}
+    <div class="flex items-baseline justify-between gap-3">
+      <dt class="min-w-0 truncate text-stone-600 dark:text-stone-300" title="{{ loc.label }}">{{ loc.label }}</dt>
+      <dd class="shrink-0 tabular-nums text-stone-900 dark:text-stone-100">
+        {{ loc.total | money }}
+        {% if loc.unpriced %}
+        <span class="ml-1 text-xs text-stone-400 dark:text-stone-500">+{{ loc.unpriced }} unpriced</span>
+        {% endif %}
+      </dd>
+    </div>
+    {% endfor %}
+    {% if cart.manual_count %}
+    <div class="flex items-baseline justify-between gap-3">
+      <dt class="text-stone-600 dark:text-stone-300">Manual items</dt>
+      <dd class="shrink-0 tabular-nums text-stone-900 dark:text-stone-100">
+        {{ cart.manual_total | money }}
+        {% if cart.manual_unpriced %}
+        <span class="ml-1 text-xs text-stone-400 dark:text-stone-500">+{{ cart.manual_unpriced }} unpriced</span>
+        {% endif %}
+      </dd>
+    </div>
+    {% endif %}
+    <div class="flex items-baseline justify-between gap-3 border-t border-stone-200 pt-2 dark:border-stone-700">
+      <dt class="font-semibold text-stone-900 dark:text-stone-100">Estimated total</dt>
+      <dd class="shrink-0 tabular-nums text-base font-semibold text-stone-900 dark:text-stone-100">
+        {{ cart.total | money }}
+        {% if cart.unpriced %}
+        <span class="ml-1 text-xs font-normal text-stone-400 dark:text-stone-500">{{ cart.unpriced }} item{{ 's' if cart.unpriced != 1 }} without a price</span>
+        {% endif %}
+      </dd>
+    </div>
+  </dl>
+  {% endif %}
+</div>

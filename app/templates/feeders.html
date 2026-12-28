@@ -194,6 +194,14 @@
               {% if size.supplier %}
               <span class="badge bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">{{ size.supplier }}</span>
               {% endif %}
+              <span id="unit-price-{{ size.id }}"
+                    class="badge {{ 'bg-scale-100 dark:bg-scale-900 text-scale-700 dark:text-scale-300' if size.unit_price is not none else 'bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400' }}">
+                {%- if size.unit_price is not none -%}
+                {{ size.unit_price | money }} / unit
+                {%- else -%}
+                no price
+                {%- endif -%}
+              </span>
               {% if restock_dates[size.id] %}
               <span class="text-xs text-stone-400 dark:text-stone-500">Last restocked {{ restock_dates[size.id] }}</span>
               {% endif %}
@@ -221,7 +229,18 @@
           </div>
           <template x-if="showSizeEdit">
             <form method="post" action="/consumables/sizes/{{ size.id }}"
-                  x-data="{ restock: {{ 'true' if size.restock else 'false' }} }"
+                  x-data="{ restock: {{ 'true' if size.restock else 'false' }},
+                           packSize: '{{ size.pack_size if size.pack_size is not none else '' }}',
+                           packCost: '{{ '%.2f' | format(size.pack_cost) if size.pack_cost is not none else '' }}',
+                           unitCost: '{{ '%.2f' | format(size.unit_cost) if size.unit_cost is not none else '' }}',
+                           preview() {
+                             const ps = parseInt(this.packSize, 10);
+                             const pc = parseFloat(this.packCost);
+                             const uc = parseFloat(this.unitCost);
+                             if (pc > 0 && ps > 0) return (pc / ps).toFixed(2);
+                             if (uc > 0) return uc.toFixed(2);
+                             return null;
+                           } }"
                   class="flex flex-col gap-3 border-t border-stone-200 dark:border-stone-700 p-3 sm:flex-row sm:items-end">
               <div class="flex-1">
                 <label for="size-name-{{ size.id }}" class="label">Name</label>
@@ -230,6 +249,24 @@
               <div class="flex-1">
                 <label for="size-supplier-{{ size.id }}" class="label">Supplier</label>
                 <input type="text" id="size-supplier-{{ size.id }}" name="supplier" value="{{ size.supplier or '' }}" class="input" placeholder="e.g. local feed store" autocomplete="off">
+              </div>
+              <div class="w-24 sm:w-28">
+                <label for="size-pack-size-{{ size.id }}" class="label">Pack size</label>
+                <input type="number" id="size-pack-size-{{ size.id }}" name="pack_size" min="1" step="1"
+                       placeholder="e.g. 50" x-model="packSize" class="input">
+              </div>
+              <div class="w-24 sm:w-28">
+                <label for="size-pack-cost-{{ size.id }}" class="label">Pack cost</label>
+                <input type="number" id="size-pack-cost-{{ size.id }}" name="pack_cost" min="0" step="0.01"
+                       placeholder="$ per pack" x-model="packCost" class="input">
+              </div>
+              <div class="w-24 sm:w-28">
+                <label for="size-unit-cost-{{ size.id }}" class="label">Unit cost</label>
+                <input type="number" id="size-unit-cost-{{ size.id }}" name="unit_cost" min="0" step="0.01"
+                       placeholder="$ each" x-model="unitCost" class="input">
+              </div>
+              <div class="pb-2 text-xs text-stone-500 dark:text-stone-400">
+                <span x-show="preview()" x-cloak>≈ $<span x-text="preview()"></span> / unit</span>
               </div>
               {% if item.track_inventory %}
               {# Threshold inputs stay in the DOM when hidden (x-show, not
@@ -281,6 +318,57 @@
             <button type="submit" class="btn-secondary">Apply</button>
           </form>
           {% endif %}
+          {% if user.role != 'viewer' %}
+          {# Inline price edit — HTMX so the unit-price badge, shopping-list
+             line costs and cart total update in place, no page reload. The
+             response's out-of-place fragments carry the updates; the main
+             swap lands the confirmation in the message slot. #}
+          <div class="border-t border-stone-200 dark:border-stone-700 p-3"
+               x-data="{ showPrice: false }">
+            <button type="button" @click="showPrice = !showPrice"
+                    class="text-xs font-medium text-scale-700 dark:text-scale-300 hover:text-scale-900 dark:hover:text-scale-200"
+                    x-text="showPrice ? 'Close price' : 'Edit price'">Edit price</button>
+            <template x-if="showPrice">
+              <form hx-post="/consumables/sizes/{{ size.id }}/price"
+                    hx-target="#price-msg-{{ size.id }}"
+                    hx-swap="outerHTML"
+                    class="mt-2 flex flex-col gap-3 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-3 sm:flex-row sm:items-end"
+                    x-data="{ packSize: '{{ size.pack_size if size.pack_size is not none else '' }}',
+                             packCost: '{{ '%.2f' | format(size.pack_cost) if size.pack_cost is not none else '' }}',
+                             unitCost: '{{ '%.2f' | format(size.unit_cost) if size.unit_cost is not none else '' }}',
+                             preview() {
+                               const ps = parseInt(this.packSize, 10);
+                               const pc = parseFloat(this.packCost);
+                               const uc = parseFloat(this.unitCost);
+                               if (pc > 0 && ps > 0) return (pc / ps).toFixed(2);
+                               if (uc > 0) return uc.toFixed(2);
+                               return null;
+                             } }">
+                <div class="w-24 sm:w-28">
+                  <label for="price-pack-size-{{ size.id }}" class="label">Pack size</label>
+                  <input type="number" id="price-pack-size-{{ size.id }}" name="pack_size" min="1" step="1"
+                         placeholder="e.g. 50" x-model="packSize" class="input">
+                </div>
+                <div class="w-24 sm:w-28">
+                  <label for="price-pack-cost-{{ size.id }}" class="label">Pack cost</label>
+                  <input type="number" id="price-pack-cost-{{ size.id }}" name="pack_cost" min="0" step="0.01"
+                         placeholder="$ per pack" x-model="packCost" class="input">
+                </div>
+                <div class="w-24 sm:w-28">
+                  <label for="price-unit-cost-{{ size.id }}" class="label">Unit cost</label>
+                  <input type="number" id="price-unit-cost-{{ size.id }}" name="unit_cost" min="0" step="0.01"
+                         placeholder="$ each" x-model="unitCost" class="input">
+                </div>
+                <div class="pb-2 text-xs text-stone-500 dark:text-stone-400">
+                  <span x-show="preview()" x-cloak>≈ $<span x-text="preview()"></span> / unit</span>
+                  <span x-show="!preview()">Set a pack price (cost + size) or a unit cost.</span>
+                </div>
+                <button type="submit" class="btn-secondary">Save price</button>
+                <div id="price-msg-{{ size.id }}" class="w-full sm:w-auto"></div>
+              </form>
+            </template>
+          </div>
+          {% endif %}
         </div>
         {% endfor %}
 
@@ -292,7 +380,18 @@
         </div>
         <template x-if="showAddSize">
           <form method="post" action="/consumables/{{ item.id }}/sizes"
-                x-data="{ restock: true }"
+                x-data="{ restock: true,
+                         packSize: '',
+                         packCost: '',
+                         unitCost: '',
+                         preview() {
+                           const ps = parseInt(this.packSize, 10);
+                           const pc = parseFloat(this.packCost);
+                           const uc = parseFloat(this.unitCost);
+                           if (pc > 0 && ps > 0) return (pc / ps).toFixed(2);
+                           if (uc > 0) return uc.toFixed(2);
+                           return null;
+                         } }"
                 class="mt-2 flex flex-col gap-3 rounded-lg bg-stone-50 dark:bg-stone-800/50 p-3 sm:flex-row sm:items-end">
             <div class="flex-1">
               <label for="new-size-name-{{ item.id }}" class="label">Size name</label>
@@ -310,6 +409,24 @@
             <div class="w-40 sm:w-56">
               <label for="new-size-supplier-{{ item.id }}" class="label">Supplier</label>
               <input type="text" id="new-size-supplier-{{ item.id }}" name="supplier" class="input" placeholder="optional" autocomplete="off">
+            </div>
+            <div class="w-24 sm:w-28">
+              <label for="new-size-pack-size-{{ item.id }}" class="label">Pack size</label>
+              <input type="number" id="new-size-pack-size-{{ item.id }}" name="pack_size" min="1" step="1"
+                     placeholder="e.g. 50" x-model="packSize" class="input">
+            </div>
+            <div class="w-24 sm:w-28">
+              <label for="new-size-pack-cost-{{ item.id }}" class="label">Pack cost</label>
+              <input type="number" id="new-size-pack-cost-{{ item.id }}" name="pack_cost" min="0" step="0.01"
+                     placeholder="$ per pack" x-model="packCost" class="input">
+            </div>
+            <div class="w-24 sm:w-28">
+              <label for="new-size-unit-cost-{{ item.id }}" class="label">Unit cost</label>
+              <input type="number" id="new-size-unit-cost-{{ item.id }}" name="unit_cost" min="0" step="0.01"
+                     placeholder="$ each" x-model="unitCost" class="input">
+            </div>
+            <div class="pb-2 text-xs text-stone-500 dark:text-stone-400">
+              <span x-show="preview()" x-cloak>≈ $<span x-text="preview()"></span> / unit</span>
             </div>
             <label class="flex items-center gap-2 pb-2 text-sm text-stone-700 dark:text-stone-300">
               <input type="hidden" name="restock" value="off">

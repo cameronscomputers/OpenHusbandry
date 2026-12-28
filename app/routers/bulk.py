@@ -50,6 +50,7 @@ from ..models import (
     utcnow,
 )
 from ..services.bulbs import record_bulb_change
+from ..services.schedules import sync_default_feeder
 from ..timeutil import (
     is_future_date,
     is_future_local,
@@ -536,6 +537,9 @@ def _apply_feeding(
         if set_default:
             reptile.default_feeder_size_id = size.id
             reptile.default_feeder_qty = n
+            # This reptile's active feeding schedules mirror the new profile
+            # default (staged; committed with the rest of the batch below).
+            sync_default_feeder(db, reptile)
         if stock is not None:
             new_alert = _low_stock_alert(db, stock, size)
             if new_alert is not None:

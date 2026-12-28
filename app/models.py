@@ -229,8 +229,26 @@ class FeederSize(Base):
     is_archived: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("0"), nullable=False
     )
+    # Pricing (all optional, dollars). Two ways to record a price: as a pack
+    # ("$25.00 per 500") or as a bare per-unit cost. The per-unit price shown
+    # around the app is derived, never stored twice — see ``unit_price``.
+    pack_size: Mapped[int | None] = mapped_column(INTEGER, nullable=True)
+    pack_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unit_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     __table_args__ = (UniqueConstraint("feeder_item_id", "name"),)
+
+    @property
+    def unit_price(self) -> float | None:
+        """Best-known per-unit price in dollars, or None when unpriced.
+
+        A pack price wins when both parts are present (``pack_cost`` with
+        ``pack_size > 0``); otherwise a directly-entered ``unit_cost`` is
+        used. Display code rounds; storage keeps full precision.
+        """
+        if self.pack_cost is not None and self.pack_size and self.pack_size > 0:
+            return self.pack_cost / self.pack_size
+        return self.unit_cost
 
     item: Mapped["FeederItem"] = relationship(back_populates="sizes")
     stock: Mapped["FeederStock | None"] = relationship(

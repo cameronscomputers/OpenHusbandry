@@ -136,7 +136,16 @@ def fmt_alert_message(message: str | None) -> str:
     return message.replace("Every 1 weeks", "Weekly")
 
 
+def money(value: float | int | None) -> str:
+    """A dollar amount rendered as ``$25.00`` (or ``$0.05`` etc. — always
+    two decimals). Empty string when the price is unknown (None)."""
+    if value is None:
+        return ""
+    return f"${float(value):,.2f}"
+
+
 templates.env.filters["fmt_date"] = fmt_date
 templates.env.filters["fmt_datetime"] = fmt_datetime
 templates.env.filters["date_input"] = date_input
 templates.env.filters["fmt_alert_message"] = fmt_alert_message
+templates.env.filters["money"] = money

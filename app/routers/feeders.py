@@ -9,7 +9,7 @@ deduplicated ``low_stock`` alert; back above the threshold resolves it.
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -53,6 +53,7 @@ from ..scoping import (
 from ..timeutil import format_local_dt, local_today, local_tz
 
 from ..jinja import templates  # shared env — see app/jinja.py
+from ..services.schedules import sync_default_feeder
 
 router = APIRouter()
 
@@ -233,6 +234,55 @@ def _clear_size_alerts(db: Session, size_ids: list[int]) -> None:
     ).all()
     for alert in open_alerts:
         alert.resolved_at = utcnow()
+
+
+def _parse_price(raw: str | None) -> float | None:
+    """Parse an optional dollar amount into a float, or None when blank.
+
+    Raises ``ValueError`` on garbage or negative input so callers can flash a
+    friendly message. Accepts plain numbers with an optional leading ``$``.
+    """
+    text = (raw or "").strip().lstrip("$").replace(",", "").strip()
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        raise ValueError("Prices must be numbers.")
+    if value < 0:
+        raise ValueError("Prices cannot be negative.")
+    return value
+
+
+def _parse_pack_size(raw: str | None) -> int | None:
+    """Parse an optional pack size into a positive int, or None when blank.
+
+    Raises ``ValueError`` on garbage or non-positive input.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        value = int(text)
+    except ValueError:
+        raise ValueError("Pack size must be a whole number.")
+    if value <= 0:
+        raise ValueError("Pack size must be greater than zero.")
+    return value
+
+
+def _apply_pricing(size: FeederSize, pack_size: int | None, pack_cost: float | None, unit_cost: float | None) -> None:
+    """Validate the pricing combination and write it onto the size.
+
+    A pack price needs both halves (``pack_cost`` with a ``pack_size``); a
+    bare ``unit_cost`` stands alone. Blank fields clear — the three columns
+    are purely optional and the derived ``unit_price`` picks whichever is set.
+    """
+    if pack_cost is not None and pack_size is None:
+        raise ValueError("Pack cost needs a pack size — e.g. $25.00 per 500.")
+    size.pack_size = pack_size
+    size.pack_cost = pack_cost
+    size.unit_cost = unit_cost
 
 
 def _order_qty(stock: FeederStock, override: ShoppingQtyOverride | None) -> int:
@@ -538,12 +588,14 @@ def feeder_delete(
     ):
         feeding.feeder_size_id = None
     # Clear reptile-profile defaults pointing at any of the item's sizes
-    # (the column has no DB-level FK to do this for us).
+    # (the column has no DB-level FK to do this for us). Their active feeding
+    # schedules mirror the cleared default (staged; committed with the delete).
     if size_ids:
         for reptile in db.scalars(
             select(Reptile).where(Reptile.default_feeder_size_id.in_(size_ids))
         ):
             reptile.default_feeder_size_id = None
+            sync_default_feeder(db, reptile)
     # Resolve any open low-stock alerts the sizes own (alerts are not cascaded).
     _clear_size_alerts(db, size_ids)
     # Remove share rows explicitly (the FK has no cascade).
@@ -595,6 +647,9 @@ def feeder_size_create(
     max_stock: str = Form(""),
     supplier: str = Form(""),
     restock: bool = Form(True),
+    pack_size: str = Form(""),
+    pack_cost: str = Form(""),
+    unit_cost: str = Form(""),
 ):
     item = db.get(FeederItem, item_id)
     if item is None or not can_edit(db, user, item):
@@ -612,6 +667,12 @@ def feeder_size_create(
             target = max(0, int(max_stock))
         except ValueError:
             return flash_redirect("/consumables", "Restock up to must be a whole number.")
+    try:
+        parsed_pack_size = _parse_pack_size(pack_size)
+        parsed_pack_cost = _parse_price(pack_cost)
+        parsed_unit_cost = _parse_price(unit_cost)
+    except ValueError as exc:
+        return flash_redirect("/consumables", str(exc))
     max_order = max((s.sort_order for s in item.sizes), default=0)
     size = FeederSize(
         feeder_item_id=item.id,
@@ -620,6 +681,10 @@ def feeder_size_create(
         supplier=supplier.strip() or None,
         restock=restock,
     )
+    try:
+        _apply_pricing(size, parsed_pack_size, parsed_pack_cost, parsed_unit_cost)
+    except ValueError as exc:
+        return flash_redirect("/consumables", str(exc))
     db.add(size)
     db.flush()  # populate size.id before the stock row's FK needs it
     db.add(
@@ -645,9 +710,13 @@ def feeder_size_update(
     low_stock_at: str = Form("5"),
     max_stock: str = Form(""),
     restock: bool = Form(True),
+    pack_size: str = Form(""),
+    pack_cost: str = Form(""),
+    unit_cost: str = Form(""),
 ):
     """Edit a size's name, supplier, low-stock threshold, restock-up-to
-    target and restock flag. Blank "restock up to" clears the target."""
+    target, restock flag and pricing. Blank "restock up to" clears the
+    target; blank pricing fields clear the stored price."""
     size = _get_size_or_none(db, size_id)
     item = size.item if size is not None else None
     if size is None or item is None or not can_edit(db, user, item):
@@ -665,9 +734,19 @@ def feeder_size_update(
             target = max(0, int(max_stock))
         except ValueError:
             return flash_redirect("/consumables", "Restock up to must be a whole number.")
+    try:
+        parsed_pack_size = _parse_pack_size(pack_size)
+        parsed_pack_cost = _parse_price(pack_cost)
+        parsed_unit_cost = _parse_price(unit_cost)
+    except ValueError as exc:
+        return flash_redirect("/consumables", str(exc))
     old_name = size.name
     size.name = name
     size.supplier = supplier.strip() or None
+    try:
+        _apply_pricing(size, parsed_pack_size, parsed_pack_cost, parsed_unit_cost)
+    except ValueError as exc:
+        return flash_redirect("/consumables", str(exc))
     threshold_changed = size.stock is not None and size.stock.low_stock_at != threshold
     restock_changed = size.restock != restock
     size.restock = restock
@@ -694,6 +773,61 @@ def feeder_size_update(
     )
 
 
+def _price_error(message: str) -> HTMLResponse:
+    """Plain-HTML error fragment for the inline price form (HTMX swaps it
+    into the form's message slot; status 422 keeps it out of "success")."""
+    return HTMLResponse(
+        f'<p class="mt-1 text-xs text-red-600 dark:text-red-400">{message}</p>',
+        status_code=422,
+    )
+
+
+@router.post("/consumables/sizes/{size_id}/price")
+def feeder_size_price(
+    size_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_writer),
+    all_keepers: bool = Depends(get_all_keepers),
+    pack_size: str = Form(""),
+    pack_cost: str = Form(""),
+    unit_cost: str = Form(""),
+):
+    """Inline price edit (HTMX, from the consumables page or the shopping
+    list). Saves the size's pricing and returns out-of-place fragments —
+    the unit-price badge(s) for this size, every shopping-list line cost
+    that references it, and the cart total — so one endpoint keeps both
+    pages in sync. HTMX ignores OOB fragments whose target ids are absent
+    from the current page, and the form's own message slot receives the
+    main-swap content."""
+    size = _get_size_or_none(db, size_id)
+    item = size.item if size is not None else None
+    if size is None or item is None or not can_edit(db, user, item):
+        return _price_error("Feeder size not found.")
+    try:
+        parsed_pack_size = _parse_pack_size(pack_size)
+        parsed_pack_cost = _parse_price(pack_cost)
+        parsed_unit_cost = _parse_price(unit_cost)
+        _apply_pricing(size, parsed_pack_size, parsed_pack_cost, parsed_unit_cost)
+    except ValueError as exc:
+        return _price_error(str(exc))
+    db.commit()
+    db.refresh(size)  # unit_price derives from the columns just written
+    all_entries = _shopping_entries(db, user, all_keepers)
+    entries = [e for e in all_entries if e.get("size_id") == size.id]
+    cart = _cart_summary(all_entries)
+    return templates.TemplateResponse(
+        request,
+        "partials/price_fragments.html",
+        {
+            "size": size,
+            "entries": entries,
+            "cart": cart,
+            "saved_message": "Price saved.",
+        },
+    )
+
+
 @router.post("/consumables/sizes/{size_id}/delete")
 def feeder_size_delete(
     size_id: int,
@@ -712,11 +846,14 @@ def feeder_size_delete(
     ):
         feeding.feeder_size_id = None
     # The DB column has no FK clause (SQLite can't add one), so clear the
-    # reptile-profile defaults pointing here — the intended SET NULL.
+    # reptile-profile defaults pointing here — the intended SET NULL. Their
+    # active feeding schedules mirror the cleared default (staged; committed
+    # with the delete).
     for reptile in db.scalars(
         select(Reptile).where(Reptile.default_feeder_size_id == size.id)
     ):
         reptile.default_feeder_size_id = None
+        sync_default_feeder(db, reptile)
     # Resolve this size's open low-stock alert before the cascade removes it.
     _clear_size_alerts(db, [size.id])
     db.delete(size)  # cascades to stock row and ledger rows
@@ -809,6 +946,7 @@ def _bulb_entries(
             {
                 "kind": "bulb",
                 "id": size.id,
+                "size_id": size.id,
                 "item_id": item.id,
                 "name": f"{item.name} — {size.name}",
                 "qty": on_hand,
@@ -819,6 +957,10 @@ def _bulb_entries(
                 "location": item.storage_location,
                 "can_edit": can_edit(db, user, item),
                 "last_restocked": format_local_dt(size.last_restocked_at) or None,
+                "unit_price": size.unit_price,
+                "pack_size": size.pack_size,
+                "pack_cost": size.pack_cost,
+                "unit_cost": size.unit_cost,
             }
         )
     return entries
@@ -875,6 +1017,7 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
                 {
                     "kind": "auto",
                     "id": size.id,
+                    "size_id": size.id,
                     "item_id": item.id,
                     "name": f"{item.name} — {size.name}",
                     "qty": stock.quantity,
@@ -885,6 +1028,10 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
                     "location": item.storage_location,
                     "can_edit": can_edit(db, user, item),
                     "last_restocked": format_local_dt(size.last_restocked_at) or None,
+                    "unit_price": size.unit_price,
+                    "pack_size": size.pack_size,
+                    "pack_cost": size.pack_cost,
+                    "unit_cost": size.unit_cost,
                 }
             )
     entries.extend(_bulb_entries(db, user, all_keepers, overrides))
@@ -915,6 +1062,7 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
             {
                 "kind": "manual",
                 "id": entry.id,
+                "size_id": size.id if linked else None,
                 "name": name,
                 "custom_name": entry.custom_name,
                 "qty": entry.desired_qty,
@@ -925,6 +1073,10 @@ def _shopping_entries(db: Session, user: User, all_keepers: bool) -> list[dict]:
                 "purchased": entry.purchased,
                 "notes": entry.notes,
                 "has_size": linked,
+                "unit_price": size.unit_price if linked else None,
+                "pack_size": size.pack_size if linked else None,
+                "pack_cost": size.pack_cost if linked else None,
+                "unit_cost": size.unit_cost if linked else None,
             }
         )
     return entries
@@ -965,6 +1117,59 @@ def _shopping_groups(entries: list[dict], supplier: str, location: str) -> list[
     return ordered
 
 
+def _cart_summary(entries: list[dict]) -> dict:
+    """Estimated cost breakdown for the shopping list's summary card.
+
+    Structure, per the summary card's layout: a subtotal per storage location
+    for the auto/bulb suggested entries, then a separate subtotal for manually
+    added items, then the estimated total at the bottom. Purchased manual
+    items are excluded — they're already in the fridge. Entries whose size
+    has no price yet are counted in ``unpriced`` instead of silently
+    contributing $0, so the total is honest about what's missing.
+    """
+    locations: dict[str, dict] = {}
+    manual_total = 0.0
+    manual_count = 0
+    manual_unpriced = 0
+    total = 0.0
+    unpriced = 0
+    for entry in entries:
+        if entry["kind"] == "manual" and entry.get("purchased"):
+            continue
+        price = entry.get("unit_price")
+        qty = entry.get("order_qty") or 0
+        line = price * qty if price is not None else None
+        if line is None:
+            unpriced += 1
+        else:
+            total += line
+        if entry["kind"] == "manual":
+            manual_count += 1
+            if line is None:
+                manual_unpriced += 1
+            else:
+                manual_total += line
+        else:
+            label = entry.get("location") or "Unspecified"
+            bucket = locations.setdefault(
+                label, {"label": label, "total": 0.0, "count": 0, "unpriced": 0}
+            )
+            bucket["count"] += 1
+            if line is None:
+                bucket["unpriced"] += 1
+            else:
+                bucket["total"] += line
+    return {
+        "locations": sorted(locations.values(), key=lambda b: b["label"].lower()),
+        "manual_total": manual_total,
+        "manual_count": manual_count,
+        "manual_unpriced": manual_unpriced,
+        "total": total,
+        "unpriced": unpriced,
+        "count": sum(1 for e in entries if not (e["kind"] == "manual" and e.get("purchased"))),
+    }
+
+
 @router.get("/consumables/shopping-list")
 def shopping_list_page(
     request: Request,
@@ -1002,6 +1207,7 @@ def shopping_list_page(
             "user": user,
             "settings": get_settings(),
             "groups": _shopping_groups(entries, supplier, location),
+            "cart": _cart_summary(entries),
             "suppliers": suppliers,
             "locations": locations,
             "sizes": sizes,

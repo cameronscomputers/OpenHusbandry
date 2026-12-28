@@ -78,6 +78,31 @@
   <script src="/static/js/htmx.min.js" defer data-cfasync="false"></script>
   <script src="/static/js/alpine.min.js" defer data-cfasync="false"></script>
   <script>
+    // Inline HTMX forms reply with 422 + a small error fragment when the
+    // submitted values fail validation (e.g. a price field). HTMX skips swaps
+    // on 4xx by default, so surface the fragment as a toast instead of
+    // failing silently.
+    document.addEventListener('DOMContentLoaded', function () {
+      document.body.addEventListener('htmx:responseError', function (event) {
+        var xhr = event.detail && event.detail.xhr;
+        if (!xhr || xhr.status !== 422 || !xhr.responseText) return;
+        // The fragment is plain HTML — strip the tags so the toast shows
+        // just the message text.
+        var message = xhr.responseText.replace(/<[^>]*>/g, '').trim();
+        if (!message) return;
+        var toast = document.createElement('div');
+        toast.className =
+          'pointer-events-auto fixed bottom-0 right-0 z-50 m-4 max-w-sm rounded-lg ' +
+          'bg-red-50 px-4 py-3 text-sm font-medium text-red-800 shadow-lg ' +
+          'ring-1 ring-red-200 dark:bg-red-950 dark:text-red-200 dark:ring-red-900';
+        toast.setAttribute('role', 'alert');
+        toast.textContent = message;
+        document.body.appendChild(toast);
+        setTimeout(function () { toast.remove(); }, 4000);
+      });
+    });
+  </script>
+  <script>
     // Delete-user confirmation (admin → Users): tailor the warning to the
     // owned-items choice made in the delete form.
     window.confirmDeleteUser = function (email, action) {

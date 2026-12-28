@@ -10,6 +10,10 @@
   window.scheduleFeedSizes = {{ sizes | tojson }};
   window.scheduleBulbSizes = {{ bulb_sizes | tojson }};
   window.scheduleKinds = {{ kinds | tojson }};
+  {# Reptile profile defaults keyed by id: {reptile_id: {feeder_size_id,
+     default_feeder_qty}}. Used to prefill the feeding fields on create (the
+     edit form never clobbers stored values — see applyReptileDefaults). #}
+  window.scheduleReptileDefaults = {{ reptile_defaults | tojson }};
 </script>
 <div class="mx-auto w-full max-w-md space-y-6">
   <h1 class="text-xl font-semibold text-stone-900 dark:text-stone-100">{{ form_title }}</h1>
@@ -51,15 +55,46 @@
               return list;
             },
             sizeId: '{{ schedule.feeder_size_id if schedule and schedule.feeder_size_id else '' }}',
+            // Quantity lives in Alpine state (not just the Jinja value attr)
+            // so the reptile-default prefill below can seed it.
+            qty: '{{ schedule.default_feeder_qty if schedule and schedule.default_feeder_qty is not none else '' }}',
+            // Reptile profile defaults keyed by id — {id: {feeder_size_id,
+            // default_feeder_qty}} — injected as JSON above.
+            reptileDefaults: window.scheduleReptileDefaults || {},
+            // The selected reptile (drives the prefill). Only meaningful for
+            // reptile-targeted schedules.
+            targetId: '{{ schedule.target_id if schedule and schedule.target_type == 'reptile' else '' }}',
+            // Edit forms never clobber stored values — the prefill only
+            // fills fields the schedule leaves empty.
+            isEdit: {{ 'true' if schedule else 'false' }},
             sizeChoices() {
               return this.kind === 'bulb_replacement' ? this.bulbSizes : this.feedSizes;
             },
+            // Seed the feeder size + quantity from the selected reptile's
+            // profile default. Only for feeding-style schedules (a reptile
+            // target is never a bulb_replacement); re-applied whenever the
+            // reptile changes, which intentionally replaces a previous
+            // prefill — the user can still override afterwards. On edit,
+            // fields the schedule already carries are left untouched.
+            applyReptileDefaults() {
+              if (this.targetType !== 'reptile' || !this.targetId || this.kind === 'bulb_replacement') return;
+              const d = this.reptileDefaults[this.targetId];
+              if (!d) return;
+              if (d.feeder_size_id && (!this.isEdit || !this.sizeId)) {
+                this.sizeId = String(d.feeder_size_id);
+              }
+              if (d.default_feeder_qty && (!this.isEdit || !this.qty)) {
+                this.qty = String(d.default_feeder_qty);
+              }
+            },
             // Changing the kind must not carry a size over from the other
-            // category — drop it unless the new list still offers it.
+            // category — drop it unless the new list still offers it. Then
+            // seed feeding fields from the reptile default if we can.
             onKindChange() {
               if (this.sizeId && !this.sizeChoices().some((s) => String(s[0]) === String(this.sizeId))) {
                 this.sizeId = '';
               }
+              this.applyReptileDefaults();
             },
             period: {{ schedule.period if schedule else 1 }},
             unit: '{{ schedule.unit if schedule else 'day' }}',
@@ -201,7 +236,8 @@
         <template x-if="targetType === 'reptile'">
           <div>
             <label for="target-reptile" class="label">Reptile</label>
-            <select id="target-reptile" name="target_id" class="input" required>
+            <select id="target-reptile" name="target_id" class="input" required x-model="targetId"
+                    @change="applyReptileDefaults()">
               <option value="" {% if not schedule %}disabled selected{% endif %}>Choose a reptile…</option>
               {% for id, name in reptiles %}
               <option value="{{ id }}" {% if schedule and schedule.target_type == 'reptile' and schedule.target_id == id %}selected{% endif %}>{{ name }}</option>
@@ -325,7 +361,8 @@
       <div x-show="kind !== 'bulb_replacement'">
         <label for="default-qty" class="label">Default feeder quantity <span class="font-normal text-stone-400 dark:text-stone-500">(optional, feeding schedules)</span></label>
         <input type="number" id="default-qty" name="default_feeder_qty" class="input" min="1" step="1"
-               value="{{ schedule.default_feeder_qty if schedule and schedule.default_feeder_qty else '' }}"
+               x-model="qty"
+               value="{{ schedule.default_feeder_qty if schedule and schedule.default_feeder_qty is not none else '' }}"
                placeholder="Uses the animal's default" autocomplete="off">
         <p class="mt-1 text-xs text-stone-400 dark:text-stone-500">Prefills the quick-log feeding form. Leave empty to fall back to the animal's default quantity.</p>
       </div>
