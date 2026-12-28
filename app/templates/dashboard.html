@@ -154,10 +154,12 @@
             <button type="button" data-note-toggle aria-expanded="false"
                     class="text-xs font-medium text-scale-700 hover:text-scale-900 hover:underline dark:text-scale-300 dark:hover:text-scale-200">+ Note</button>
             <button type="submit" data-log-btn class="btn-primary !px-3 !py-1.5 text-xs">Log</button>
-            {# Collapsed by default: once revealed the note spans the full
-               card width below the controls. #}
-            <input type="text" name="note" maxlength="500" hidden
-                   class="input mt-1 w-full"
+            {# Collapsed by default via the Tailwind `hidden` class (not the
+               `hidden` attribute — .input's display:block would override
+               it); once revealed the note spans the card's full width
+               below the controls. The JS toggle in base.html matches. #}
+            <input type="text" name="note" maxlength="500"
+                   class="input hidden mt-1 w-full"
                    placeholder="Notes" aria-label="Notes for {{ s.name }}">
           </form>
           {% else %}

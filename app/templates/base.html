@@ -244,8 +244,11 @@
         if (!form) return;
         var note = form.querySelector('input[name="note"]');
         if (!note) return;
-        var opening = note.hidden;
-        note.hidden = !opening;
+        // Toggle the Tailwind `hidden` class, not the HTML `hidden`
+        // property: .input sets display:block, which beats the UA
+        // [hidden] rule, so the attribute alone would never collapse it.
+        var opening = note.classList.contains("hidden");
+        note.classList.toggle("hidden", !opening);
         btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
         btn.textContent = opening ? '\u2212 Note' : '+ Note';
         if (opening) note.focus();

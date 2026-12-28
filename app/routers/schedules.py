@@ -86,6 +86,16 @@ KINDS = [
 KIND_LABELS = dict(KINDS)
 UNITS = ["day", "week", "month"]
 
+
+def _auto_schedule_name(period: int, unit: str, kind: str) -> str:
+    """Default name for schedules created without one. A 1-period cycle reads
+    "Every week — feeding", never "Every 1 weeks — feeding" (the pre-fix
+    generator pluralised even period 1; db_boot repairs stored rows)."""
+    label = KIND_LABELS[kind].lower()
+    if period == 1:
+        return f"Every {unit} — {label}"
+    return f"Every {period} {unit}s — {label}"
+
 # Non-feeding kinds log an Event for reptile targets; this is the stored
 # event_type for each kind (the events CHECK constraint has no 'feeding').
 KIND_EVENT_TYPE = {
@@ -1033,8 +1043,7 @@ def schedule_create(
         if default_qty <= 0:
             return flash_redirect("/schedules/new", "Default quantity must be at least 1.")
 
-    label = KIND_LABELS[kind].lower()
-    name_str = name.strip() or f"Every {period_int} {unit if unit == 'day' else unit + 's'} — {label}"
+    name_str = name.strip() or _auto_schedule_name(period_int, unit, kind)
     days = parse_days_of_week(days_of_week)
     anchor_str, due_at = _resolve_form_due(
         anchor_date.strip(), date_mode, period_int, unit, days
@@ -1156,6 +1165,11 @@ def schedule_edit(
     anchor_str, due_at = _resolve_form_due(
         anchor_date.strip(), date_mode, period_int, unit, days
     )
+    # Capture the stored name before the edits land: if it's still the
+    # auto-generated one, it gets regenerated below so editing period/unit/
+    # kind doesn't leave a stale title behind. A custom name never matches
+    # the auto pattern, so it's left alone.
+    old_auto_name = _auto_schedule_name(schedule.period, schedule.unit, schedule.kind)
     schedule.target_type = target_type
     schedule.target_id = target_id_int
     schedule.kind = kind
@@ -1170,6 +1184,8 @@ def schedule_edit(
     name_str = name.strip()
     if name_str:
         schedule.name = name_str
+    elif schedule.name == old_auto_name:
+        schedule.name = _auto_schedule_name(period_int, unit, kind)
     db.commit()
     return flash_redirect("/schedules", f"Schedule updated: {schedule.name}.")
 

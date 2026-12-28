@@ -39,6 +39,51 @@ def _has_schema_but_no_stamp() -> bool:
     return not rows
 
 
+def _repair_auto_schedule_names() -> None:
+    """One-time data repair: schedules created before the singular fix carry
+    auto-generated names like "Every 1 weeks — feeding" (the generator
+    pluralised even period 1). Rename any row whose name still matches that
+    old pattern to the corrected form ("Every week — feeding"); custom names
+    never match the pattern and are left alone. Overdue-alert messages embed
+    the schedule name, so open alerts get the same substitution."""
+    from sqlalchemy import select
+
+    from app.database import SessionLocal
+    from app.models import Alert, Schedule
+    from app.routers.schedules import KIND_LABELS, _auto_schedule_name
+
+    def old_auto_name(period: int, unit: str, kind: str) -> str:
+        # The pre-fix generator's exact format (plural even for period 1).
+        label = KIND_LABELS.get(kind, kind).lower()
+        units = unit if unit == "day" else unit + "s"
+        return f"Every {period} {units} — {label}"
+
+    with SessionLocal() as db:
+        renamed = 0
+        for s in db.scalars(select(Schedule)).all():
+            old = old_auto_name(s.period, s.unit, s.kind)
+            if s.name != old:
+                continue
+            s.name = _auto_schedule_name(s.period, s.unit, s.kind)
+            renamed += 1
+            open_alerts = db.scalars(
+                select(Alert).where(
+                    Alert.reference_type == "schedule",
+                    Alert.reference_id == s.id,
+                    Alert.resolved_at.is_(None),
+                )
+            ).all()
+            for a in open_alerts:
+                a.message = a.message.replace(old, s.name)
+        if renamed:
+            db.commit()
+            print(
+                f"db_boot: renamed {renamed} auto-generated schedule name(s) "
+                "(singular fix)",
+                flush=True,
+            )
+
+
 def prepare() -> None:
     """Stamp-then-upgrade; safe to run on every boot."""
     from alembic import command
@@ -53,6 +98,7 @@ def prepare() -> None:
         )
         command.stamp(cfg, "head")
     command.upgrade(cfg, "head")
+    _repair_auto_schedule_names()
 
 
 if __name__ == "__main__":
